@@ -1,0 +1,17 @@
+{
+  "correct": {
+    "failures": 0,
+    "max_absolute_difference": 1.2628605938758142e-09,
+    "mean_absolute_difference": 1.0135499856067653e-10
+  },
+  "misspecified_outcome": {
+    "failures": 0,
+    "max_absolute_difference": 1.4273952020360525e-09,
+    "mean_absolute_difference": 1.694334126889352e-10
+  },
+  "misspecified_probabilities": {
+    "failures": 0,
+    "max_absolute_difference": 4.34624281009377e-09,
+    "mean_absolute_difference": 5.574773417060808e-10
+  }
+}

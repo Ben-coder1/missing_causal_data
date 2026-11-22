@@ -1,0 +1,71 @@
+"""Examples: neural pi estimates with logistic OR neural outcome regressions.
+
+Run from the repository root:
+    python examples/neural_nuisance_models.py
+Requires NumPy, SciPy, scikit-learn, and statsmodels (no torch).
+This is an in-sample point-estimation example, not an inference study.
+"""
+
+import runpy
+import sys
+import os
+from pathlib import Path
+
+for variable in ('OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'OMP_NUM_THREADS'):
+    os.environ.setdefault(variable, '1')
+
+import numpy as np
+from scipy.special import expit
+from sklearn.neural_network import MLPClassifier
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'python_package' / 'src'))
+from link_function_suites import LOGISTIC_LINK_FUNCTION_SUITE
+from neural_regression import FractionalResponseNeuralNet
+
+TMLEA = runpy.run_path(str(ROOT / 'python_package' / 'src' / 'TMLE-A.py'))['TMLEA']
+
+
+def main():
+    rng = np.random.default_rng(42)
+    n = 2000
+    L_O = rng.normal(size=(n, 2))
+    L_M = rng.normal(size=(n, 1))
+    A = rng.integers(0, 3, n).astype(float)
+    Y = rng.binomial(1, expit(-.7 + .4 * A + .5 * L_M[:, 0] + .3 * L_O[:, 0]))
+    R_L = rng.random(n) < expit(1.2 + .4 * L_O[:, 0])
+    R_A = rng.random(n) < expit(1. + .2 * L_M[:, 0])
+    A[~R_A] = np.nan
+    L_M[~R_L] = np.nan
+
+    probability_network = make_pipeline(
+        StandardScaler(),
+        MLPClassifier(hidden_layer_sizes=(16,), alpha=.1, max_iter=500,
+                      early_stopping=True, random_state=42),
+    )
+    # A model object can replace any named estimator. These three fits use
+    # independent clones even though we supply the same network template.
+    estimators = {
+        'pi_A': probability_network,   # Multiclass exposure probabilities.
+        'pi_RA': probability_network,  # Binary exposure-observation probability.
+        'pi_RL': probability_network,  # Binary confounder-observation probability.
+    }
+    # First run: ordinary logistic GLMs for eta_1 and eta_0.
+    # Second run: one shared neural regression choice for both stages.
+    logistic_suite = LOGISTIC_LINK_FUNCTION_SUITE.copy()
+    neural_suite = LOGISTIC_LINK_FUNCTION_SUITE.copy()
+    neural_suite['regression'] = FractionalResponseNeuralNet()
+    a = np.array([2, 0, 1])
+    for label, suite in [('Neural pi / logistic outcomes', logistic_suite),
+                          ('Neural pi / neural outcomes', neural_suite)]:
+        estimates = TMLEA(Y, A, L_O, L_M, a, estimators=estimators,
+                          link_function_suite=suite)
+        print(label)
+        for target, estimate in zip(a, estimates):
+            print(f'  a={target}: estimated E(Y^a)={estimate:.6f}')
+
+
+if __name__ == '__main__':
+    main()

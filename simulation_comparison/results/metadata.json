@@ -1,0 +1,13 @@
+{
+  "replications": 1000,
+  "sample_size": 2500,
+  "target_exposure": [
+    1
+  ],
+  "truth_used": 0.2875733,
+  "numpy": "2.1.3",
+  "scipy": "1.15.3",
+  "statsmodels": "0.14.4",
+  "sklearn": "1.6.1",
+  "r_backend": "R: R version 4.6.1 (2026-06-24 ucrt)\nOutcome backend: glm2 1.2.1\nOriginal scripts, sample size 2500, set.seed(112789), original seed list.\n"
+}
