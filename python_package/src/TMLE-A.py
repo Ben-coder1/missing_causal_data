@@ -1,28 +1,14 @@
 """TMLE-A for multiple discrete exposure targets (Algorithm 1)."""
 
 import numpy as np
-from model_dictionaries import DEFAULT_PI_ESTIMATORS, make_estimator, AlwaysObserved
+from model_dictionaries import DEFAULT_PI_ESTIMATORS, AlwaysObserved
+from probability_helpers import make_estimator, fit_pi_A, fit_pi_RA, predict_class_probability
+from outcome_helpers import fit_eta_1, predict_T_1_initial
 from link_function_suites import (
     LOGISTIC_LINK_FUNCTION_SUITE, estimate_epsilon_brent,
     estimate_logistic_regression, resolve_regression, check_epsilon_solution,
     warn_inverse_link_boundaries,
 )
-
-
-def fit_pi_A(A, L, R, estimator):
-    """Fit P(A = a | L, R = 1) on complete cases, for all exposure classes."""
-    model = make_estimator(estimator)
-    model.fit(L[R], A[R])
-    return model
-
-
-def fit_pi_RA(R_A, L, R_L, estimator):
-    """Fit P(R_A = 1 | L, R_L = 1) on subjects with observed confounders."""
-    if R_L.any() and R_A[R_L].all():
-        return AlwaysObserved()
-    model = make_estimator(estimator)
-    model.fit(L[R_L], R_A[R_L])
-    return model
 
 
 def fit_pi_RL(R_L, L_O, estimator):
@@ -32,25 +18,6 @@ def fit_pi_RL(R_L, L_O, estimator):
     model = make_estimator(estimator)
     model.fit(L_O, R_L)
     return model
-
-
-def fit_eta_1(Y, A, L, R, link_function_suite):
-    """Fit the initial outcome model on complete cases using [1, A, L]."""
-    X = np.column_stack((np.ones(R.sum()), A[R], L[R]))
-    return link_function_suite['estimate_eta_1'](X, Y[R])
-
-
-def predict_T_1_initial(eta_1, L, R_L, a):
-    """Predict E(Y | A=a[j], L, R=1) wherever all confounders are observed."""
-    T_1_initial = np.full((len(L), len(a)), np.nan)
-    for j, a_value in enumerate(a):
-        X = np.column_stack((
-            np.ones(R_L.sum()),
-            np.full(R_L.sum(), a_value),
-            L[R_L],
-        ))
-        T_1_initial[R_L, j] = eta_1.predict(X)
-    return T_1_initial
 
 
 def fit_eta_0(T_1_updated, L_O, R_L, a, link_function_suite):
@@ -70,18 +37,6 @@ def predict_T_0_initial(eta_0, L_O, R_L):
     for j, model in enumerate(eta_0):
         T_0_initial[R_L, j] = model.predict(X)
     return T_0_initial
-
-
-def predict_class_probability(model, X, value):
-    """Select a probability by its class label, not its column position."""
-    column = np.flatnonzero(model.classes_ == value)
-    if column.size != 1:
-        raise ValueError(f'The fitted probability model has no class {value!r}.')
-    probabilities = model.predict_proba(X)[:, column[0]]
-    if (not np.isfinite(probabilities).all()
-            or np.any((probabilities <= 0) | (probabilities > 1))):
-        raise ValueError('Targeting requires predicted probabilities in (0, 1]; no clipping is applied.')
-    return probabilities
 
 
 def target_T_1(Y, A, L, L_O, R, R_L, a, models, T_1_initial,

@@ -1,0 +1,19 @@
+{
+  "r_summary_max_absolute_difference": 2.688960165642129e-13,
+  "input_datasets_unchanged": true,
+  "validated_input_datasets": 1000,
+  "paper_rounded_matches": {
+    "correct": {
+      "bias": true,
+      "se": false
+    },
+    "misspecified_outcome": {
+      "bias": true,
+      "se": true
+    },
+    "misspecified_exposure": {
+      "bias": true,
+      "se": true
+    }
+  }
+}

@@ -35,20 +35,3 @@ ESTIMATORS = {
 def copy_estimator(model):
     """Clone sklearn models unfitted; copy other model objects independently."""
     return clone(model) if hasattr(model, 'get_params') else deepcopy(model)
-
-
-def make_estimator(choice):
-    """Accept a registered name or a model with fit and predict_proba.
-
-    Fitted probability models must expose classes_. User objects are copied,
-    so passing the same model for multiple nuisance functions is safe.
-    """
-    if isinstance(choice, str):
-        if choice not in ESTIMATORS:
-            raise ValueError(f'Unknown estimator {choice!r}. Choices: {list(ESTIMATORS)}')
-        model = ESTIMATORS[choice]()
-    else:
-        model = copy_estimator(choice)
-    if not callable(getattr(model, 'fit', None)) or not callable(getattr(model, 'predict_proba', None)):
-        raise TypeError('Probability estimators must provide fit and predict_proba.')
-    return model
