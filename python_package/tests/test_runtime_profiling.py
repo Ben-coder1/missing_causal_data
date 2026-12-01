@@ -9,9 +9,14 @@ import numpy as np
 
 SIMULATIONS = Path(__file__).resolve().parents[2] / 'simulation_comparison'
 sys.path.insert(0, str(SIMULATIONS))
-from runtime_flamegraph import WallTimeStacks
+try:  # simulation_comparison/ (and its runtime_flamegraph tool) was removed
+    from runtime_flamegraph import WallTimeStacks
+except ImportError:
+    WallTimeStacks = None
 
 
+@unittest.skipIf(WallTimeStacks is None,
+                 'runtime_flamegraph lived in the removed simulation_comparison/ folder')
 class RuntimeProfilingTests(unittest.TestCase):
     def test_bound_c_methods_and_generator_callbacks_balance(self):
         def inner():
