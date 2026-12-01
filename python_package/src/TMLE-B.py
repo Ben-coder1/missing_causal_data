@@ -8,6 +8,7 @@ from link_function_suites import (
     LOGISTIC_LINK_FUNCTION_SUITE, estimate_logistic_regression, resolve_regression,
     estimate_epsilon_brent, check_epsilon_solution, warn_inverse_link_boundaries,
 )
+from influence_functions import influence_tmle_b, wald_inference
 
 
 def fit_pi_RL(L_O, L_M, estimator='logistic'):
@@ -220,7 +221,8 @@ def target_T_k_minus_1(T_k_updated, T_previous_initial, eta_previous,
 
 
 def TMLEB(Y, A, L_O, L_M, a, estimators=None, link_function_suite=None,
-          tolerance=None, return_intermediates=False, residual_tolerance=1e-8):
+          tolerance=None, return_intermediates=False, residual_tolerance=1e-8,
+          return_inference=False, ci_level=0.95):
     """Estimate E(Y^a) for each requested exposure using Algorithm 2.
 
     Inputs follow TMLEA, but L_M columns define an ordered sequence of q
@@ -259,6 +261,12 @@ def TMLEB(Y, A, L_O, L_M, a, estimators=None, link_function_suite=None,
     a, models, eta_1, T_q_initial, epsilon_q, T_q_updated, eta_backward,
     T_initial, nu_backward, T_updated, T_0_initial, T_0_updated,
     targeting_diagnostics, and a copy of the resolved link_function_suite.
+    Set return_inference=True to return a dictionary with estimates, se,
+    ci_lower, ci_upper (Wald, at ci_level), ci_level and influence: the
+    (n, len(a)) efficient influence function at the targeted fit (see
+    influence_functions.py), with se = sd(influence) / sqrt(n). Pass it to
+    influence_functions.contrast for differences such as E(Y^1) - E(Y^0).
+    With return_intermediates=True these keys are included as well.
     The stage dictionaries use the stage r as the key: T_initial/T_updated
     contain stages 0 through q; eta_backward/nu_backward contain 0 through
     q-1. Each prediction array has shape (n, len(a)). Initial backward
@@ -368,10 +376,17 @@ def TMLEB(Y, A, L_O, L_M, a, estimators=None, link_function_suite=None,
 
     # Step 5: empirical average of the final predictions over all subjects.
     estimates = T_updated[0].mean(axis=0)
-    if not return_intermediates:
+    if not (return_intermediates or return_inference):
         return estimates
 
+    inference = wald_inference(estimates, influence_tmle_b(
+        Y, A, L_O, L_M, a, models, T_updated, estimates,
+    ), ci_level)
+    if not return_intermediates:
+        return dict(inference, a=a.copy())
+
     return {
+        **inference,
         'estimates': estimates,
         'targeting_diagnostics': {'step_3': diagnostics_q, 'step_4': diagnostics_backward},
         'a': a.copy(),

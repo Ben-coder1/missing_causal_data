@@ -1,0 +1,137 @@
+# Simulation study (Python)
+
+A Python recreation of the simulation study in Wen and McGee, "Estimating
+average causal effects with incomplete exposure and confounders" (JCI,
+2023), built on the TMLE-A and TMLE-B implementations in
+`../python_package`. On top of the replication it adds machine-learning
+learners for the exposure and missingness models (the pi models).
+
+The package is used as is. Everything in this folder calls it from outside.
+
+## Plan
+
+| Step | What | Status |
+|---|---|---|
+| 1 | Set up this folder | done |
+| 2 | Replicate the main paper's Table 3 (Scenarios I to III) | code done; full-scale run pending |
+| 3 | Machine-learning pi estimators, with optional cross-fitting | code done |
+| 4 | New data-generating processes and performance comparison | to be agreed before starting |
+| 5 | Related methods beyond TMLE-A/B | will live in `../python_package`, not here |
+
+## Quick start
+
+Run `make` from the repository root (the Makefile lives there):
+
+```bash
+make install        # numpy, scipy, scikit-learn, statsmodels, pandas, matplotlib, tqdm
+make test           # unit tests
+make smoke          # 4 datasets x 10 bootstraps: checks the whole pipeline in about a minute
+make study-small    # 100 datasets x 100 bootstraps
+make study          # the paper's scale: 1,000 datasets x 1,000 bootstraps
+make ml-small       # step 3: random forest pi models with 5-fold cross-fitting
+make profile        # where the time goes, per method
+make help           # every target and variable
+```
+
+Set `JOBS=` to control parallel workers (default: all cores) and `STUDY=` or
+`STUDIES=` to pick studies. Runs write to `results/<study>_<scale>/` and can
+be resumed: rerunning the same command skips the datasets already in
+`raw.csv`.
+
+## Layout
+
+```
+simulations/
+  requirements.txt, README.md   (the Makefile is in the repository root)
+  config.py           studies (scenario x spec x method grids) and run scales
+  run_study.py        runs a study in parallel with bootstrap; writes raw.csv
+  summarize.py        bias, SE, coverage tables (next to the paper's values) and heatmaps
+  profile_methods.py  cProfile of each method and a runtime-share heatmap
+  paper_values.py     published Table 3, for comparison
+  _package.py         loads TMLEA/TMLEB from ../python_package/src
+  dgp/
+    common.py         shared U1-U3, L_M1, L_M2, L_O, Y; the ObservedData container
+    scenarios.py      one function per scenario: I, II, III
+    truth.py          exact E(Y^a) by enumeration (0.2876; the paper reports 0.288)
+  methods/
+    cc.py             complete cases, then complete-data TMLE
+    mi.py             MICE (m = 5, logistic imputation), then complete-data TMLE
+    ice.py            ICE-A / ICE-B / ICE-C (Web Appendix G)
+    ipw.py            IPW-A / IPW-B / IPW-C (Web Appendix G)
+    tmle.py           wrapper around the package's TMLEA / TMLEB (SE from the package's influence functions)
+  nuisance/
+    specs.py          correct, misspecified-outcome and misspecified-exposure models
+    learners.py       ML learners for the pi models and cross-fitting (step 3)
+    fast_logistic.py  Newton logistic MLE used by the parametric models
+  tests/              unit tests (`make test`)
+  results/            run outputs
+```
+
+## Data-generating processes
+
+All scenarios share the covariates and outcome from Web Appendix M:
+U1, U2, U3 ~ Ber(0.5); L_M1, L_M2, L_O depend on the U's; and
+Y ~ Ber(expit(-1 + A - L_M1 - L_M2 - 2 L_M1 L_M2 + L_O - 2 L_M1 L_O)).
+They differ in how A and the observation indicators are generated:
+
+| Scenario | Assumption | Missing |
+|---|---|---|
+| I | MAR, simultaneous: {A, L_M} observed together when R = 1 | about 31% |
+| II | I_A: separate R_A and joint R_L, with unmeasured U4-U6 | A 21%, L_M 18% |
+| III | I_B: separate R_A, R_L1, R_L2 | A 28%, L_M1 18%, L_M2 20% |
+
+To add a data-generating process, write a function `(rng, n) -> ObservedData`
+in `dgp/scenarios.py`, add it to `SCENARIOS`, and reference it in a study in
+`config.py`. (New DGPs are step 4, which we'll agree on first.)
+
+## Methods and model specifications
+
+Each study runs every method under three specifications (Web Appendix M):
+
+- **correct**: the outcome model is the data-generating model; the exposure
+  and missingness models are saturated.
+- **misspecified_outcome**: logit T1 = k0 + k1 A + k2 L_O + k3 L_M1 L_M2.
+- **misspecified_exposure**: logit pi_A = a0 + a1 L_O + a2 L_M2.
+
+Backward (pseudo-outcome) regressions are saturated. The package fits models
+on the columns it is given, so each specification is passed in as a model
+object that builds its own design matrix (`nuisance/specs.py`).
+
+The method variant follows the scenario's assumption (ICE-A in I and II,
+ICE-B in III). A suffixed name such as `TMLE-A` forces a variant.
+Only the main paper's simulations are recreated; the supplement-only
+studies (Web Appendix M.1 and M.2) are out of scope.
+
+## Inference
+
+As in the paper, confidence intervals come from a nonparametric bootstrap
+(1,000 resamples at full scale). `raw.csv` stores the bootstrap SE, Wald
+intervals (estimate +/- 1.96 SE) and percentile intervals. TMLE rows also
+carry an EIF-based SE, which the paper used for its HAL results and which we
+use for the ML learners, where the bootstrap would be very slow.
+
+Every method sees the same datasets and the same bootstrap resamples, so
+comparisons between methods are paired.
+
+## Step 3: machine-learning pi models
+
+`--learner {logistic_main, rf, gbm, mlp}` replaces pi_A, pi_RA and pi_RL in
+IPW and TMLE. The outcome model stays as the specification says, so
+`misspecified_outcome` with an ML learner asks whether flexible pi models
+keep TMLE consistent. `--crossfit K` turns on K-fold cross-fitting without
+changing the package: a row id is added to L_O, every model wrapper strips
+it, and each pi model predicts each row from the fold model that did not see
+it. ML probabilities are bounded to [0.001, 0.999].
+
+The paper's covariates are three binary variables, so a saturated logistic
+model is already correct, and ML can only match it, not beat it. Richer DGPs
+(step 4) are where the learners should matter.
+
+## Runtime
+
+At n = 2,500 one fit takes about 2 to 9 ms for CC, ICE, IPW and TMLE, and
+about 85 ms for MI (5 imputations x 5 chained-equation iterations). With
+1,000 bootstraps, one dataset under three specifications takes about 5
+minutes on one core, and MI is roughly 80% of that. The full Table 3 study
+(3,000 datasets) is about 250 core-hours, so use `make study-small` while
+developing and run `make study` on a machine with many cores.

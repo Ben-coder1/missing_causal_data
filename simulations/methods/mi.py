@@ -1,0 +1,52 @@
+"""(ii) Multiple imputation by chained equations, then complete-data TMLE.
+
+Mirrors R mice defaults for binary variables: m = 5 imputations, maxit = 5
+iterations, method 'logreg' (proper imputation: draw coefficients from
+their approximate posterior, then draw values), with every other variable
+(Y, L_O, A, L_M) as a main-effect predictor, and starting values drawn at
+random from the observed values. The MI estimate averages the m
+complete-data TMLE estimates (Web Appendix F).
+"""
+
+import numpy as np
+from scipy.special import expit
+
+from nuisance.fast_logistic import logistic_mle
+from .tmle import complete_data_tmle
+
+M_IMPUTATIONS = 5
+MAX_ITERATIONS = 5
+
+
+def impute_once(variables, missing, rng):
+    """One chained-equations run. variables: (n, v) with NaNs in `missing`."""
+    data = variables.copy()
+    for j in range(data.shape[1]):
+        miss = missing[:, j]
+        if miss.any():
+            data[miss, j] = rng.choice(data[~miss, j], size=miss.sum())
+    for _ in range(MAX_ITERATIONS):
+        for j in range(data.shape[1]):
+            miss = missing[:, j]
+            if not miss.any():
+                continue
+            X = np.column_stack((np.ones(len(data)), np.delete(data, j, axis=1)))
+            beta, cov = logistic_mle(X[~miss], data[~miss, j])
+            beta_star = rng.multivariate_normal(beta, cov)
+            data[miss, j] = (rng.random(miss.sum()) < expit(X[miss] @ beta_star))
+    return data
+
+
+def multiple_imputation(data, models, a=1, rng=None):
+    rng = np.random.default_rng() if rng is None else rng
+    p, q = data.L_O.shape[1], data.L_M.shape[1]
+    # Column order: Y, L_O..., A, L_M...
+    variables = np.column_stack((data.Y, data.L_O, data.A, data.L_M))
+    missing = np.isnan(variables)
+    estimates = []
+    for _ in range(M_IMPUTATIONS):
+        filled = impute_once(variables, missing, rng)
+        A = filled[:, 1 + p]
+        L_M = filled[:, 2 + p:2 + p + q]
+        estimates.append(complete_data_tmle(data.Y, A, data.L_O, L_M, models, a))
+    return {'estimate': float(np.mean(estimates))}
