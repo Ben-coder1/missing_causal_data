@@ -3,18 +3,17 @@
 #
 # Override any variable on the command line, e.g.
 #   make study-small STUDY=M1 JOBS=8
-#   make ml-small LEARNER=gbm CROSSFIT=0
+#   make ml-small LEARNER=gbm
 
 PY       ?= python3
 JOBS     ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 STUDY    ?= table3
 STUDIES  ?= table3
-LEARNER  ?= rf
-CROSSFIT ?= 5
+LEARNER  ?= mlp
 RESULTS  ?= results
 SIM      := cd simulations &&
 
-.PHONY: help install test smoke study-small study summarize profile ml-small clean-results
+.PHONY: help install test smoke study-small study summarize profile ml-small compare-original clean-results
 
 help:
 	@echo "make install       install Python dependencies"
@@ -24,8 +23,9 @@ help:
 	@echo "make study         the paper's scale: 1,000 datasets x 1,000 bootstraps for each of STUDIES (days on a laptop)"
 	@echo "make summarize     rebuild tables and heatmaps for every run in $(RESULTS)/"
 	@echo "make profile       cProfile each method and draw the runtime heatmap"
-	@echo "make ml-small      step 3: ML pi models (LEARNER=$(LEARNER), CROSSFIT=$(CROSSFIT)), 100 datasets, EIF-based CIs"
-	@echo "Variables: JOBS=$(JOBS) STUDY=$(STUDY) STUDIES='$(STUDIES)' LEARNER CROSSFIT RESULTS"
+	@echo "make ml-small      step 3: ML pi models (LEARNER=$(LEARNER)) for TMLE, 100 datasets, EIF-based CIs"
+	@echo "make compare-original  the package vs the authors' R code on their own datasets (needs R)"
+	@echo "Variables: JOBS=$(JOBS) STUDY=$(STUDY) STUDIES='$(STUDIES)' LEARNER RESULTS"
 
 install:
 	$(PY) -m pip install -r simulations/requirements.txt
@@ -59,8 +59,13 @@ profile:
 
 ml-small:
 	$(SIM) $(PY) run_study.py --study $(STUDY) --reps 100 --boot 0 --learner $(LEARNER) \
-		--crossfit $(CROSSFIT) --jobs $(JOBS) --out $(RESULTS)
-	$(SIM) $(PY) summarize.py $(RESULTS)/$(STUDY)_r100_b0_$(LEARNER)$(if $(filter-out 0,$(CROSSFIT)),_cf$(CROSSFIT),)
+		--methods TMLE --jobs $(JOBS) --out $(RESULTS)
+	$(SIM) $(PY) summarize.py $(RESULTS)/$(STUDY)_r100_b0_$(LEARNER)_TMLE
+
+compare-original:
+	cd simulations/compare_to_original && Rscript export_R.R data 1000 && \
+		Rscript export_R.R estimates 1000 && \
+		$(PY) run_package.py --reps 1000 --jobs $(JOBS) && $(PY) compare.py
 
 clean-results:
 	$(SIM) rm -rf $(RESULTS)/*_smoke

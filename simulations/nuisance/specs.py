@@ -13,7 +13,9 @@ Specifications (spec argument):
     'correct'                 outcome = data-generating model; pi models
                               saturated ("cannot be misspecified").
     'misspecified_outcome'    logit T1 = k0 + k1 A + k2 L_O + k3 L_M1 L_M2.
-    'misspecified_exposure'   logit pi_A = a0 + a1 L_O + a2 L_M2.
+    'misspecified_exposure'   logit pi_A = a0 + a1 L_O + a2 L_M2; in Scenario II
+                              also logit pi_RA = b0 + b1 L_O + b2 L_M2, as in the
+                              authors' MNAR2_simulation_study/misspecify scripts.
 Backward regressions are always saturated in their (binary) predictors.
 ICE, IPW, CC and MI reuse the same objects so all methods share one spec.
 """
@@ -132,10 +134,15 @@ def build_models(spec, meta):
         exposure = Columns([0, 1 + lm2])
     else:
         exposure = Saturated()
+    if spec == 'misspecified_exposure' and meta.get('scenario') == 'II':
+        # pi_RA columns: 0 L_O, 1 + j for L_M column j (RA ~ LO + LM2).
+        exposure_observed = Columns([0, 1 + lm2])
+    else:
+        exposure_observed = Saturated()
     return {
         'outcome': DesignGLMRegressor(outcome),
         'backward': DesignGLMRegressor(Saturated(intercept_col=0)),
         'pi_A': DesignLogisticClassifier(exposure),
-        'pi_RA': DesignLogisticClassifier(Saturated()),
+        'pi_RA': DesignLogisticClassifier(exposure_observed),
         'pi_RL': DesignLogisticClassifier(Saturated()),
     }

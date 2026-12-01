@@ -1,6 +1,7 @@
 """(ii) Multiple imputation by chained equations, then complete-data TMLE.
 
-Mirrors R mice defaults for binary variables: m = 5 imputations, maxit = 5
+Mirrors the authors' R code: m = 50 imputations (impnum = 50), with mice's
+defaults for binary variables otherwise: maxit = 5
 iterations, method 'logreg' (proper imputation: draw coefficients from
 their approximate posterior, then draw values), with every other variable
 (Y, L_O, A, L_M) as a main-effect predictor, and starting values drawn at
@@ -14,7 +15,7 @@ from scipy.special import expit
 from nuisance.fast_logistic import logistic_mle
 from .tmle import complete_data_tmle
 
-M_IMPUTATIONS = 5
+M_IMPUTATIONS = 50   # the authors' R code (MI_tmle/MICE1.R) uses impnum = 50
 MAX_ITERATIONS = 5
 
 

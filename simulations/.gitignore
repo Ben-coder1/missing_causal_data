@@ -1,0 +1,11 @@
+# Regenerable outputs (rerun the scripts that write them)
+compare_to_original/data/
+compare_to_original/results/R_estimates.csv
+compare_to_original/results/package_estimates.csv
+*.log
+results/**/raw*.csv
+# Superseded run (MI with 5 imputations, before the Scenario II pi_RA fix)
+results/table3_small/
+# One-off helper scripts used while running the study
+results/run_B.sh
+results/rerun_II_misexp.py

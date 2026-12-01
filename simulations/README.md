@@ -14,7 +14,7 @@ The package is used as is. Everything in this folder calls it from outside.
 |---|---|---|
 | 1 | Set up this folder | done |
 | 2 | Replicate the main paper's Table 3 (Scenarios I to III) | code done; full-scale run pending |
-| 3 | Machine-learning pi estimators, with optional cross-fitting | code done |
+| 3 | Machine-learning pi estimators for the package's TMLE | code done |
 | 4 | New data-generating processes and performance comparison | to be agreed before starting |
 | 5 | Related methods beyond TMLE-A/B | will live in `../python_package`, not here |
 
@@ -28,7 +28,8 @@ make test           # unit tests
 make smoke          # 4 datasets x 10 bootstraps: checks the whole pipeline in about a minute
 make study-small    # 100 datasets x 100 bootstraps
 make study          # the paper's scale: 1,000 datasets x 1,000 bootstraps
-make ml-small       # step 3: random forest pi models with 5-fold cross-fitting
+make ml-small       # step 3: TMLE with MLP pi models (LEARNER=), 100 datasets, EIF-based CIs
+make compare-original  # the package vs the authors' R code on their own datasets (needs R)
 make profile        # where the time goes, per method
 make help           # every target and variable
 ```
@@ -55,15 +56,16 @@ simulations/
     truth.py          exact E(Y^a) by enumeration (0.2876; the paper reports 0.288)
   methods/
     cc.py             complete cases, then complete-data TMLE
-    mi.py             MICE (m = 5, logistic imputation), then complete-data TMLE
+    mi.py             MICE (m = 50, as in the authors' code; logistic imputation), then complete-data TMLE
     ice.py            ICE-A / ICE-B / ICE-C (Web Appendix G)
     ipw.py            IPW-A / IPW-B / IPW-C (Web Appendix G)
     tmle.py           wrapper around the package's TMLEA / TMLEB (SE from the package's influence functions)
   nuisance/
     specs.py          correct, misspecified-outcome and misspecified-exposure models
-    learners.py       ML learners for the pi models and cross-fitting (step 3)
+    learners.py       ML learners for TMLE's pi models (step 3)
     fast_logistic.py  Newton logistic MLE used by the parametric models
   tests/              unit tests (`make test`)
+  compare_to_original/  the package vs the authors' R code, dataset by dataset (see its README)
   results/            run outputs
 ```
 
@@ -93,6 +95,8 @@ Each study runs every method under three specifications (Web Appendix M):
 - **misspecified_outcome**: logit T1 = k0 + k1 A + k2 L_O + k3 L_M1 L_M2.
 - **misspecified_exposure**: logit pi_A = a0 + a1 L_O + a2 L_M2.
 
+In Scenario II, the misspecified-exposure spec also misspecifies pi_RA (L_O + L_M2), as in the authors' code.
+
 Backward (pseudo-outcome) regressions are saturated. The package fits models
 on the columns it is given, so each specification is passed in as a model
 object that builds its own design matrix (`nuisance/specs.py`).
@@ -116,12 +120,18 @@ comparisons between methods are paired.
 ## Step 3: machine-learning pi models
 
 `--learner {logistic_main, rf, gbm, mlp}` replaces pi_A, pi_RA and pi_RL in
-IPW and TMLE. The outcome model stays as the specification says, so
-`misspecified_outcome` with an ML learner asks whether flexible pi models
-keep TMLE consistent. `--crossfit K` turns on K-fold cross-fitting without
-changing the package: a row id is added to L_O, every model wrapper strips
-it, and each pi model predicts each row from the fold model that did not see
-it. ML probabilities are bounded to [0.001, 0.999].
+TMLE (the package's estimators interface; other methods stay parametric). The
+outcome model stays as the specification says, so `misspecified_outcome` with
+an ML learner asks whether flexible pi models keep TMLE consistent. Models are
+fit in-sample, as in the paper's Algorithm 1 (no cross-fitting). ML
+probabilities are bounded to [0.001, 0.999]. `--methods TMLE` runs TMLE only.
+
+With in-sample MLP pi models the point estimates stay close to unbiased, but
+the influence-function SE is unreliable (coverage 85% in Scenario I, 99-100%
+in II and III, `results/table3_r1000_b0_mlp_TMLE/`), as the paper's
+conditions for that variance estimator warn. The same SE also under-covers
+with logistic models when the exposure model is misspecified (88% and 92%),
+where the paper used the bootstrap.
 
 The paper's covariates are three binary variables, so a saturated logistic
 model is already correct, and ML can only match it, not beat it. Richer DGPs
@@ -129,9 +139,9 @@ model is already correct, and ML can only match it, not beat it. Richer DGPs
 
 ## Runtime
 
-At n = 2,500 one fit takes about 2 to 9 ms for CC, ICE, IPW and TMLE, and
-about 85 ms for MI (5 imputations x 5 chained-equation iterations). With
-1,000 bootstraps, one dataset under three specifications takes about 5
-minutes on one core, and MI is roughly 80% of that. The full Table 3 study
-(3,000 datasets) is about 250 core-hours, so use `make study-small` while
-developing and run `make study` on a machine with many cores.
+At n = 2,500 one fit takes about 3 to 17 ms for CC, ICE, IPW and TMLE, and
+about 1.4 s for MI (50 imputations x 5 chained-equation iterations). The
+authors' released code computes point estimates only (no bootstrap): that
+design (`--reps 1000 --boot 0`, all five methods) takes about 22 minutes on
+10 cores. With 1,000 bootstraps MI dominates and the full study takes days;
+TMLE alone with 1,000 bootstraps is a few hours on 10 cores.

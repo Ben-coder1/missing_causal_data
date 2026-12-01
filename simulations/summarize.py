@@ -8,7 +8,8 @@ paper does: bias, empirical SE, mean bootstrap SE, 95% coverage from the
 bootstrap Wald interval, the percentile interval and (TMLE only) the EIF
 interval, plus runtime. For the table3 study the paper's Table 3 values are
 joined alongside. Writes summary.csv, summary.md and heatmap_*.png into each
-run directory.
+run directory, plus table3_comparison.md (ours / paper, laid out like the
+paper's Table 3) when the paper's values are available.
 """
 
 import argparse
@@ -27,6 +28,8 @@ from paper_values import PAPER_TABLE3  # noqa: E402
 
 SPEC_ORDER = ['correct', 'misspecified_outcome', 'misspecified_exposure']
 METHOD_ORDER = ['CC', 'MI', 'ICE', 'IPW', 'TMLE']
+# Notes printed under a table, keyed (scenario, spec, label).
+FOOTNOTES = {}
 Z = 1.959963984540054
 
 
@@ -138,7 +141,61 @@ def to_markdown(summary, title):
                     cells[1] += f' ({int(row["n_errors"])} failed)'
             lines.append('| ' + ' | '.join(cells) + ' |')
         lines.append('')
+        for label in group['label']:
+            text = FOOTNOTES.get((scenario, spec, label))
+            if text:
+                lines += [f'Note: {text}', '']
     return '\n'.join(lines)
+
+
+def comparison_markdown(summary):
+    """Ours / paper in the layout of the paper's Table 3 (specs across)."""
+    specs = [s for s in SPEC_ORDER if s in set(summary['spec'])]
+    has_boot = summary.get('cp_wald', pd.Series(dtype=float)).notna().any()
+    cp_col = 'cp_wald' if has_boot else 'cp_eif'
+    cp_note = ('Our CP is from the bootstrap Wald interval.' if has_boot else
+               'Our CP is from the influence-function interval (TMLE only; the other '
+               'methods have no per-dataset interval without a bootstrap).')
+    reps = int(summary['n_reps'].max())
+    lines = ['# Table 3 replication: ours vs paper', '',
+             f'{reps} datasets per scenario. Each cell is **ours / paper**. Bias and SE x 100; '
+             'our SE is the empirical SE (SD of the estimates across datasets). '
+             f'{cp_note} The paper\'s CP is from a 1,000-resample bootstrap. '
+             f'Truth E(Y^1) = {TRUTH[ESTIMAND_A]:.4f}.', '']
+    header = ['Scenario', 'Method']
+    for k, _ in enumerate(specs, 1):
+        tag = ['i', 'ii', 'iii'][k - 1]
+        header += [f'Bias ({tag})', f'SE ({tag})', f'CP ({tag})']
+    lines += ['| ' + ' | '.join(header) + ' |',
+              '|---|---|' + '|'.join(['---:'] * (len(header) - 2)) + '|']
+    notes = []
+    for scenario, group in summary.groupby('scenario', sort=False):
+        labels = sorted(group['label'].unique(), key=method_key)
+        for i, label in enumerate(labels):
+            cells = []
+            for spec in specs:
+                row = group[(group['label'] == label) & (group['spec'] == spec)]
+                if row.empty:
+                    cells += ['', '', '']
+                    continue
+                row = row.iloc[0]
+                f = lambda col, d: _fmt(row.get(col), d) or '\u2014'  # noqa: E731
+                mark = ''
+                if (scenario, spec, label) in FOOTNOTES:
+                    mark = '\u2020' * (len(notes) + 1)
+                    notes.append(f'{mark} {scenario}, {spec.replace("_", " ")}, {label}: '
+                                 f'{FOOTNOTES[(scenario, spec, label)]}')
+                cells += [f'{f("bias_x100", 2)} / {f("paper_bias", 2)}{mark}',
+                          f'{f("emp_se_x100", 2)} / {f("paper_se", 2)}',
+                          f'{f(cp_col, 1)} / {f("paper_cp", 1)}']
+            name = scenario if i == 0 else ''
+            lines.append(f'| {name} | {label} | ' + ' | '.join(cells) + ' |')
+    names = {'correct': 'correctly specified', 'misspecified_outcome': 'misspecified outcome model',
+             'misspecified_exposure': 'misspecified exposure model'}
+    lines += ['', '; '.join(f'({t}) {names[s]}' for t, s in zip(['i', 'ii', 'iii'], specs)) + '.']
+    if notes:
+        lines += [''] + notes
+    return '\n'.join(lines) + '\n'
 
 
 # ---------------------------------------------------------------- heatmaps
@@ -245,8 +302,12 @@ def summarize_dir(run_dir, plots=True):
     summary = summarize_frame(raw, truth)
     summary.to_csv(run_dir / 'summary.csv', index=False)
     (run_dir / 'summary.md').write_text(to_markdown(summary, run_dir.name))
+    extra = ''
+    if 'paper_bias' in summary and summary['paper_bias'].notna().any():
+        (run_dir / 'table3_comparison.md').write_text(comparison_markdown(summary))
+        extra = ', table3_comparison.md'
     written = make_heatmaps(summary, run_dir, run_dir.name) if plots and not summary.empty else []
-    print(f'{run_dir}: summary.csv, summary.md' + (', ' + ', '.join(written) if written else ''))
+    print(f'{run_dir}: summary.csv, summary.md{extra}' + (', ' + ', '.join(written) if written else ''))
     return summary
 
 

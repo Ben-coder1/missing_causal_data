@@ -84,6 +84,16 @@ class SpecTests(unittest.TestCase):
         np.testing.assert_allclose(ours, ref, atol=1e-7)
 
 
+class SpecLayoutTests(unittest.TestCase):
+    def test_scenario_II_misspecifies_pi_RA_like_the_authors(self):
+        X = np.array([[1., 0., 1.], [0., 1., 1.]])  # [L_O, L_M1, L_M2]
+        for s, expected in (('I', 7), ('II', 2), ('III', 7)):
+            d = SCENARIOS[s](np.random.default_rng(30), 200)
+            design = build_models('misspecified_exposure', d.meta)['pi_RA'].design
+            with self.subTest(scenario=s):
+                self.assertEqual(design(X).shape[1], expected)
+
+
 class LargeSampleTests(unittest.TestCase):
     """One seed at n = 200k: consistency and the paper's robustness pattern."""
 
@@ -145,35 +155,21 @@ class InfluenceFunctionTests(unittest.TestCase):
 
 
 class LearnerTests(unittest.TestCase):
-    """Step 3: every learner, with and without cross-fitting, on TMLE-A/B."""
+    """Step 3: every learner on TMLE-A/B."""
 
     def test_learners_run_including_bootstrap_duplicates(self):
         for s in ('II', 'III'):
             d = SCENARIOS[s](np.random.default_rng(20), 1500)
             boot = np.random.default_rng(21).integers(0, d.n, d.n)
             for learner in LEARNERS[1:]:
-                for crossfit in (0, 3):
-                    models, data = apply_learner(build_models('correct', d.meta), d, learner, crossfit)
-                    for name in ('TMLE', 'IPW'):
-                        with self.subTest(scenario=s, learner=learner, crossfit=crossfit, method=name):
-                            with warnings.catch_warnings():
-                                warnings.simplefilter('ignore')
-                                r = run_method(name, data, models)
-                                b = run_method(name, data.subset(boot), models)
-                            self.assertTrue(0 < r['estimate'] < 1)
-                            self.assertTrue(0 < b['estimate'] < 1)
-
-    def test_crossfit_predicts_out_of_fold(self):
-        from nuisance.learners import CrossFitClassifier
-        rng = np.random.default_rng(22)
-        X = np.column_stack((np.arange(400.), rng.integers(0, 2, 400)))
-        y = rng.random(400) < .5
-        model = CrossFitClassifier(DesignLogisticClassifier(None), 4).fit(X, y)
-        p = model.predict_proba(X)
-        self.assertEqual(p.shape, (400, 2))
-        # Row 0 (fold 0) must be predicted by the model that excluded fold 0.
-        expected = model.models_[0].predict_proba(X[:1, 1:])
-        np.testing.assert_allclose(p[:1], expected)
+                models, data = apply_learner(build_models('correct', d.meta), d, learner)
+                with self.subTest(scenario=s, learner=learner):
+                    with warnings.catch_warnings():
+                        warnings.simplefilter('ignore')
+                        r = run_method('TMLE', data, models)
+                        b = run_method('TMLE', data.subset(boot), models)
+                    self.assertTrue(0 < r['estimate'] < 1)
+                    self.assertTrue(0 < b['estimate'] < 1)
 
 
 class RunnerTests(unittest.TestCase):

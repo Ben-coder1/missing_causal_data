@@ -4,7 +4,7 @@ Examples (from the simulations/ folder; see the Makefile for shortcuts):
     python run_study.py --study table3 --scale small
     python run_study.py --study table3 --scale full --jobs 8
     python run_study.py --study table3 --reps 50 --boot 200
-    python run_study.py --study table3 --learner rf --crossfit 5
+    python run_study.py --study table3 --learner rf
 
 Each (scenario, rep) is one task: the dataset and its bootstrap resamples
 are shared by every spec and method (common random numbers). Rows are
@@ -40,7 +40,7 @@ from methods import MethodNotAvailable, label, run_method  # noqa: E402
 from nuisance import build_models  # noqa: E402
 from nuisance.learners import LEARNERS, apply_learner, uses_pi  # noqa: E402
 
-FIELDS = ['study', 'scenario', 'spec', 'learner', 'crossfit', 'method', 'label',
+FIELDS = ['study', 'scenario', 'spec', 'learner', 'method', 'label',
           'rep', 'n', 'estimate', 'boot_se', 'boot_lo', 'boot_hi', 'boot_ok',
           'boot_failed', 'if_se', 'seconds_point', 'seconds_boot', 'error']
 
@@ -55,7 +55,7 @@ def _estimate(name, data, models, rng):
 
 def run_task(job):
     """One (scenario, rep): all specs x methods, point estimate + bootstrap."""
-    scenario, rep, n, boot, specs, method_names, learner, crossfit, study = job
+    scenario, rep, n, boot, specs, method_names, learner, study = job
     seq = np.random.SeedSequence([BASE_SEED, SCENARIO_INDEX[scenario], rep])
     data_seq, boot_seq, method_seq = seq.spawn(3)
     data = SCENARIOS[scenario](np.random.default_rng(data_seq), n)
@@ -69,9 +69,9 @@ def run_task(job):
             models = build_models(spec, data.meta)
             method_data = data
             if learner != 'parametric' and uses_pi(name):
-                models, method_data = apply_learner(models, data, learner, crossfit)
+                models, method_data = apply_learner(models, data, learner)
             row = dict(study=study, scenario=scenario, spec=spec, learner=learner,
-                       crossfit=crossfit, method=name, label=label(name, ident),
+                       method=name, label=label(name, ident),
                        rep=rep, n=n, error='')
             rng = np.random.default_rng(method_seq.spawn(1)[0])
             start = time.perf_counter()
@@ -106,10 +106,10 @@ def run_task(job):
     return rows
 
 
-def run_name(study, scale, learner, crossfit, reps, boot):
+def run_name(study, scale, learner, reps, boot):
     parts = [study, scale if scale else f'r{reps}_b{boot}']
     if learner != 'parametric':
-        parts.append(learner + (f'_cf{crossfit}' if crossfit else ''))
+        parts.append(learner)
     return '_'.join(parts)
 
 
@@ -125,8 +125,8 @@ def main(argv=None):
     parser.add_argument('--jobs', type=int, default=os.cpu_count())
     parser.add_argument('--learner', choices=LEARNERS, default='parametric',
                         help='learner for pi_A, pi_RA, pi_RL (step 3).')
-    parser.add_argument('--crossfit', type=int, default=0,
-                        help='number of cross-fitting folds for ML pi models (0 = none).')
+    parser.add_argument('--methods', default=None,
+                        help='comma-separated methods overriding the study list, e.g. TMLE,IPW.')
     parser.add_argument('--out', type=Path, default=HERE / 'results')
     args = parser.parse_args(argv)
 
@@ -136,9 +136,14 @@ def main(argv=None):
     n = args.n or preset['n']
     scale = args.scale if (args.scale and args.reps is None and args.boot is None
                            and args.n is None) else None
-    study = STUDIES[args.study]
+    study = dict(STUDIES[args.study])
+    if args.methods:
+        study['methods'] = [m.strip() for m in args.methods.split(',') if m.strip()]
 
-    out_dir = args.out / run_name(args.study, scale, args.learner, args.crossfit, reps, boot)
+    name = run_name(args.study, scale, args.learner, reps, boot)
+    if args.methods:
+        name += '_' + '-'.join(study['methods'])
+    out_dir = args.out / name
     out_dir.mkdir(parents=True, exist_ok=True)
     raw = out_dir / 'raw.csv'
     done = set()
@@ -146,7 +151,7 @@ def main(argv=None):
         with open(raw) as handle:
             done = {(r['scenario'], int(r['rep'])) for r in csv.DictReader(handle)}
     jobs = [(s, rep, n, boot, study['specs'], study['methods'], args.learner,
-             args.crossfit, args.study)
+             args.study)
             for s in study['scenarios'] for rep in range(reps) if (s, rep) not in done]
     print(f'{out_dir.name}: {len(jobs)} of {reps * len(study["scenarios"])} '
           f'datasets to run (n={n}, bootstrap={boot}, jobs={args.jobs})')
