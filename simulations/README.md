@@ -148,8 +148,23 @@ two pi learners, `logistic_main` and `mlp`, under two outcome specs:
 
 The pi models (pi_A, pi_RA, pi_RL) come from the learner; backward
 regressions have only binary inputs and stay saturated. The MLP is fixed at
-`MLP_PARAMS` in `nuisance/learners.py` ((32, 16), alpha 1e-3); override it
-with `--mlp-params '{"hidden_layer_sizes": [64], "alpha": 0.01}'`.
+`MLP_PARAMS` in `nuisance/learners.py` ((32, 16), alpha 1e-3). Settings are
+changed in Python only, in a study in `config.py`:
+
+```python
+'my_study': dict(_STEP4, scenarios=['D2-I'],
+                 learners=['mlp', ('mlp64', make_pipeline(StandardScaler(), MLPClassifier((64,))))],
+                 learner_params={'mlp': {'alpha': 0.01}}),
+```
+
+A learner is a built-in name (`logistic_main`, `rf`, `gbm`, `mlp`), any
+classifier object with `fit` and `predict_proba`, or a `(name, model)` pair;
+`learner_params` overrides a built-in learner's defaults. The same arguments
+work in `choose_models(spec, meta, learner, 'TMLE', learner_params)`. A model
+object is copied for each fit and any unset `random_state` (nested ones
+too) gets the dataset's seed. settings.json records it by its `repr`, so a
+resumed run notices most but not all changes to it. With `--jobs` above 1
+it must be picklable (no lambdas).
 
 ```bash
 cd simulations
@@ -230,7 +245,11 @@ comparisons between methods are paired.
 ## Step 3: machine-learning pi models
 
 `--learner {logistic_main, rf, gbm, mlp}` replaces pi_A, pi_RA and pi_RL in
-TMLE (the package's estimators interface; other methods stay parametric). The
+TMLE (the package's estimators interface). The default, `--learner spec`
+(called `parametric` in earlier results), keeps the spec's own pi models, and
+the other methods always use them. `choose_models(spec, meta, learner,
+method, learner_params)` in `nuisance/specs.py` returns every model a method
+fits. The
 outcome model stays as the specification says, so `misspecified_outcome` with
 an ML learner asks whether flexible pi models keep TMLE consistent. Models are
 fit in-sample, as in the paper's Algorithm 1 (no cross-fitting). ML

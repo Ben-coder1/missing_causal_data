@@ -129,21 +129,114 @@ class FamilySpecTests(unittest.TestCase):
         from nuisance.learners import MLP_PARAMS, make_learner
         default = make_learner('mlp').base.steps[-1][1]
         self.assertEqual(default.hidden_layer_sizes, MLP_PARAMS['hidden_layer_sizes'])
-        custom = make_learner('mlp', mlp_params={'hidden_layer_sizes': [8], 'alpha': .5})
+        custom = make_learner('mlp', params={'hidden_layer_sizes': [8], 'alpha': .5})
         self.assertEqual(custom.base.steps[-1][1].hidden_layer_sizes, (8,))
         self.assertEqual(custom.base.steps[-1][1].alpha, .5)
-        scalar = make_learner('mlp', mlp_params={'hidden_layer_sizes': 64, 'random_state': 3})
+        scalar = make_learner('mlp', params={'hidden_layer_sizes': 64, 'random_state': 3})
         self.assertEqual(scalar.base.steps[-1][1].hidden_layer_sizes, (64,))
         self.assertEqual(scalar.base.steps[-1][1].random_state, 3)
+
+    def test_learner_settings_and_old_names(self):
+        from nuisance import choose_models
+        from nuisance.learners import make_learner
+        d = SCENARIOS['I'](np.random.default_rng(0), 300)
+        forest = make_learner('rf', params={'n_estimators': 7}).base
+        self.assertEqual((forest.n_estimators, forest.min_samples_leaf), (7, 20))
+        with self.assertRaises(ValueError):
+            make_learner('logistic_main', params={'C': 1})
+        spec = choose_models('correct', d.meta)
+        for old in ('parametric', 'spec'):
+            same = choose_models('correct', d.meta, old, 'TMLE')
+            self.assertEqual({k: type(v) for k, v in same.items()}, {k: type(v) for k, v in spec.items()})
+        mlp = choose_models('correct', d.meta, 'mlp', 'TMLE', {'mlp': {'hidden_layer_sizes': [5]}})
+        self.assertEqual(mlp['pi_A'].base.steps[-1][1].hidden_layer_sizes, (5,))
+        for key in ('outcome', 'backward'):          # only the pi models change
+            self.assertEqual(type(mlp[key].design), type(spec[key].design))
+            self.assertEqual(vars(mlp[key].design), vars(spec[key].design))
+        for method in ('IPW', None):
+            with self.assertRaises(ValueError):
+                choose_models('correct', d.meta, 'mlp', method)
+
+    def test_any_model_object_is_a_learner(self):
+        import run_study
+        from sklearn.linear_model import LogisticRegression
+        from sklearn.ensemble import RandomForestClassifier
+        from nuisance import choose_models
+        from nuisance.learners import learner_name
+        d = SCENARIOS['I'](np.random.default_rng(0), 300)
+        model = LogisticRegression(C=.5)
+        for learner, name in ((model, 'LogisticRegression'), (('lr_half', model), 'lr_half')):
+            self.assertEqual(learner_name(learner), name)
+            models = choose_models('correct', d.meta, learner, 'TMLE')
+            self.assertIsNot(models['pi_A'].base, model)            # a copy for each fit
+            self.assertEqual(models['pi_A'].base.C, .5)
+        forest = choose_models('correct', d.meta, RandomForestClassifier(), 'TMLE')['pi_A'].base
+        self.assertEqual(forest.random_state, 0)                    # seeded when left unset
+        with self.assertRaises(TypeError):
+            choose_models('correct', d.meta, object(), 'TMLE')
+        with self.assertRaises(ValueError):
+            choose_models('correct', d.meta, ('lr', model), 'TMLE', {'lr': {'C': 1}})
+        rows = run_study.run_task(('D2-IB', 0, 400, 0, ['main_effects'], ['TMLE'],
+                                   ['mlp', ('lr_half', model)], 'test', {}))
+        self.assertEqual([r['learner'] for r in rows], ['mlp', 'lr_half'])
+        self.assertFalse([r['error'] for r in rows if r['error']])
+
+    def test_model_object_edge_cases(self):
+        from sklearn.ensemble import RandomForestClassifier
+        from sklearn.pipeline import make_pipeline
+        from sklearn.preprocessing import StandardScaler
+        from nuisance.learners import learner_name, make_learner
+
+        class Plain:                       # fit/predict_proba but no get_params
+            def fit(self, X, y):
+                self.classes_ = np.unique(y)
+                self.p = y.mean()
+                return self
+
+            def predict_proba(self, X):
+                return np.column_stack((np.full(len(X), 1 - self.p), np.full(len(X), self.p)))
+
+        X, y = np.random.default_rng(0).normal(size=(50, 2)), np.r_[np.zeros(25), np.ones(25)]
+        self.assertTrue(np.allclose(make_learner(Plain()).fit(X, y).predict_proba(X)[:, 1], .5))
+        pipe = make_learner(make_pipeline(StandardScaler(), RandomForestClassifier()), seed=7)
+        self.assertEqual(pipe.base.get_params()['randomforestclassifier__random_state'], 7)
+        for reserved in ('spec', 'parametric', 'mlp'):
+            with self.assertRaises(ValueError):
+                learner_name((reserved, Plain()))
+
+    def test_old_settings_and_rows_still_resume(self):
+        import csv
+        import json
+        import tempfile
+        import run_study
+        from nuisance.learners import MLP_PARAMS
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            old = {'learners': ['parametric', 'mlp'], 'mlp_params': dict(MLP_PARAMS, hidden_layer_sizes=[8])}
+            (out / 'settings.json').write_text(json.dumps(old))
+            (out / 'raw.csv').write_text('x\n')
+            run_study.check_settings(out, {'learners': ['spec', 'mlp'], 'learner_settings': {
+                'spec': None, 'mlp': dict(MLP_PARAMS, hidden_layer_sizes=[8])}})
+            with self.assertRaises(SystemExit):
+                run_study.check_settings(out, {'learners': ['spec', 'mlp'], 'learner_settings': {
+                    'spec': None, 'mlp': MLP_PARAMS}})
+            row = dict.fromkeys(run_study.FIELDS, '')
+            row.update(scenario='I', rep=0, spec='correct', method='IPW', learner='parametric')
+            with open(out / 'raw.csv', 'w', newline='') as handle:
+                writer = csv.DictWriter(handle, fieldnames=run_study.FIELDS)
+                writer.writeheader()
+                writer.writerow(row)
+            self.assertEqual(run_study.completed_datasets(out / 'raw.csv', [('correct', 'IPW', 'spec')]),
+                             {('I', 0)})
 
     def test_row_cut_inside_the_error_field_is_rerun(self):
         import csv
         import tempfile
         import run_study
         row = dict.fromkeys(run_study.FIELDS, '')
-        row.update(scenario='I', spec='correct', method='MI', learner='parametric',
+        row.update(scenario='I', spec='correct', method='MI', learner='spec',
                    error='not available: a, "quoted"\nreason')
-        expected = [('correct', 'MI', 'parametric')]
+        expected = [('correct', 'MI', 'spec')]
         with tempfile.TemporaryDirectory() as tmp:
             raw = Path(tmp) / 'raw.csv'
             with open(raw, 'w', newline='') as handle:

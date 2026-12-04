@@ -21,7 +21,7 @@ from dgp import PAPER_SCENARIOS, SCENARIOS, TRUTH  # noqa: E402
 from dgp.common import generate_covariates, outcome_probability  # noqa: E402
 from methods import label, run_method  # noqa: E402
 from nuisance import choose_models  # noqa: E402
-from nuisance.learners import LEARNERS, apply_learner  # noqa: E402
+from nuisance.learners import LEARNERS  # noqa: E402
 from nuisance.specs import DesignLogisticClassifier, Saturated  # noqa: E402
 
 PSI = TRUTH[1]
@@ -162,7 +162,7 @@ class LearnerTests(unittest.TestCase):
             d = SCENARIOS[s](np.random.default_rng(20), 1500)
             boot = np.random.default_rng(21).integers(0, d.n, d.n)
             for learner in LEARNERS[1:]:
-                models, data = apply_learner(choose_models('correct', d.meta), d, learner)
+                models, data = choose_models('correct', d.meta, learner, 'TMLE'), d
                 with self.subTest(scenario=s, learner=learner):
                     with warnings.catch_warnings():
                         warnings.simplefilter('ignore')
@@ -191,7 +191,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_run_names_separate_sample_sizes(self):
         import run_study
-        names = {run_study.run_name('step4_n', None, 'parametric', 500, 0, n)
+        names = {run_study.run_name('step4_n', None, 'spec', 500, 0, n)
                  for n in (500, 1000, 2500)}
         self.assertEqual(len(names), 3)
 
@@ -232,7 +232,7 @@ class RunnerTests(unittest.TestCase):
         with mock.patch.object(run_study, 'run_method',
                                lambda *a: {'estimate': next(values)}):
             return run_study.run_task(('I', 0, 200, boot, ['correct'], list(methods),
-                                       ['parametric'], 'test', None))[0]
+                                       ['spec'], 'test', None))[0]
 
     def test_bootstrap_failures_give_no_interval(self):
         row = self._task([.3, .2, .4] + [np.nan] * 8)
@@ -248,12 +248,21 @@ class RunnerTests(unittest.TestCase):
         import run_study
         def mi(methods):
             rows = run_study.run_task(('II', 0, 400, 0, ['correct'], methods,
-                                       ['parametric'], 'test', None))
+                                       ['spec'], 'test', None))
             return next(r['estimate'] for r in rows if r['method'] == 'MI')
         self.assertEqual(mi(['MI']), mi(['CC', 'MI']))
 
 
 class SummaryTests(unittest.TestCase):
+    def test_old_learner_name_merges_with_new(self):
+        from summarize import summarize_frame
+        old = self.frame(label='TMLE-A (parametric)', learner='parametric')
+        new = self.frame(label='TMLE-A (spec)', learner='spec', rep=[2, 3])
+        import pandas as pd
+        out = summarize_frame(pd.concat([old, new]), truth=.3)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(int(out['n_reps'].iloc[0]), 4)
+
     def frame(self, **extra):
         import pandas as pd
         return pd.DataFrame(dict({'scenario': 'I', 'spec': 'correct', 'label': 'IPW-A',

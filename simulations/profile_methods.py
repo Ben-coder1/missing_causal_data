@@ -94,7 +94,7 @@ def main(argv=None):
     ident = data.meta['identification']
     shares, timings, labels = {}, {}, []
     for name in tqdm(args.methods, desc='methods', unit='method'):
-        models = choose_models(args.spec, data.meta)
+        models = choose_models(args.spec, data.meta, method=name)
         method_label = label(name, ident)
         rng = np.random.default_rng(args.seed)
         profiler = cProfile.Profile()

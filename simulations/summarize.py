@@ -60,6 +60,10 @@ def summarize_frame(raw, truth=None):
         raw[column] = _num(raw, column)
 
     raw = raw.replace([np.inf, -np.inf], np.nan)
+    if 'learner' in raw:      # results from before 'parametric' was renamed 'spec'
+        raw['learner'] = raw['learner'].replace({'parametric': 'spec'})
+        if 'label' in raw:
+            raw['label'] = raw['label'].astype(str).str.replace(' (parametric)', ' (spec)', regex=False)
     key = [c for c in ('scenario', 'spec', 'label', 'rep') if c in raw]
     if 'rep' in raw and raw.duplicated(key).any():
         raise ValueError(f'{int(raw.duplicated(key).sum())} duplicate rows (same {", ".join(key)}).')

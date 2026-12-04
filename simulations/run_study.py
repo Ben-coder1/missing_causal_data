@@ -22,6 +22,7 @@ import csv
 import io
 import json
 import os
+import pickle
 import sys
 import time
 import warnings
@@ -44,7 +45,8 @@ from dgp import PAPER_SCENARIOS, SCENARIOS  # noqa: E402
 from methods import MethodNotAvailable, label, run_method  # noqa: E402
 from nuisance import choose_models  # noqa: E402
 from methods.mi import M_IMPUTATIONS, MAX_ITERATIONS  # noqa: E402
-from nuisance.learners import LEARNERS, MLP_PARAMS, apply_learner, uses_pi  # noqa: E402
+from nuisance.learners import (LEARNERS, OLD_NAMES as OLD_LEARNER_NAMES,  # noqa: E402
+                               learner_name, learner_settings, uses_pi)
 
 FIELDS = ['study', 'scenario', 'spec', 'learner', 'method', 'label',
           'rep', 'n', 'estimate', 'boot_se', 'boot_lo', 'boot_hi', 'boot_ok',
@@ -71,7 +73,7 @@ def expected_combos(specs, method_names, learners):
     """(spec, method, learner) rows of one dataset. TMLE runs once per learner;
     other methods use the spec's models."""
     return [(spec, name, learner) for spec in specs for name in method_names
-            for learner in (learners if uses_pi(name) else ['parametric'])]
+            for learner in (learners if uses_pi(name) else ['spec'])]
 
 
 def _method_rngs(method_seq, name):
@@ -84,7 +86,7 @@ def _method_rngs(method_seq, name):
 
 def run_task(job):
     """One (scenario, rep): all specs x methods, point estimate + bootstrap."""
-    scenario, rep, n, boot, specs, method_names, learners, study, mlp_params = job
+    scenario, rep, n, boot, specs, method_names, learners, study, learner_params = job
     seq = np.random.SeedSequence([BASE_SEED, SCENARIO_INDEX[scenario], rep])
     data_seq, boot_seq, method_seq = seq.spawn(3)
     data = SCENARIOS[scenario](np.random.default_rng(data_seq), n)
@@ -94,11 +96,9 @@ def run_task(job):
 
     rows = []
     for spec, name, learner in expected_combos(specs, method_names, learners):
-        models = choose_models(spec, data.meta)
+        models = choose_models(spec, data.meta, learner, name, learner_params)
         method_data = data
-        if learner != 'parametric':
-            models, method_data = apply_learner(models, data, learner,
-                                                mlp_params=mlp_params)
+        learner = learner_name(learner)
         row_label = label(name, ident)
         if len(learners) > 1 and uses_pi(name):
             row_label += f' ({learner})'
@@ -145,7 +145,7 @@ def run_name(study, scale, learner, reps, boot, n=DEFAULT_N):
     parts = [study, scale if scale else f'r{reps}_b{boot}']
     if n != DEFAULT_N:
         parts.append(f'n{n}')
-    if learner != 'parametric':
+    if learner_name(learner) != 'spec':
         parts.append(learner)
     return '_'.join(parts)
 
@@ -153,12 +153,12 @@ def run_name(study, scale, learner, reps, boot, n=DEFAULT_N):
 def check_settings(out_dir, settings):
     """Write settings.json for a new run; refuse to resume a different one."""
     path, raw = out_dir / 'settings.json', out_dir / 'raw.csv'
-    settings = json.loads(json.dumps(settings))
+    settings = json.loads(json.dumps(settings, default=repr))   # e.g. a RandomState in learner_params
     if raw.exists() and not path.exists():
         sys.exit(f'{raw} has no settings.json (an older run), so it cannot be resumed safely. '
                  'Move it or pass another --out.')
     if raw.exists():
-        old = json.loads(path.read_text())
+        old = _upgrade_settings(json.loads(path.read_text()))
         changed = [k for k in sorted(settings.keys() | old.keys()) if settings.get(k) != old.get(k)]
         if changed:
             sys.exit(f'{out_dir} was run with different settings: '
@@ -168,12 +168,27 @@ def check_settings(out_dir, settings):
         path.write_text(json.dumps(settings, indent=2) + '\n')
 
 
+def _upgrade_settings(old):
+    """Read settings.json files written before the learner renames."""
+    old = dict(old)
+    if 'learners' in old:
+        old['learners'] = [learner_name(name) for name in old['learners']]
+    if 'mlp_params' in old:
+        mlp = old.pop('mlp_params')
+        old['learner_settings'] = ({name: learner_settings(name) for name in old['learners']}
+                                   | ({'mlp': mlp} if mlp is not None else {}))
+    return old
+
+
 def completed_datasets(raw, expected):
     """The (scenario, rep) pairs with exactly the expected rows. Rows of any
     other dataset (a run stopped mid-write) are removed, so it is rerun."""
     with open(raw, newline='', errors='replace') as handle:   # a cut can split a character
         text = handle.read()
     rows = list(csv.DictReader(io.StringIO(text, newline='')))
+    for r in rows:
+        if r.get('learner') is not None:
+            r['learner'] = learner_name(r['learner'])
     # A last row cut mid-write has no line end, or an unclosed quote. It can
     # still parse (a cut inside `error`, the last field), so drop it here.
     total = len(rows)
@@ -208,12 +223,9 @@ def main(argv=None):
     parser.add_argument('--boot', type=int)
     parser.add_argument('--n', type=int)
     parser.add_argument('--jobs', type=int, default=os.cpu_count())
-    parser.add_argument('--learner', choices=LEARNERS, default='parametric',
-                        help="learner for pi_A, pi_RA, pi_RL (step 3); a study's "
-                             "'learners' list takes precedence.")
-    parser.add_argument('--mlp-params', type=json.loads, default=None,
-                        help='JSON overriding the MLP settings, e.g. '
-                             '\'{"hidden_layer_sizes": [64], "alpha": 0.01}\'.')
+    parser.add_argument('--learner', choices=LEARNERS + tuple(OLD_LEARNER_NAMES), default='spec',
+                        help="TMLE's pi models: 'spec' (the spec's own) or a learner (step 3); "
+                             "a study's 'learners' list takes precedence.")
     parser.add_argument('--methods', default=None,
                         help='comma-separated methods overriding the study list, e.g. TMLE,IPW.')
     parser.add_argument('--out', type=Path, default=HERE / 'results')
@@ -229,12 +241,21 @@ def main(argv=None):
     if args.methods:
         study['methods'] = [m.strip() for m in args.methods.split(',') if m.strip()]
 
-    learners = study.get('learners', [args.learner])
-    mlp_params = args.mlp_params if args.mlp_params is not None else study.get('mlp_params')
-    name = run_name(args.study, scale, args.learner if 'learners' not in study else 'parametric',
+    # A study's learners (config.py) may be built-in names, model objects or
+    # (name, model) pairs; rows and settings use their names.
+    learners = list(study.get('learners', [args.learner]))
+    try:
+        names = [learner_name(learner) for learner in learners]
+    except ValueError as error:
+        sys.exit(str(error))
+    if len(set(names)) != len(names):
+        sys.exit(f'Learner names must be unique; got {names}. Name models with (name, model).')
+    learner_params = study.get('learner_params') or {}
+    unused = set(learner_params) - set(names)
+    if unused:
+        sys.exit(f"Study {args.study!r} has learner_params for {sorted(unused)}, which it does not use.")
+    name = run_name(args.study, scale, args.learner if 'learners' not in study else 'spec',
                     reps, boot, n)
-    if args.mlp_params is not None:
-        name += '_mlp-' + '-'.join(f'{k}{v}' for k, v in sorted(args.mlp_params.items())).replace(' ', '')
     if args.methods:
         name += '_' + '-'.join(study['methods'])
     out_dir = args.out / name
@@ -242,16 +263,17 @@ def main(argv=None):
     raw = out_dir / 'raw.csv'
     settings = {
         'study': args.study, 'scenarios': study['scenarios'], 'specs': study['specs'],
-        'methods': study['methods'], 'learners': learners, 'n': n, 'reps': reps, 'boot': boot,
-        'mlp_params': dict(MLP_PARAMS, **(mlp_params or {})) if 'mlp' in learners else None,
+        'methods': study['methods'], 'learners': names, 'n': n, 'reps': reps, 'boot': boot,
+        'learner_settings': {name: learner_settings(learner, learner_params.get(name))
+                             for name, learner in zip(names, learners)},
         'mi': {'m': M_IMPUTATIONS, 'iterations': MAX_ITERATIONS},
         'min_boot_success': MIN_BOOT_SUCCESS, 'base_seed': BASE_SEED, 'estimand_a': ESTIMAND_A,
     }
     check_settings(out_dir, settings)
-    expected = expected_combos(study['specs'], study['methods'], learners)
+    expected = expected_combos(study['specs'], study['methods'], names)
     done = completed_datasets(raw, expected) if raw.exists() else set()
     jobs = [(s, rep, n, boot, study['specs'], study['methods'], learners,
-             args.study, mlp_params)
+             args.study, learner_params)
             for s in study['scenarios'] for rep in range(reps) if (s, rep) not in done]
     print(f'{out_dir.name}: {len(jobs)} of {reps * len(study["scenarios"])} '
           f'datasets to run (n={n}, bootstrap={boot}, jobs={args.jobs})')
@@ -266,6 +288,11 @@ def main(argv=None):
                 writer.writerows(run_task(job))
                 handle.flush()
         else:
+            try:
+                pickle.dumps((learners, learner_params))
+            except Exception as error:     # e.g. a lambda inside a model
+                sys.exit(f'The learners cannot be sent to parallel jobs ({error}); '
+                         'use --jobs 1 or a model without lambdas.')
             with ProcessPoolExecutor(args.jobs) as pool:
                 futures = [pool.submit(run_task, job) for job in jobs]
                 for future in tqdm(as_completed(futures), total=len(futures),

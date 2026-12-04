@@ -120,17 +120,33 @@ class DesignGLMRegressor:
 
 
 # ------------------------------------------------------- working models
-def choose_models(spec, meta):
-    """The working models a scenario's methods fit, for one specification.
+def choose_models(spec, meta, learner='spec', method=None, learner_params=None):
+    """Every working model one method fits, for one scenario, spec and learner.
 
-    Uses the D1-D4 models for a step 4 family and the paper's models for
-    everything else. Returns a dict with keys outcome, backward, pi_A, pi_RA,
-    pi_RL. Objects are unfitted templates; the package and the methods copy
-    them per fit.
+    The spec gives the outcome, backward and pi models: the D1-D4 models
+    for a step 4 family, the paper's models for everything else. A learner
+    other than 'spec' then replaces the three pi models (pi_A, pi_RA,
+    pi_RL); only TMLE takes a learner, so with another method it must be
+    'spec', and method is required whenever learner is not 'spec'.
+
+    learner is 'spec', a built-in name ('logistic_main', 'rf', 'gbm',
+    'mlp'), any classifier object with fit and predict_proba, or a
+    (name, model) pair. learner_params maps a built-in learner's name to
+    settings overriding its defaults, e.g. {'mlp': {'hidden_layer_sizes': [64]}}.
+
+    Returns a dict with keys outcome, backward, pi_A, pi_RA, pi_RL. Objects
+    are unfitted templates; the package and the methods copy them per fit.
     """
-    if 'family' in meta:
-        return build_family_models(spec, meta)
-    return build_paper_models(spec, meta)
+    from .learners import apply_learner, learner_name, uses_pi   # learners imports this module
+    models = build_family_models(spec, meta) if 'family' in meta else build_paper_models(spec, meta)
+    name = learner_name(learner)
+    if name == 'spec':
+        return models
+    if method is None:
+        raise ValueError('Pass method when choosing a learner: only TMLE takes one.')
+    if not uses_pi(method):
+        raise ValueError(f'Only TMLE takes a learner; {method} uses the spec\'s models.')
+    return apply_learner(models, learner, params=(learner_params or {}).get(name))
 
 
 def build_paper_models(spec, meta):
