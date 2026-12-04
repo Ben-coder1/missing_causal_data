@@ -41,7 +41,7 @@ scenario, and in IA/IB about 20% of each L_M.
 Stress dials (on D2 in structure I):
     positivity      the exposure's linear predictor x gamma, gamma = 1, 2, 3
     missingness     R's intercept shifted for about 15%, 30%, 50% of A missing
-    sample size     run_study.py --n, over SAMPLE_SIZES (no DGP change)
+    sample size     the step4_n study, over SAMPLE_SIZES (no DGP change)
 
 "Linear" describes the generating logits given L and the U's. In IA and IB
 the pi models the methods fit average over U4-U6 (and selection), so they

@@ -4,6 +4,7 @@ Takes about a minute.
 """
 
 import csv
+import json
 import sys
 import tempfile
 import unittest
@@ -178,16 +179,26 @@ class RunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             argv = ['--study', 'table3', '--reps', '2', '--boot', '3',
                     '--jobs', '1', '--out', tmp]
-            out_dir = run_study.main(argv)
+            out_dir = run_study.main(argv, summarize=False)
             raw = Path(out_dir) / 'raw.csv'
             with open(raw) as handle:
                 rows = list(csv.DictReader(handle))
             self.assertEqual(len(rows), 3 * 2 * 3 * 5)
             self.assertFalse([r['error'] for r in rows if r['error']])
             self.assertTrue(all(r['boot_ok'] == '3' for r in rows))
-            run_study.main(argv)
+            run_study.main(argv, summarize=False)
             with open(raw) as handle:
                 self.assertEqual(len(list(csv.DictReader(handle))), len(rows))
+
+    def test_study_sizes_give_one_run_per_n(self):
+        import run_study
+        from unittest import mock
+        study = {'scenarios': ['I'], 'specs': ['correct'], 'methods': ['TMLE'], 'sizes': [300, 400]}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(run_study.STUDIES, tiny=study):
+            out = run_study.main(['--study', 'tiny', '--reps', '1', '--boot', '0', '--jobs', '1', '--out', tmp],
+                                 summarize=False)
+            self.assertEqual([Path(d).name for d in out], ['tiny_r1_b0_n300', 'tiny_r1_b0_n400'])
+            self.assertEqual(json.loads((Path(out[0]) / 'settings.json').read_text())['n'], 300)
 
     def test_run_names_separate_sample_sizes(self):
         import run_study
@@ -198,7 +209,8 @@ class RunnerTests(unittest.TestCase):
     def _run(self, tmp, *extra):
         import run_study
         return Path(run_study.main(['--study', 'table3', '--reps', '2', '--boot', '0', '--methods',
-                                    'CC,IPW', '--jobs', '1', '--out', tmp, *extra]))
+                                    'CC,IPW', '--jobs', '1', '--out', tmp, *extra],
+                                   summarize=False))
 
     def test_partial_dataset_is_rerun_once(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -309,8 +321,7 @@ class CompareTests(unittest.TestCase):
             tmp = Path(tmp)
             r.to_csv(tmp / 'r.csv', index=False)
             p[p['rep'] == 1].to_csv(tmp / 'p.csv', index=False)
-            compare.main(['--r-estimates', str(tmp / 'r.csv'), '--package-estimates',
-                          str(tmp / 'p.csv'), '--out', str(tmp / 'o.md')])
+            compare.main(tmp / 'r.csv', tmp / 'p.csv', tmp / 'o.md')
             self.assertIn('| I | correct | 2 | ok | missing |', (tmp / 'o.md').read_text())
         with self.assertRaises(pd.errors.MergeError):
             compare.match(r, pd.concat([p, p]))

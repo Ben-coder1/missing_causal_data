@@ -1,7 +1,6 @@
 """Profile where each method spends its time.
 
-Usage (from simulations/):
-    python profile_methods.py --scenario III --n 2500 --repeats 20 --out results/profile
+Run it with `make profile`.
 
 Runs each method `repeats` times on one simulated dataset under cProfile
 (correct specification), writes <method>.txt with the top 25 functions by
@@ -29,9 +28,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from config import STUDIES  # noqa: E402
-from dgp import SCENARIOS  # noqa: E402
+from dgp import PAPER_SCENARIOS, SCENARIOS  # noqa: E402
 from methods import MethodNotAvailable, label, run_method  # noqa: E402
 from nuisance import choose_models  # noqa: E402
+
+METHODS = STUDIES['table3']['methods']
+SPEC = 'correct'        # the paper's specs only: SCENARIOS I, II, III
+SEED = 0
 
 COMPONENTS = ['logistic fitting', 'design building', 'package (TMLE/targeting)',
               'imputation (MI)', 'other']
@@ -80,23 +83,20 @@ def component_shares(stats):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--scenario', choices=SCENARIOS, default='III')
-    parser.add_argument('--spec', default='correct')
+    parser.add_argument('--scenario', choices=PAPER_SCENARIOS, default='III')
     parser.add_argument('--n', type=int, default=2500)
     parser.add_argument('--repeats', type=int, default=20)
-    parser.add_argument('--methods', nargs='+', default=STUDIES['table3']['methods'])
-    parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--out', type=Path, default=HERE / 'results' / 'profile')
     args = parser.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
 
-    data = SCENARIOS[args.scenario](np.random.default_rng(args.seed), args.n)
+    data = SCENARIOS[args.scenario](np.random.default_rng(SEED), args.n)
     ident = data.meta['identification']
     shares, timings, labels = {}, {}, []
-    for name in tqdm(args.methods, desc='methods', unit='method'):
-        models = choose_models(args.spec, data.meta, method=name)
+    for name in tqdm(METHODS, desc='methods', unit='method'):
+        models = choose_models(SPEC, data.meta, method=name)
         method_label = label(name, ident)
-        rng = np.random.default_rng(args.seed)
+        rng = np.random.default_rng(SEED)
         profiler = cProfile.Profile()
         try:
             with warnings.catch_warnings():
@@ -135,7 +135,7 @@ def main(argv=None):
                 ax.text(j, i, f'{matrix[i, j]:.0f}%', ha='center', va='center', fontsize=9,
                         color='white' if matrix[i, j] > 55 else 'black')
         fig.colorbar(image, ax=ax, label='% of time')
-        ax.set_title(f'Where time goes: scenario {args.scenario}, n={args.n}, {args.spec}')
+        ax.set_title(f'Where time goes: scenario {args.scenario}, n={args.n}, {SPEC}')
         fig.tight_layout()
         fig.savefig(args.out / 'profile_heatmap.png', dpi=150)
         plt.close(fig)

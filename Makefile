@@ -9,11 +9,12 @@ PY       ?= python3
 JOBS     ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 STUDY    ?= table3
 STUDIES  ?= table3
+STEP4    ?= step4 step4_positivity step4_missing step4_n
 LEARNER  ?= mlp
 RESULTS  ?= results
 SIM      := cd simulations &&
 
-.PHONY: help install test smoke study-small study summarize profile ml-small compare-original clean-results
+.PHONY: help install test smoke study-small study fast summarize profile ml-small compare-original clean-results
 
 help:
 	@echo "make install       install Python dependencies"
@@ -21,11 +22,12 @@ help:
 	@echo "make smoke         4 datasets x 10 bootstraps for STUDY ($(STUDY)): checks the pipeline end to end"
 	@echo "make study-small   reduced scale: 100 datasets x 100 bootstraps for each of STUDIES ($(STUDIES))"
 	@echo "make study         the paper's scale: 1,000 datasets x 1,000 bootstraps for each of STUDIES (days on a laptop)"
+	@echo "make fast          step 4: 500 datasets, no bootstrap, for each of STEP4 ($(STEP4))"
 	@echo "make summarize     rebuild tables and heatmaps for every run in $(RESULTS)/"
 	@echo "make profile       cProfile each method and draw the runtime heatmap"
 	@echo "make ml-small      step 3: ML pi models (LEARNER=$(LEARNER)) for TMLE, 100 datasets, EIF-based CIs"
 	@echo "make compare-original  the package vs the authors' R code on their own datasets (needs R)"
-	@echo "Variables: JOBS=$(JOBS) STUDY=$(STUDY) STUDIES='$(STUDIES)' LEARNER RESULTS"
+	@echo "Variables: JOBS=$(JOBS) STUDY=$(STUDY) STUDIES='$(STUDIES)' STEP4 LEARNER RESULTS"
 
 install:
 	$(PY) -m pip install -r simulations/requirements.txt
@@ -35,18 +37,20 @@ test:
 
 smoke:
 	$(SIM) $(PY) run_study.py --study $(STUDY) --scale smoke --jobs $(JOBS) --out $(RESULTS)
-	$(SIM) $(PY) summarize.py $(RESULTS)/$(STUDY)_smoke
 
 study-small:
 	@cd simulations && for s in $(STUDIES); do \
 		$(PY) run_study.py --study $$s --scale small --jobs $(JOBS) --out $(RESULTS) || exit 1; \
-		$(PY) summarize.py $(RESULTS)/$${s}_small || exit 1; \
 	done
 
 study:
 	@cd simulations && for s in $(STUDIES); do \
 		$(PY) run_study.py --study $$s --scale full --jobs $(JOBS) --out $(RESULTS) || exit 1; \
-		$(PY) summarize.py $(RESULTS)/$${s}_full || exit 1; \
+	done
+
+fast:
+	@cd simulations && for s in $(STEP4); do \
+		$(PY) run_study.py --study $$s --scale fast --jobs $(JOBS) --out $(RESULTS) || exit 1; \
 	done
 
 summarize:
@@ -60,7 +64,6 @@ profile:
 ml-small:
 	$(SIM) $(PY) run_study.py --study $(STUDY) --reps 100 --boot 0 --learner $(LEARNER) \
 		--methods TMLE --jobs $(JOBS) --out $(RESULTS)
-	$(SIM) $(PY) summarize.py $(RESULTS)/$(STUDY)_r100_b0_$(LEARNER)_TMLE
 
 compare-original:
 	cd simulations/compare_to_original && Rscript export_R.R data 1000 && \
@@ -68,4 +71,4 @@ compare-original:
 		$(PY) run_package.py --reps 1000 --jobs $(JOBS) && $(PY) compare.py
 
 clean-results:
-	$(SIM) rm -rf $(RESULTS)/*_smoke
+	$(SIM) rm -rf $(RESULTS)/*_smoke $(RESULTS)/*_smoke_n*

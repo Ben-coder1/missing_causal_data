@@ -5,6 +5,8 @@ number of simulated datasets (reps) and bootstrap resamples (boot); the
 paper's design is the 'full' scale.
 """
 
+from dgp.families import SAMPLE_SIZES
+
 STUDIES = {
     # Main paper, Table 3.
     'table3': {
@@ -22,8 +24,8 @@ STUDIES.update({
     'step4': dict(_STEP4, scenarios=_FAMILY_CELLS),
     'step4_positivity': dict(_STEP4, scenarios=['D2-I', 'D2-I-pos2', 'D2-I-pos3']),
     'step4_missing': dict(_STEP4, scenarios=['D2-I-miss15', 'D2-I', 'D2-I-miss50']),
-    # Sample-size dial: run once per n in dgp.families.SAMPLE_SIZES with --n.
-    'step4_n': dict(_STEP4, scenarios=['D2-I', 'D4-I']),
+    # Sample-size dial: one run folder per n in SAMPLE_SIZES.
+    'step4_n': dict(_STEP4, scenarios=['D2-I', 'D4-I'], sizes=list(SAMPLE_SIZES)),
 })
 
 SCALES = {
@@ -31,7 +33,7 @@ SCALES = {
     'small': {'reps': 100, 'boot': 100, 'n': 2500},    # make study-small
     'smoke': {'reps': 4, 'boot': 10, 'n': 2500},       # make smoke
     # Step 4 runs that are not compared with the authors' R code: fewer
-    # datasets, no bootstrap (MI keeps m = 50). Override with --reps / --n.
+    # datasets, no bootstrap (MI keeps m = 50).
     'fast': {'reps': 500, 'boot': 0, 'n': 2500},
 }
 

@@ -1,10 +1,8 @@
 """Run a simulation study: scenarios x specs x methods x reps, with bootstrap.
 
-Examples (from the simulations/ folder; see the Makefile for shortcuts):
-    python run_study.py --study table3 --scale small
-    python run_study.py --study table3 --scale full --jobs 8
-    python run_study.py --study table3 --reps 50 --boot 200
-    python run_study.py --study table3 --learner rf
+Run it through the Makefile (make study-small, make fast, ...). Studies,
+sample sizes and learner settings are set in Python, in config.py. Each run
+folder is summarized when it finishes (summarize.py).
 
 Each (scenario, rep) is one task: the dataset and its bootstrap resamples
 are shared by every spec and method (common random numbers). Rows are
@@ -213,7 +211,8 @@ def completed_datasets(raw, expected):
     return {(scenario, int(rep)) for scenario, rep in good}
 
 
-def main(argv=None):
+def main(argv=None, summarize=True):
+    """Run a study, then summarize each run folder (summarize=False skips that)."""
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--study', choices=STUDIES, default='table3')
@@ -221,7 +220,6 @@ def main(argv=None):
                         help='preset reps/boot/n (full = the paper).')
     parser.add_argument('--reps', type=int)
     parser.add_argument('--boot', type=int)
-    parser.add_argument('--n', type=int)
     parser.add_argument('--jobs', type=int, default=os.cpu_count())
     parser.add_argument('--learner', choices=LEARNERS + tuple(OLD_LEARNER_NAMES), default='spec',
                         help="TMLE's pi models: 'spec' (the spec's own) or a learner (step 3); "
@@ -234,10 +232,10 @@ def main(argv=None):
     preset = SCALES[args.scale or 'small']
     reps = args.reps or preset['reps']
     boot = preset['boot'] if args.boot is None else args.boot
-    n = args.n or preset['n']
-    scale = args.scale if (args.scale and args.reps is None and args.boot is None
-                           and args.n is None) else None
+    scale = args.scale if (args.scale and args.reps is None and args.boot is None) else None
     study = dict(STUDIES[args.study])
+    # A study may set its own sample sizes (config.py): one run folder per n.
+    sizes = study.get('sizes', [preset['n']])
     if args.methods:
         study['methods'] = [m.strip() for m in args.methods.split(',') if m.strip()]
 
@@ -254,6 +252,17 @@ def main(argv=None):
     unused = set(learner_params) - set(names)
     if unused:
         sys.exit(f"Study {args.study!r} has learner_params for {sorted(unused)}, which it does not use.")
+    out_dirs = [_run(args, study, scale, reps, boot, n, learners, names, learner_params)
+                for n in sizes]
+    if summarize:
+        from summarize import summarize_dir
+        for out_dir in out_dirs:
+            summarize_dir(out_dir)
+    return out_dirs[0] if len(out_dirs) == 1 else out_dirs
+
+
+def _run(args, study, scale, reps, boot, n, learners, names, learner_params):
+    """One run folder: every scenario x spec x method x learner at sample size n."""
     name = run_name(args.study, scale, args.learner if 'learners' not in study else 'spec',
                     reps, boot, n)
     if args.methods:

@@ -134,8 +134,8 @@ IA/IB). L_M is ordered (L_M2, L_M1), binary first. Truth is Monte Carlo
 
 Stress dials, on D2 in structure I: positivity (`D2-I-pos2`, `D2-I-pos3`
 scale the exposure's linear predictor by 2 and 3), missingness rate
-(`D2-I-miss15`, `D2-I-miss50`), and sample size (`run_study.py --n`, over
-`SAMPLE_SIZES` = 500 to 10,000). `make_family(family, structure, gamma,
+(`D2-I-miss15`, `D2-I-miss50`), and sample size (the `step4_n` study, one run per
+n in `SAMPLE_SIZES` = 500 to 10,000). `make_family(family, structure, gamma,
 missing_share)` builds any other combination.
 
 Step 4 studies run TMLE only (TMLE-A in I and IA, TMLE-B in IB), each with
@@ -163,18 +163,12 @@ classifier object with `fit` and `predict_proba`, or a `(name, model)` pair;
 work in `choose_models(spec, meta, learner, 'TMLE', learner_params)`. A model
 object is copied for each fit and any unset `random_state` (nested ones
 too) gets the dataset's seed. settings.json records it by its `repr`, so a
-resumed run notices most but not all changes to it. With `--jobs` above 1
-it must be picklable (no lambdas).
+resumed run notices most but not all changes to it. With more than one
+job it must be picklable (no lambdas).
 
 ```bash
-cd simulations
-python run_study.py --study step4 --scale fast             # D1-D4 x I, IA, IB
-python run_study.py --study step4_positivity --scale fast  # gamma 1, 2, 3
-python run_study.py --study step4_missing --scale fast     # 15%, 30%, 50% missing
-for n in 500 1000 2500 5000 10000; do
-  python run_study.py --study step4_n --scale fast --n $n  # sample size
-done
-python summarize.py results/step4_fast                     # per-scenario truth
+make fast                    # step4, step4_positivity, step4_missing, step4_n
+make fast STEP4=step4        # one of them
 ```
 
 At `fast` (500 datasets, no bootstrap) one dataset takes about 0.85 s (the
@@ -183,9 +177,10 @@ two MLP fits dominate), so `step4` is about 1.5 core-hours.
 Seeds: the paper's scenarios keep their seed index, so the same datasets are
 drawn as in earlier runs (MI's imputation draws changed, so MI estimates differ); new scenarios get a stable index from their name.
 
-For step 4 runs not compared with the authors' R code, `--scale fast` runs
-500 datasets with no bootstrap at n = 2,500 (MI keeps m = 50); `--reps` and
-`--n` override it. A run with n other than 2,500 gets `_n<n>` in its folder name.
+For step 4 runs not compared with the authors' R code, `make fast` runs
+500 datasets with no bootstrap at n = 2,500 (MI keeps m = 50). A study's
+`sizes` in `config.py` overrides n, and a run with n other than 2,500 gets
+`_n<n>` in its folder name.
 
 Each run folder has a `settings.json`; resuming with different settings is
 refused. Datasets with missing rows are rerun. A bootstrap interval needs at
@@ -244,16 +239,16 @@ comparisons between methods are paired.
 
 ## Step 3: machine-learning pi models
 
-`--learner {logistic_main, rf, gbm, mlp}` replaces pi_A, pi_RA and pi_RL in
-TMLE (the package's estimators interface). The default, `--learner spec`
-(called `parametric` in earlier results), keeps the spec's own pi models, and
+`make ml-small LEARNER={logistic_main, rf, gbm, mlp}` replaces pi_A, pi_RA and
+pi_RL in TMLE (the package's estimators interface), running TMLE only. `LEARNER=spec`
+(called `parametric` in earlier results) keeps the spec's own pi models, and
 the other methods always use them. `choose_models(spec, meta, learner,
 method, learner_params)` in `nuisance/specs.py` returns every model a method
 fits. The
 outcome model stays as the specification says, so `misspecified_outcome` with
 an ML learner asks whether flexible pi models keep TMLE consistent. Models are
 fit in-sample, as in the paper's Algorithm 1 (no cross-fitting). ML
-probabilities are bounded to [0.001, 0.999]. `--methods TMLE` runs TMLE only.
+probabilities are bounded to [0.001, 0.999].
 
 With in-sample MLP pi models the point estimates stay close to unbiased, but
 the influence-function SE is unreliable (coverage 85% in Scenario I, 99-100%
@@ -271,6 +266,6 @@ model is already correct, and ML can only match it, not beat it. Richer DGPs
 At n = 2,500 one fit takes about 3 to 17 ms for CC, ICE, IPW and TMLE, and
 about 1.4 s for MI (50 imputations x 5 chained-equation iterations). The
 authors' released code computes point estimates only (no bootstrap): that
-design (`--reps 1000 --boot 0`, all five methods) takes about 22 minutes on
+design (1,000 datasets, no bootstrap, all five methods) takes about 22 minutes on
 10 cores. With 1,000 bootstraps MI dominates and the full study takes days;
 TMLE alone with 1,000 bootstraps is a few hours on 10 cores.

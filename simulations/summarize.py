@@ -1,7 +1,8 @@
 """Summarize raw study results into tables and heatmaps.
 
 Usage (from simulations/):
-    python summarize.py results/table3_small [more run dirs ...] [--no-plots]
+    python summarize.py results/table3_small [more run dirs ...]
+(the Makefile runs it; summarize_dir(run_dir, plots=False) skips the plots)
 
 For each (scenario, spec, method label) it reports, all x 100 where the
 paper does: bias, empirical SE, mean bootstrap SE, 95% coverage from the
@@ -345,10 +346,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('run_dirs', nargs='+', type=Path)
-    parser.add_argument('--no-plots', action='store_true')
     args = parser.parse_args(argv)
     for run_dir in args.run_dirs:
-        summarize_dir(run_dir, plots=not args.no_plots)
+        summarize_dir(run_dir)
 
 
 if __name__ == '__main__':

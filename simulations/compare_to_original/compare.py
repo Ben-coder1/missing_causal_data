@@ -1,14 +1,12 @@
 """Compare the authors' R estimates with the package's, dataset by dataset.
 
-Usage (from simulations/compare_to_original/):
-    python compare.py [--r-estimates results/R_estimates.csv]
+Run by `make compare-original`; from Python, main(r_estimates, package_estimates, out).
 
 Writes results/compare_summary.md: for each scenario x spec, the max and mean
 |R - package| over datasets, their correlation, bias and empirical SE (x100)
 on both sides, and every dataset with |diff| > 1e-4.
 """
 
-import argparse
 import sys
 from pathlib import Path
 
@@ -37,16 +35,11 @@ def match(r, p):
     return tm.replace([np.inf, -np.inf], np.nan)
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--r-estimates', type=Path, default=HERE / 'results' / 'R_estimates.csv')
-    parser.add_argument('--package-estimates', type=Path,
-                        default=HERE / 'results' / 'package_estimates.csv')
-    parser.add_argument('--out', type=Path, default=HERE / 'results' / 'compare_summary.md')
-    args = parser.parse_args(argv)
-
-    r = pd.read_csv(args.r_estimates)
-    p = pd.read_csv(args.package_estimates)
+def main(r_estimates=HERE / 'results' / 'R_estimates.csv',
+         package_estimates=HERE / 'results' / 'package_estimates.csv',
+         out=HERE / 'results' / 'compare_summary.md'):
+    r = pd.read_csv(r_estimates)
+    p = pd.read_csv(package_estimates)
     tm = match(r, p)
     if not (tm['_merge'] == 'both').any():
         sys.exit('No overlapping TMLE rows to compare.')
@@ -98,9 +91,11 @@ def main(argv=None):
             e = g['estimate'].dropna()
             lines.append(f'| {scenario} | {method} | {spec.replace("_", " ")} | {len(e)} | '
                          f'{100 * (e.mean() - TRUTH):.2f} | {100 * e.std(ddof=1):.2f} |')
-    args.out.write_text('\n'.join(lines) + '\n')
+    Path(out).write_text('\n'.join(lines) + '\n')
     print('\n'.join(lines))
 
 
 if __name__ == '__main__':
+    if sys.argv[1:]:
+        sys.exit('compare.py takes no arguments; call main(r_estimates, package_estimates, out) from Python.')
     main()
