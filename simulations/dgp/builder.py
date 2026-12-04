@@ -1,0 +1,515 @@
+"""Scenario builder: true nuisances in, a ready-to-run scenario out.
+
+A scenario is defined by its true nuisances:
+
+    covariates   p(U, L) as an ordered list of Var(name, role, dist). The
+                 builder draws them in order, so each dist may use the
+                 variables listed before it. Roles:
+                     'U'    unmeasured: used to draw the data, then dropped
+                     'L_O'  always observed
+                     'L_M'  can be missing; list order is the TMLE-B order
+    exposure     the true law of A given the covariates (a Bernoulli dist)
+    outcome      the true law of Y given A and L (any dist with a mean)
+    structure    which missingness structure, as in the paper:
+                     'joint' (Scenario I, MAR):  one R for {A, L_M}
+                     'A'     (Scenario II, I_A): R_L for all of L_M, then R_A
+                     'B'     (Scenario III, I_B): R_L1, ..., R_Lq, then R_A
+    missingness  {indicator name: Bernoulli dist}, P(observed = 1 | ...)
+
+Every dist declares the variables it uses (`uses=`). At draw time a dist
+can read only those, so the declarations are always true, and the builder
+uses them to check the identifying assumption (see `check_identification`)
+and to find which covariates the truth depends on.
+
+    sc = Scenario('D1-I', covariates=[...], exposure=..., outcome=...,
+                  structure='joint', missingness={'R': ...})
+    data = sc.simulate(rng, n)     # ObservedData, as every method expects
+    sc(rng, n)                     # same thing (scenarios are callables)
+    sc.truth(a=1)                  # E(Y^a): exact if the covariates the
+                                   # outcome depends on are all discrete,
+                                   # otherwise Monte Carlo
+    sc.truth_details(a=1)          # value, method, Monte Carlo SE
+    sc.diagnostics()               # missing shares, probability ranges
+
+Draw order is covariates, A, missingness indicators (in structure order),
+then Y. If an indicator uses Y (only possible with check=False, since ICE,
+IPW and TMLE are not valid then), Y is drawn before the indicators.
+"""
+
+import itertools
+from dataclasses import dataclass
+
+import numpy as np
+
+from .common import ObservedData
+
+ROLES = ('U', 'L_O', 'L_M')
+STRUCTURES = {'joint': 'joint', 'MAR': 'joint', 'I': 'joint',
+              'A': 'A', 'I_A': 'A', 'B': 'B', 'I_B': 'B'}
+RESERVED = ('A', 'Y', 'R', 'R_A', 'R_L')
+EXACT_TRUTH_MAX_CELLS = 2 ** 22
+
+
+class ScenarioError(ValueError):
+    """A scenario definition that cannot be built."""
+
+
+class IdentificationError(ScenarioError):
+    """The declared dependencies break the structure's identifying assumption."""
+
+
+class UndeclaredDependency(ScenarioError):
+    """A dist read a variable it did not declare in `uses`."""
+
+
+# ---------------------------------------------------------------- dists
+class _View:
+    """Read-only access to the declared variables: c.L_O or c['L_O']; c.n."""
+
+    def __init__(self, data, allowed, owner, n):
+        self._data, self._allowed, self._owner, self.n = data, allowed, owner, n
+
+    def __getitem__(self, name):
+        if name not in self._allowed:
+            raise UndeclaredDependency(
+                f'{self._owner} reads {name!r} but declares uses={tuple(self._allowed)}.')
+        return self._data[name]
+
+    def __getattr__(self, name):
+        if name.startswith('_'):
+            raise AttributeError(name)
+        return self[name]
+
+
+def _evaluate(value, view, n):
+    out = value(view) if callable(value) else value
+    return np.broadcast_to(np.asarray(out, dtype=float), (n,))
+
+
+class Dist:
+    """Base class. `uses` names the variables the dist reads."""
+    discrete = False
+
+    def __init__(self, uses=()):
+        if isinstance(uses, str):
+            uses = (uses,)
+        self.uses = tuple(uses)
+
+    def sample(self, rng, c):
+        raise NotImplementedError
+
+    def mean(self, c):
+        raise NotImplementedError(f'{type(self).__name__} has no closed-form mean.')
+
+
+class Bernoulli(Dist):
+    """Ber(p). p is a number or a function of the declared variables, e.g.
+    Bernoulli(lambda c: expit(1 - 4 * c.U1 + c.U2), uses=('U1', 'U2'))."""
+    discrete = True
+    support = (0., 1.)
+
+    def __init__(self, p, uses=()):
+        super().__init__(uses)
+        self.p = p
+
+    def prob(self, c):
+        p = _evaluate(self.p, c, c.n)
+        if not (np.isfinite(p).all() and (p >= 0).all() and (p <= 1).all()):
+            raise ScenarioError('Bernoulli probabilities must lie in [0, 1]; '
+                                f'got values from {np.min(p):.3g} to {np.max(p):.3g}.')
+        return p
+
+    def sample(self, rng, c):
+        return (rng.random(c.n) < self.prob(c)).astype(float)
+
+    def pmf(self, value, c):
+        p = self.prob(c)
+        return np.where(value == 1, p, 1 - p)
+
+    def mean(self, c):
+        return self.prob(c)
+
+
+class Normal(Dist):
+    """N(mean, sd^2); mean and sd are numbers or functions of declared variables."""
+
+    def __init__(self, mean=0., sd=1., uses=()):
+        super().__init__(uses)
+        self.mu, self.sd = mean, sd
+
+    def sample(self, rng, c):
+        return _evaluate(self.mu, c, c.n) + _evaluate(self.sd, c, c.n) * rng.standard_normal(c.n)
+
+    def mean(self, c):
+        return _evaluate(self.mu, c, c.n)
+
+
+class Custom(Dist):
+    """Any sampler: sample(rng, c) -> array of length c.n. Treated as
+    continuous (truth by Monte Carlo). Give `mean` to use it as an outcome."""
+
+    def __init__(self, sample, uses=(), mean=None):
+        super().__init__(uses)
+        self._sample, self._mean = sample, mean
+
+    def sample(self, rng, c):
+        return np.asarray(self._sample(rng, c), dtype=float)
+
+    def mean(self, c):
+        if self._mean is None:
+            return super().mean(c)
+        return _evaluate(self._mean, c, c.n)
+
+
+@dataclass(frozen=True)
+class Var:
+    """One covariate: its name, its role ('U', 'L_O' or 'L_M') and its law."""
+    name: str
+    role: str
+    dist: Dist
+
+
+# ------------------------------------------------------------- scenario
+class Scenario:
+    def __init__(self, name, covariates, exposure, outcome, structure,
+                 missingness, meta=None, check=True):
+        self.name = name
+        self.covariates = list(covariates)
+        self.exposure, self.outcome = exposure, outcome
+        if structure not in STRUCTURES:
+            raise ScenarioError(f'Unknown structure {structure!r}; choose from {sorted(STRUCTURES)}.')
+        self.structure = STRUCTURES[structure]
+        self.missingness = dict(missingness)
+        self.extra_meta = dict(meta or {})
+        self._truth_cache = {}
+
+        self._check_definition()
+        self.order = self._indicator_order()
+        self._check_indicator_uses()
+        self.y_first = any('Y' in self.missingness[r].uses for r in self.order)
+        self._positivity_pending = check
+        if check:
+            self.check_identification()
+
+    # ---- names
+    @property
+    def names(self):
+        return [v.name for v in self.covariates]
+
+    def _role(self, role):
+        return [v.name for v in self.covariates if v.role == role]
+
+    @property
+    def L_O_names(self):
+        return self._role('L_O')
+
+    @property
+    def L_M_names(self):
+        return self._role('L_M')
+
+    @property
+    def U_names(self):
+        return self._role('U')
+
+    @property
+    def L_names(self):
+        return [v.name for v in self.covariates if v.role != 'U']
+
+    def _indicator_order(self):
+        if self.structure == 'joint':
+            return ['R']
+        if self.structure == 'A':
+            return ['R_L', 'R_A']
+        return [f'R_L{k}' for k in range(1, len(self.L_M_names) + 1)] + ['R_A']
+
+    # ---- definition checks
+    def _check_definition(self):
+        names = self.names
+        if len(set(names)) != len(names):
+            raise ScenarioError('Covariate names must be unique.')
+        for v in self.covariates:
+            if v.role not in ROLES:
+                raise ScenarioError(f'{v.name}: role must be one of {ROLES}, not {v.role!r}.')
+            if v.name in RESERVED or v.name.startswith('R_L'):
+                raise ScenarioError(f'{v.name!r} is reserved for A, Y or an indicator.')
+            if not isinstance(v.dist, Dist):
+                raise ScenarioError(f'{v.name}: dist must be a Bernoulli, Normal or Custom.')
+        if not self.L_O_names or not self.L_M_names:
+            raise ScenarioError('Need at least one L_O and one L_M covariate.')
+        seen = set()
+        for v in self.covariates:
+            unknown = set(v.dist.uses) - seen
+            if unknown:
+                raise ScenarioError(f'{v.name} uses {sorted(unknown)}, which are not listed before it.')
+            seen.add(v.name)
+        if not isinstance(self.exposure, Bernoulli):
+            raise ScenarioError('exposure must be a Bernoulli (A is binary).')
+        unknown = set(self.exposure.uses) - set(names)
+        if unknown:
+            raise ScenarioError(f'exposure uses {sorted(unknown)}; it may use covariates only.')
+        expected = set(self._indicator_order())
+        if set(self.missingness) != expected:
+            raise ScenarioError(f"Structure {self.structure!r} needs indicators {sorted(expected)}, "
+                                f'got {sorted(self.missingness)}.')
+        for r, dist in self.missingness.items():
+            if not isinstance(dist, Bernoulli):
+                raise ScenarioError(f'{r} must be a Bernoulli.')
+
+    def _check_indicator_uses(self):
+        allowed = set(self.names) | {'A', 'Y'}
+        for r in self.order:
+            bad = set(self.missingness[r].uses) - allowed
+            if bad:
+                raise ScenarioError(f'{r} uses {sorted(bad)}, which are not drawn before it.')
+            allowed.add(r)
+        bad = set(self.outcome.uses) - set(self.names) - {'A'}
+        if bad:
+            raise ScenarioError(f'outcome uses {sorted(bad)}; it may use covariates and A only.')
+
+    def ancestors(self, name):
+        """Covariates that `name` depends on, directly or through others."""
+        parents = {v.name: v.dist.uses for v in self.covariates}
+        parents['A'] = self.exposure.uses
+        out, stack = set(), list(parents.get(name, ()))
+        while stack:
+            p = stack.pop()
+            if p not in out:
+                out.add(p)
+                stack.extend(parents.get(p, ()))
+        return out
+
+    def _parents(self):
+        """The declared DAG: {variable: the variables it uses}."""
+        parents = {v.name: set(v.dist.uses) for v in self.covariates}
+        parents['A'] = set(self.exposure.uses)
+        parents['Y'] = set(self.outcome.uses)
+        parents.update({r: set(self.missingness[r].uses) for r in self.order})
+        return parents
+
+    def d_separated(self, x, targets, given):
+        """True if the declared DAG implies x independent of targets given `given`."""
+        parents, given, targets = self._parents(), set(given), set(targets) - set(given)
+        # Moralized graph on the ancestors of everything involved.
+        keep, stack = set(), [x, *targets, *given]
+        while stack:
+            node = stack.pop()
+            if node not in keep:
+                keep.add(node)
+                stack.extend(parents[node])
+        neighbors = {node: set() for node in keep}
+        for node in keep:
+            family = [node, *parents[node]]
+            for u, w in itertools.combinations(family, 2):
+                neighbors[u].add(w)
+                neighbors[w].add(u)
+        reached, stack = set(), [x]
+        while stack:
+            node = stack.pop()
+            if node not in reached and node not in given:
+                reached.add(node)
+                stack.extend(neighbors[node])
+        return not (reached & targets)
+
+    def check_identification(self):
+        """Raise IdentificationError if the declared dependencies do not imply
+        the structure's identifying assumption (as ICE, IPW and TMLE use it).
+
+          outcome   may use A, L_O, L_M only (no U: no unmeasured confounding).
+          every R   may not use Y. Under 'joint' the paper's MAR assumption
+                    would allow it, but the ICE/IPW/TMLE formulas do not.
+          joint     R independent of {A, L_M} given L_O.
+          A (I_A)   R_L independent of L_M given L_O.
+          B (I_B)   R_Lk independent of L_Mk..L_Mq given L_O, L_M1..L_M(k-1)
+                    and R_L1..R_L(k-1).
+
+        R_A may otherwise use anything. Independence is read off the declared
+        DAG by d-separation, so shared unmeasured causes are followed.
+        Positivity is checked separately (`check_positivity`).
+        Pass check=False to build a scenario that breaks these on purpose.
+        """
+        L_O, L_M = self.L_O_names, self.L_M_names
+        bad = set(self.outcome.uses) - ({'A'} | set(self.L_names))
+        if bad:
+            raise IdentificationError(f'outcome may use A, L_O and L_M only; it uses {sorted(bad)}.')
+        for r in self.order:
+            if 'Y' in self.missingness[r].uses:
+                raise IdentificationError(
+                    f'{r} uses Y; ICE, IPW and TMLE are not valid for outcome-dependent missingness.')
+        if self.structure == 'joint':
+            conditions = [('R', ['A'] + L_M, L_O)]
+        elif self.structure == 'A':
+            conditions = [('R_L', L_M, L_O)]
+        else:
+            conditions = [(f'R_L{k}', L_M[k - 1:],
+                           L_O + L_M[:k - 1] + [f'R_L{j}' for j in range(1, k)])
+                          for k in range(1, len(L_M) + 1)]
+        for r, targets, given in conditions:
+            if not self.d_separated(r, targets, given):
+                raise IdentificationError(
+                    f'{r} is not independent of {targets} given {given}, which breaks the '
+                    f'{self.structure!r} structure. See Scenario.check_identification.')
+
+    def check_positivity(self, n=20_000, seed=0):
+        """Raise IdentificationError if, in one draw, P(A = 1 | ...) is 0 or 1
+        or an observation probability is 0. Probabilities are conditional on
+        U too, so this is sufficient for, not necessary to, positivity."""
+        full = self.draw(np.random.default_rng(seed), n)
+        for label, dist in {'A': self.exposure, **self.missingness}.items():
+            p = dist.prob(_View(full, dist.uses, label, n))
+            if not np.isfinite(p).all() or p.min() <= 0 or p.max() > 1 or (label == 'A' and p.max() >= 1):
+                raise IdentificationError(f'{label}: probabilities break positivity '
+                                          f'(range {p.min():.3g} to {p.max():.3g}).')
+
+    # ---- simulation
+    def _draw(self, rng, data, name, dist, n):
+        data[name] = dist.sample(rng, _View(data, dist.uses, name, n))
+
+    def simulate(self, rng, n):
+        if self._positivity_pending:
+            self.check_positivity()
+            self._positivity_pending = False
+        return self._package(self.draw(rng, n))
+
+    __call__ = simulate
+
+    def draw(self, rng, n):
+        """Every drawn variable by name (covariates, A, indicators, Y)."""
+        data = {}
+        for v in self.covariates:
+            self._draw(rng, data, v.name, v.dist, n)
+        self._draw(rng, data, 'A', self.exposure, n)
+        if self.y_first:
+            self._draw(rng, data, 'Y', self.outcome, n)
+        for r in self.order:
+            self._draw(rng, data, r, self.missingness[r], n)
+        if not self.y_first:
+            self._draw(rng, data, 'Y', self.outcome, n)
+        return data
+
+    def _package(self, data):
+        q = len(self.L_M_names)
+        if self.structure == 'joint':
+            R_A = data['R'].astype(bool)
+            R_L = np.column_stack([R_A] * q)
+        elif self.structure == 'A':
+            R_A = data['R_A'].astype(bool)
+            R_L = np.column_stack([data['R_L'].astype(bool)] * q)
+        else:
+            R_A = data['R_A'].astype(bool)
+            R_L = np.column_stack([data[f'R_L{k}'] for k in range(1, q + 1)]).astype(bool)
+        L_M = np.column_stack([data[name] for name in self.L_M_names])
+        L_M_obs = np.where(R_L, L_M, np.nan)
+        A_obs = np.where(R_A, data['A'], np.nan)
+        L_O = np.column_stack([data[name] for name in self.L_O_names])
+        full = dict(data, R_A=R_A, R_L=R_L)
+        return ObservedData(Y=data['Y'], A=A_obs, L_O=L_O, L_M=L_M_obs,
+                            full=full, meta=self.meta)
+
+    @property
+    def meta(self):
+        meta = {'scenario': self.name, 'identification': self.structure,
+                'L_O_names': self.L_O_names, 'L_M_names': self.L_M_names}
+        for k, name in enumerate(self.L_M_names):
+            if name in ('L_M1', 'L_M2'):
+                meta[f'lm{name[-1]}_col'] = k
+        meta.update(self.extra_meta)
+        return meta
+
+    # ---- truth
+    def _truth_variables(self):
+        needed = set()
+        for name in self.outcome.uses:
+            if name != 'A':
+                needed |= {name} | self.ancestors(name)
+        return [v for v in self.covariates if v.name in needed]
+
+    def truth_details(self, a=1, n_mc=10 ** 7, seed=20231201, chunk=10 ** 6):
+        """E(Y^a) = E_L[E(Y | A = a, L)]: exact by enumeration when every
+        covariate the outcome depends on is discrete, otherwise Monte Carlo
+        over n_mc covariate draws (averaging E(Y | a, L), so the only error
+        is from the covariate draws)."""
+        key = (a, n_mc, seed)
+        if key in self._truth_cache:
+            return self._truth_cache[key]
+        variables = self._truth_variables()
+        cells = 2 ** len(variables)
+        if all(v.dist.discrete for v in variables) and cells <= EXACT_TRUTH_MAX_CELLS:
+            out = self._exact_truth(a, variables)
+        else:
+            out = self._monte_carlo_truth(a, variables, n_mc, seed, chunk)
+        self._truth_cache[key] = out
+        return out
+
+    def truth(self, a=1, **kwargs):
+        return self.truth_details(a, **kwargs)['value']
+
+    def _outcome_mean(self, data, a, n):
+        data = dict(data, A=np.full(n, float(a)))
+        return self.outcome.mean(_View(data, self.outcome.uses, 'outcome', n))
+
+    def _exact_truth(self, a, variables):
+        grids = [v.dist.support for v in variables]
+        rows = list(itertools.product(*grids))     # one empty cell if no variables
+        cells = np.array(rows, dtype=float).reshape(len(rows), len(variables))
+        n = len(cells)
+        data, weight = {}, np.ones(n)
+        for j, v in enumerate(variables):
+            data[v.name] = cells[:, j]
+            weight *= v.dist.pmf(cells[:, j], _View(data, v.dist.uses, v.name, n))
+        value = float(np.sum(weight * self._outcome_mean(data, a, n)))
+        return {'value': value, 'method': 'exact', 'mc_se': 0., 'n_mc': 0}
+
+    def _monte_carlo_truth(self, a, variables, n_mc, seed, chunk):
+        rng = np.random.default_rng(seed)
+        total = total_sq = 0.
+        done = 0
+        while done < n_mc:
+            n = min(chunk, n_mc - done)
+            data = {}
+            for v in variables:
+                self._draw(rng, data, v.name, v.dist, n)
+            m = self._outcome_mean(data, a, n)
+            total += m.sum()
+            total_sq += (m ** 2).sum()
+            done += n
+        mean = total / n_mc
+        var = max(total_sq / n_mc - mean ** 2, 0.)
+        return {'value': float(mean), 'method': 'monte_carlo',
+                'mc_se': float(np.sqrt(var / n_mc)), 'n_mc': n_mc}
+
+    # ---- diagnostics
+    def diagnostics(self, n=200_000, seed=0):
+        """Missing shares and the range of each true probability, from one
+        large draw. Small probabilities flag positivity problems."""
+        full = self.draw(np.random.default_rng(seed), n)
+        data = self._package(full)
+        out = {'missing_A': 1 - data.R_A.mean(),
+               'complete_cases': (data.R_A & data.R_L.all(axis=1)).mean()}
+        for k, name in enumerate(self.L_M_names):
+            out[f'missing_{name}'] = 1 - data.R_L[:, k].mean()
+        probabilities = {'pi_A': self.exposure, **self.missingness}
+        for label, dist in probabilities.items():
+            p = dist.prob(_View(full, dist.uses, label, n))
+            out[label] = {'min': p.min(), 'q01': np.quantile(p, .01),
+                          'q99': np.quantile(p, .99), 'max': p.max()}
+        pi = out['pi_A']
+        out['max_exposure_weight'] = 1 / min(pi['min'], 1 - pi['max'])
+        return out
+
+    def describe(self, **kwargs):
+        """Diagnostics as readable text."""
+        d = self.diagnostics(**kwargs)
+        truth = self.truth_details(1)
+        lines = [f'Scenario {self.name} (structure {self.structure!r})',
+                 f"  E(Y^1) = {truth['value']:.4f} ({truth['method']}"
+                 + (f", MC SE {truth['mc_se']:.1e})" if truth['mc_se'] else ')')]
+        for key, value in d.items():
+            if isinstance(value, dict):
+                lines.append(f"  {key:>6}: min {value['min']:.3f}, 1% {value['q01']:.3f}, "
+                             f"99% {value['q99']:.3f}, max {value['max']:.3f}")
+            else:
+                lines.append(f'  {key}: {value:.3f}')
+        return '\n'.join(lines)
+
+    def __repr__(self):
+        return f'Scenario({self.name!r}, structure={self.structure!r})'
