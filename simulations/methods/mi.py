@@ -1,6 +1,9 @@
 """(ii) Multiple imputation by chained equations, then complete-data TMLE.
 
-Mirrors the authors' R code: m = 50 imputations (impnum = 50), with mice's
+Follows the paper's main text (mice, then complete-data TMLE), with m = 50 imputations as
+in the authors' R code (impnum = 50). Their MI code differs from this: it adds
+an L_O x Y imputation term and replaces the TMLE by an inverse-probability-
+weighted outcome fit among the treated. Uses mice's
 defaults for binary variables otherwise: maxit = 5
 iterations, method 'logreg' (proper imputation: draw coefficients from
 their approximate posterior, then draw values), with every other variable
@@ -16,6 +19,7 @@ import numpy as np
 from scipy.special import expit
 
 from nuisance.fast_logistic import logistic_mle
+from .common import MethodNotAvailable
 from .tmle import complete_data_tmle
 
 M_IMPUTATIONS = 50   # the authors' R code (MI_tmle/MICE1.R) uses impnum = 50
@@ -47,6 +51,10 @@ def multiple_imputation(data, models, a=1, rng=None):
     # Column order: Y, L_O..., A, L_M...
     variables = np.column_stack((data.Y, data.L_O, data.A, data.L_M))
     missing = np.isnan(variables)
+    for j in np.flatnonzero(missing.any(axis=0)):
+        if not np.isin(variables[~missing[:, j], j], (0., 1.)).all():
+            raise MethodNotAvailable('MI imputes binary variables only; a variable with '
+                                     'missing values is not binary.')
     estimates = []
     for _ in range(M_IMPUTATIONS):
         filled = impute_once(variables, missing, rng)

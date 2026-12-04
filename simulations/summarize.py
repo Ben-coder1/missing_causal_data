@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from config import ESTIMAND_A  # noqa: E402
-from dgp import TRUTH  # noqa: E402
+from dgp import SCENARIOS, TRUTH  # noqa: E402
 from paper_values import PAPER_TABLE3  # noqa: E402
 
 SPEC_ORDER = ['correct', 'misspecified_outcome', 'misspecified_exposure']
@@ -45,43 +45,67 @@ def _num(frame, column):
     return pd.to_numeric(frame[column], errors='coerce')
 
 
-def summarize_frame(raw, truth):
+def scenario_truth(scenario):
+    """E(Y^a) for one scenario, from the scenario builder (exact or Monte Carlo)."""
+    return SCENARIOS[scenario].truth(ESTIMAND_A)
+
+
+def summarize_frame(raw, truth=None):
+    """truth: a number, a {scenario: truth} dict, or None for each
+    scenario's own truth from the builder."""
     raw = raw.copy()
     raw['error'] = raw.get('error', '').fillna('').astype(str)
     for column in ('estimate', 'boot_se', 'boot_lo', 'boot_hi', 'if_se',
                    'seconds_point', 'seconds_boot', 'boot_ok', 'boot_failed'):
         raw[column] = _num(raw, column)
 
+    raw = raw.replace([np.inf, -np.inf], np.nan)
+    key = [c for c in ('scenario', 'spec', 'label', 'rep') if c in raw]
+    if 'rep' in raw and raw.duplicated(key).any():
+        raise ValueError(f'{int(raw.duplicated(key).sum())} duplicate rows (same {", ".join(key)}).')
+    for column, by in (('n', None), ('learner', 'label')):
+        if column in raw and (raw[column].nunique() if by is None
+                              else raw.groupby(by)[column].nunique().max()) > 1:
+            raise ValueError(f'Rows mix different values of {column!r}; summarize one run at a time.')
+
     rows = []
     for (scenario, spec, label), group in raw.groupby(['scenario', 'spec', 'label'], sort=False):
         unavailable = group['error'].str.startswith('not available')
-        failed = (group['error'] != '') & ~unavailable
+        # A row without a finite estimate is a failure even if no error was recorded.
+        failed = ((group['error'] != '') | group['estimate'].isna()) & ~unavailable
         ok = group[(group['error'] == '') & group['estimate'].notna()]
-        row = {'scenario': scenario, 'spec': spec, 'label': label,
+        truth_s = (scenario_truth(scenario) if truth is None
+                   else truth[scenario] if isinstance(truth, dict) else truth)
+        row = {'scenario': scenario, 'spec': spec, 'label': label, 'truth': truth_s,
                'n_reps': len(ok), 'n_errors': int(failed.sum()),
                'available': not unavailable.all()}
         est = ok['estimate']
         if len(ok):
-            row['bias_x100'] = 100 * (est.mean() - truth)
+            row['bias_x100'] = 100 * (est.mean() - truth_s)
             row['emp_se_x100'] = 100 * est.std(ddof=1) if len(ok) > 1 else np.nan
             boot_se = ok['boot_se']
             row['boot_se_x100'] = 100 * boot_se.mean() if boot_se.notna().any() else np.nan
             has_boot = boot_se.notna()
-            row['cp_wald'] = (100 * ((est - Z * boot_se <= truth) & (truth <= est + Z * boot_se))[has_boot].mean()
+            attempts = ok['boot_ok'].fillna(0).sum() + ok['boot_failed'].fillna(0).sum()
+            if attempts > 0:
+                row['n_boot_ci'] = int(has_boot.sum())
+                row['boot_failed'] = int(ok['boot_failed'].fillna(0).sum())
+                row['boot_fail_pct'] = 100 * row['boot_failed'] / attempts
+            row['cp_wald'] = (100 * ((est - Z * boot_se <= truth_s) & (truth_s <= est + Z * boot_se))[has_boot].mean()
                               if has_boot.any() else np.nan)
             has_pct = ok['boot_lo'].notna() & ok['boot_hi'].notna()
-            row['cp_percentile'] = (100 * ((ok['boot_lo'] <= truth) & (truth <= ok['boot_hi']))[has_pct].mean()
+            row['cp_percentile'] = (100 * ((ok['boot_lo'] <= truth_s) & (truth_s <= ok['boot_hi']))[has_pct].mean()
                                     if has_pct.any() else np.nan)
             has_if = ok['if_se'].notna()
-            row['cp_eif'] = (100 * ((est - Z * ok['if_se'] <= truth) & (truth <= est + Z * ok['if_se']))[has_if].mean()
+            row['cp_eif'] = (100 * ((est - Z * ok['if_se'] <= truth_s) & (truth_s <= est + Z * ok['if_se']))[has_if].mean()
                              if has_if.any() else np.nan)
+            row['n_eif_ci'] = int(has_if.sum())
             row['eif_se_x100'] = 100 * ok['if_se'].mean() if has_if.any() else np.nan
             row['ms_per_fit'] = 1000 * ok['seconds_point'].mean()
             if has_boot.any() and ok['boot_ok'].sum() > 0:
                 n_boot = (ok['boot_ok'] + ok['boot_failed'].fillna(0)).replace(0, np.nan)
                 row['s_per_bootstrap'] = ok['seconds_boot'].mean()
                 row['ms_per_boot_fit'] = 1000 * (ok['seconds_boot'] / n_boot).mean()
-                row['boot_failed'] = int(ok['boot_failed'].fillna(0).sum())
         key = (scenario, spec, label)
         if key in PAPER_TABLE3:
             paper = PAPER_TABLE3[key]
@@ -109,33 +133,36 @@ def _fmt(value, digits=2):
 
 def to_markdown(summary, title):
     has_paper = 'paper_bias' in summary
-    has_boot = summary.get('boot_se_x100', pd.Series(dtype=float)).notna().any()
+    has_boot = summary.get('boot_fail_pct', pd.Series(dtype=float)).notna().any()
     has_eif = summary.get('cp_eif', pd.Series(dtype=float)).notna().any()
     columns = [('Method', 'label', 0), ('Reps', 'n_reps', 0), ('Bias', 'bias_x100', 2),
                ('Emp SE', 'emp_se_x100', 2)]
     if has_boot:
         columns += [('Boot SE', 'boot_se_x100', 2), ('CP Wald', 'cp_wald', 1),
-                    ('CP pct', 'cp_percentile', 1)]
+                    ('CP pct', 'cp_percentile', 1),
+                    ('Boot CIs', 'n_boot_ci', 0), ('Boot fail %', 'boot_fail_pct', 1)]
     if has_eif:
-        columns += [('EIF SE', 'eif_se_x100', 2), ('CP EIF', 'cp_eif', 1)]
+        columns += [('EIF SE', 'eif_se_x100', 2), ('CP EIF', 'cp_eif', 1),
+                    ('EIF CIs', 'n_eif_ci', 0)]
     if has_paper:
         columns += [('Paper bias', 'paper_bias', 2), ('Paper SE', 'paper_se', 2),
                     ('Paper CP', 'paper_cp', 1)]
     columns += [('ms/fit', 'ms_per_fit', 1)]
 
     lines = [f'# {title}', '',
-             f'Truth E(Y^a={ESTIMAND_A}) = {TRUTH[ESTIMAND_A]:.4f}. Bias and SE are x 100; '
+             f'Truth E(Y^a={ESTIMAND_A}) is shown per scenario. Bias and SE are x 100; '
              'CP is % of 95% intervals covering the truth. Emp SE is the SD of the '
              'estimates across datasets.', '']
     for (scenario, spec), group in summary.groupby(['scenario', 'spec'], sort=False):
-        lines += [f'## Scenario {scenario}, {spec.replace("_", " ")}', '',
+        truth_line = (f'Truth {group["truth"].iloc[0]:.4f}.' if 'truth' in group else '')
+        lines += [f'## Scenario {scenario}, {spec.replace("_", " ")}', '', truth_line, '',
                   '| ' + ' | '.join(c[0] for c in columns) + ' |',
                   '|' + '|'.join(['---'] + ['---:'] * (len(columns) - 1)) + '|']
         for _, row in group.iterrows():
             if not row.get('available', True):
                 cells = [row['label'], 'not available'] + [''] * (len(columns) - 2)
             else:
-                cells = [_fmt(row.get(col), d) if d else _fmt(row.get(col))
+                cells = [_fmt(row.get(col), d)
                          for _, col, d in columns]
                 if row.get('n_errors', 0):
                     cells[1] += f' ({int(row["n_errors"])} failed)'
@@ -298,8 +325,7 @@ def make_heatmaps(summary, out_dir, title):
 def summarize_dir(run_dir, plots=True):
     run_dir = Path(run_dir)
     raw = pd.read_csv(run_dir / 'raw.csv', keep_default_na=True)
-    truth = TRUTH[ESTIMAND_A]
-    summary = summarize_frame(raw, truth)
+    summary = summarize_frame(raw)
     summary.to_csv(run_dir / 'summary.csv', index=False)
     (run_dir / 'summary.md').write_text(to_markdown(summary, run_dir.name))
     extra = ''

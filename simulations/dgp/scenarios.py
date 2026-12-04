@@ -1,88 +1,101 @@
-"""Scenario-specific exposure and missingness mechanisms (Web Appendix M).
+"""The paper's Scenarios I-III (Web Appendix M), built with the scenario builder.
 
 Only the main paper's Scenarios I-III (Table 3) are implemented; the
 supplement-only studies M.1 and M.2 are out of scope.
 
-Each function takes (rng, n) and returns an ObservedData. To add a new
-data-generating process, write a function with the same signature and add
-it to SCENARIOS; nothing else needs to change.
+Each scenario is a builder.Scenario: call it as scenario(rng, n) to get an
+ObservedData. The variables are listed in the order the original
+hand-written functions drew them, so the same seed gives the same datasets
+as before (tests/test_builder.py checks this).
 
-meta keys:
+To add a data-generating process, build a Scenario from its true
+nuisances (see dgp/builder.py) and add it to SCENARIOS.
+
+meta keys (set by the builder):
     identification: which identifying assumption the scenario satisfies
         ('joint' = Scenario I's simultaneous MAR, 'A' = I_A, 'B' = I_B).
         Methods use it to pick the matching ICE/IPW/TMLE variant.
     lm1_col, lm2_col: positions in L_M of the paper's L_M1 and L_M2, used by
-        the correct and misspecified model formulas (so a new DGP can
-        reorder L_M).
+        the correct and misspecified model formulas.
 """
 
-import numpy as np
 from scipy.special import expit
 
-from .common import ObservedData, bernoulli, generate_covariates, generate_outcome
+from .builder import Bernoulli, Normal, Scenario, Var
 
+# Shared covariates: U1-U3 ~ Ber(0.5); L_M1, L_M2, L_O depend on the U's.
+PAPER_COVARIATES = [
+    Var('U1', 'U', Bernoulli(.5)),
+    Var('U2', 'U', Bernoulli(.5)),
+    Var('U3', 'U', Bernoulli(.5)),
+    Var('L_M1', 'L_M', Bernoulli(lambda c: expit(1 - 4 * c.U1 + c.U2), uses=('U1', 'U2'))),
+    Var('L_M2', 'L_M', Bernoulli(lambda c: expit(1 + 3 * c.U1 - 2 * c.U2), uses=('U1', 'U2'))),
+    Var('L_O', 'L_O', Bernoulli(lambda c: expit(c.U1 - c.U3), uses=('U1', 'U3'))),
+]
 
-def _package(cov, A, Y, A_observed, L_M_columns, L_M_observed, meta, extra):
-    L_M = np.column_stack([cov[name] for name in L_M_columns])
-    L_M_obs = L_M.copy()
-    L_M_obs[~L_M_observed] = np.nan
-    A_obs = np.where(A_observed, A, np.nan)
-    full = dict(cov, A=A, Y=Y, R_A=A_observed, R_L=L_M_observed, **extra)
-    return ObservedData(Y=Y, A=A_obs, L_O=cov['L_O'][:, None], L_M=L_M_obs,
-                        full=full, meta=meta)
+# Unmeasured U4-U6 ~ N(0, 1) of Scenarios II and III.
+UNMEASURED = [Var(name, 'U', Normal()) for name in ('U4', 'U5', 'U6')]
 
+# P(Y = 1 | A, L), the same in every scenario.
+PAPER_OUTCOME = Bernoulli(
+    lambda c: expit(-1 + c.A - c.L_M1 - c.L_M2 - 2 * c.L_M1 * c.L_M2
+                    + c.L_O - 2 * c.L_M1 * c.L_O),
+    uses=('A', 'L_M1', 'L_M2', 'L_O'))
 
-def scenario_I(rng, n):
-    """Scenario I: simultaneous missingness of {A, L_M} under MAR."""
-    cov = generate_covariates(rng, n)
-    A = bernoulli(rng, expit(-1 + cov['L_M1'] - 2 * cov['L_M2'] + 2 * cov['L_O']))
-    R = bernoulli(rng, expit(2 - 2 * cov['L_O'])).astype(bool)
-    Y = generate_outcome(rng, A, cov['L_M1'], cov['L_M2'], cov['L_O'])
-    return _package(cov, A, Y, R, ['L_M1', 'L_M2'], np.column_stack((R, R)),
-                    {'scenario': 'I', 'identification': 'joint',
-                     'lm1_col': 0, 'lm2_col': 1}, {'R': R})
+_L = ('L_O', 'L_M1', 'L_M2')
 
+scenario_I = Scenario(
+    'I',
+    covariates=PAPER_COVARIATES,
+    exposure=Bernoulli(lambda c: expit(-1 + c.L_M1 - 2 * c.L_M2 + 2 * c.L_O), uses=_L),
+    outcome=PAPER_OUTCOME,
+    structure='joint',
+    missingness={'R': Bernoulli(lambda c: expit(2 - 2 * c.L_O), uses='L_O')},
+)
 
-def _unmeasured(rng, n):
-    return {name: rng.standard_normal(n) for name in ('U4', 'U5', 'U6')}
+_EXPOSURE_II_III = Bernoulli(
+    lambda c: expit(-1 + c.L_M1 - 2 * c.L_M2 + c.L_O + 3 * c.U4 + c.U6),
+    uses=_L + ('U4', 'U6'))
 
+scenario_II = Scenario(
+    'II',
+    covariates=PAPER_COVARIATES + UNMEASURED,
+    exposure=_EXPOSURE_II_III,
+    outcome=PAPER_OUTCOME,
+    structure='A',
+    missingness={
+        'R_L': Bernoulli(lambda c: expit(1 + c.U5 - c.U6 + 3 * c.L_O),
+                         uses=('U5', 'U6', 'L_O')),
+        'R_A': Bernoulli(lambda c: expit(.5 + 2 * c.U4 - c.U5 + c.A + 3 * c.L_O
+                                         + c.L_M1 - c.L_M2 + c.R_L),
+                         uses=('U4', 'U5', 'A', 'R_L') + _L),
+    },
+)
 
-def scenario_II(rng, n):
-    """Scenario II: separate R_A and joint R_L, satisfying I_A."""
-    cov = generate_covariates(rng, n)
-    U = _unmeasured(rng, n)
-    LO, LM1, LM2 = cov['L_O'], cov['L_M1'], cov['L_M2']
-    A = bernoulli(rng, expit(-1 + LM1 - 2 * LM2 + LO + 3 * U['U4'] + U['U6']))
-    R_L = bernoulli(rng, expit(1 + U['U5'] - U['U6'] + 3 * LO))
-    R_A = bernoulli(rng, expit(.5 + 2 * U['U4'] - U['U5'] + A + 3 * LO
-                               + LM1 - LM2 + R_L))
-    Y = generate_outcome(rng, A, LM1, LM2, LO)
-    R_L = R_L.astype(bool)
-    return _package(cov, A, Y, R_A.astype(bool), ['L_M1', 'L_M2'],
-                    np.column_stack((R_L, R_L)),
-                    {'scenario': 'II', 'identification': 'A',
-                     'lm1_col': 0, 'lm2_col': 1}, U)
+scenario_III = Scenario(
+    'III',
+    covariates=PAPER_COVARIATES + UNMEASURED,
+    exposure=_EXPOSURE_II_III,
+    outcome=PAPER_OUTCOME,
+    structure='B',
+    missingness={
+        'R_L1': Bernoulli(lambda c: expit(1 + c.U5 - c.U6 + 3 * c.L_O),
+                          uses=('U5', 'U6', 'L_O')),
+        'R_L2': Bernoulli(lambda c: expit(2 + c.U5 - c.U6 + 3 * c.L_O - 2 * c.L_M1),
+                          uses=('U5', 'U6', 'L_O', 'L_M1')),
+        'R_A': Bernoulli(lambda c: expit(.5 + 2 * c.U4 - c.U5 + c.A + 3 * c.L_O
+                                         + c.L_M1 - c.L_M2 + c.R_L1 - c.R_L2),
+                         uses=('U4', 'U5', 'A', 'R_L1', 'R_L2') + _L),
+    },
+)
 
-
-def scenario_III(rng, n):
-    """Scenario III: separate R_A, R_L1, R_L2, satisfying I_B."""
-    cov = generate_covariates(rng, n)
-    U = _unmeasured(rng, n)
-    LO, LM1, LM2 = cov['L_O'], cov['L_M1'], cov['L_M2']
-    A = bernoulli(rng, expit(-1 + LM1 - 2 * LM2 + LO + 3 * U['U4'] + U['U6']))
-    R_L1 = bernoulli(rng, expit(1 + U['U5'] - U['U6'] + 3 * LO))
-    R_L2 = bernoulli(rng, expit(2 + U['U5'] - U['U6'] + 3 * LO - 2 * LM1))
-    R_A = bernoulli(rng, expit(.5 + 2 * U['U4'] - U['U5'] + A + 3 * LO
-                               + LM1 - LM2 + R_L1 - R_L2))
-    Y = generate_outcome(rng, A, LM1, LM2, LO)
-    return _package(cov, A, Y, R_A.astype(bool), ['L_M1', 'L_M2'],
-                    np.column_stack((R_L1, R_L2)).astype(bool),
-                    {'scenario': 'III', 'identification': 'B',
-                     'lm1_col': 0, 'lm2_col': 1}, U)
-
-
-SCENARIOS = {
+PAPER_SCENARIOS = {
     'I': scenario_I,
     'II': scenario_II,
     'III': scenario_III,
 }
+
+# Step 4 families D1-D4 and the stress dials (dgp/families.py).
+from .families import FAMILY_SCENARIOS  # noqa: E402
+
+SCENARIOS = {**PAPER_SCENARIOS, **FAMILY_SCENARIOS}

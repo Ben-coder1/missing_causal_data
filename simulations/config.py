@@ -14,11 +14,28 @@ STUDIES = {
     },
 }
 
+# Step 4 (dgp/families.py): TMLE only, logistic_main vs MLP pi models.
+_FAMILY_CELLS = [f'{f}-{s}' for f in ('D1', 'D2', 'D3', 'D4') for s in ('I', 'IA', 'IB')]
+_STEP4 = {'specs': ['main_effects', 'true_outcome'], 'methods': ['TMLE'],
+          'learners': ['logistic_main', 'mlp']}
+STUDIES.update({
+    'step4': dict(_STEP4, scenarios=_FAMILY_CELLS),
+    'step4_positivity': dict(_STEP4, scenarios=['D2-I', 'D2-I-pos2', 'D2-I-pos3']),
+    'step4_missing': dict(_STEP4, scenarios=['D2-I-miss15', 'D2-I', 'D2-I-miss50']),
+    # Sample-size dial: run once per n in dgp.families.SAMPLE_SIZES with --n.
+    'step4_n': dict(_STEP4, scenarios=['D2-I', 'D4-I']),
+})
+
 SCALES = {
     'full': {'reps': 1000, 'boot': 1000, 'n': 2500},   # the paper's design
     'small': {'reps': 100, 'boot': 100, 'n': 2500},    # make study-small
     'smoke': {'reps': 4, 'boot': 10, 'n': 2500},       # make smoke
+    # Step 4 runs that are not compared with the authors' R code: fewer
+    # datasets, no bootstrap (MI keeps m = 50). Override with --reps / --n.
+    'fast': {'reps': 500, 'boot': 0, 'n': 2500},
 }
 
+DEFAULT_N = 2500        # run names add the sample size when it differs
+MIN_BOOT_SUCCESS = .95  # share of resamples that must succeed for an interval
 ESTIMAND_A = 1          # E(Y^{a=1}), as in the paper
 BASE_SEED = 20231201

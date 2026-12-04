@@ -31,7 +31,7 @@ sys.path.insert(0, str(HERE))
 from config import STUDIES  # noqa: E402
 from dgp import SCENARIOS  # noqa: E402
 from methods import MethodNotAvailable, label, run_method  # noqa: E402
-from nuisance import build_models  # noqa: E402
+from nuisance import choose_models  # noqa: E402
 
 COMPONENTS = ['logistic fitting', 'design building', 'package (TMLE/targeting)',
               'imputation (MI)', 'other']
@@ -94,7 +94,7 @@ def main(argv=None):
     ident = data.meta['identification']
     shares, timings, labels = {}, {}, []
     for name in tqdm(args.methods, desc='methods', unit='method'):
-        models = build_models(args.spec, data.meta)
+        models = choose_models(args.spec, data.meta)
         method_label = label(name, ident)
         rng = np.random.default_rng(args.seed)
         profiler = cProfile.Profile()

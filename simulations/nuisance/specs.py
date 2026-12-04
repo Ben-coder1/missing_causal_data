@@ -28,7 +28,9 @@ from sklearn.base import BaseEstimator, ClassifierMixin
 
 from .fast_logistic import logistic_mle
 
-SPECS = ('correct', 'misspecified_outcome', 'misspecified_exposure')
+PAPER_SPECS = ('correct', 'misspecified_outcome', 'misspecified_exposure')
+FAMILY_SPECS = ('main_effects', 'true_outcome')
+
 
 
 # ---------------------------------------------------------------- designs
@@ -57,6 +59,10 @@ class Saturated:
 
     def __call__(self, X):
         columns = [j for j in range(X.shape[1]) if j != self.intercept_col]
+        finite = X[:, columns][np.isfinite(X[:, columns])]
+        if not np.isin(finite, (0., 1.)).all():
+            raise ValueError('Saturated needs binary columns; got a non-binary one '
+                             '(a continuous covariate cannot be saturated).')
         parts = [] if self.intercept_col is None else [X[:, [self.intercept_col]]]
         for size in range(1, len(columns) + 1):
             for combo in itertools.combinations(columns, size):
@@ -113,15 +119,29 @@ class DesignGLMRegressor:
         return expit(self._X(X) @ self.coef_)
 
 
-# ------------------------------------------------------------- builder
-def build_models(spec, meta):
-    """Model objects for one specification and scenario.
+# ------------------------------------------------------- working models
+def choose_models(spec, meta):
+    """The working models a scenario's methods fit, for one specification.
 
-    Returns a dict with keys outcome, backward, pi_A, pi_RA, pi_RL. Objects
-    are unfitted templates; the package and the methods copy them per fit.
+    Uses the D1-D4 models for a step 4 family and the paper's models for
+    everything else. Returns a dict with keys outcome, backward, pi_A, pi_RA,
+    pi_RL. Objects are unfitted templates; the package and the methods copy
+    them per fit.
     """
-    if spec not in SPECS:
-        raise ValueError(f'Unknown spec {spec!r}; choose from {SPECS}.')
+    if 'family' in meta:
+        return build_family_models(spec, meta)
+    return build_paper_models(spec, meta)
+
+
+def build_paper_models(spec, meta):
+    """The paper's working models (Scenarios I, II, III only).
+
+    Not general: they are written for one L_O column and the two confounders
+    L_M1 and L_M2, whose positions come from meta['lm1_col'] and
+    meta['lm2_col']. spec is one of PAPER_SPECS.
+    """
+    if spec not in PAPER_SPECS:
+        raise ValueError(f'Unknown spec {spec!r}; choose from {PAPER_SPECS}.')
     lm1, lm2 = meta['lm1_col'], meta['lm2_col']
     # eta_1 columns: 0 intercept, 1 A, 2 L_O, 3 + j for L_M column j.
     o_lm1, o_lm2, o_lo = 3 + lm1, 3 + lm2, 2
@@ -145,4 +165,57 @@ def build_models(spec, meta):
         'pi_A': DesignLogisticClassifier(exposure),
         'pi_RA': DesignLogisticClassifier(exposure_observed),
         'pi_RL': DesignLogisticClassifier(Saturated()),
+    }
+
+
+
+# ------------------------------------------------------ step 4 families
+class Terms:
+    """Design from named terms: `names` labels the columns of the package's
+    X for this stage, and terms(c) returns a list of arrays built from c[name].
+    The intercept column (if any) is kept first."""
+
+    def __init__(self, names, terms, intercept_col=None):
+        self.names, self.terms, self.intercept_col = list(names), terms, intercept_col
+
+    def __call__(self, X):
+        c = {name: X[:, j] for j, name in enumerate(self.names)}
+        parts = [] if self.intercept_col is None else [X[:, self.intercept_col]]
+        parts += [np.asarray(t, dtype=float) for t in self.terms(c)]
+        return np.column_stack(parts)
+
+
+def true_outcome_terms(nonlinear):
+    """The generating outcome terms of dgp/families.py."""
+    if nonlinear:
+        return lambda c: [c['A'], c['L_M1'], c['L_M1'] ** 2, c['L_M2'], c['L_O'],
+                          (c['L_M1'] > 0) * c['L_M2'], c['A'] * c['L_M1']]
+    return lambda c: [c['A'], c['L_O'], c['L_M1'], c['L_M2'], c['L_M1'] * c['L_O']]
+
+
+def build_family_models(spec, meta):
+    """Models for the step 4 families (dgp/families.py).
+
+    main_effects   what a practitioner would fit: every GLM on main effects
+                   (outcome on [1, A, L_O, L_M]; pi_A, pi_RA and pi_RL on
+                   their inputs).
+    true_outcome   as main_effects, but the outcome uses the generating terms,
+                   which is exactly correct in every structure (each R is
+                   independent of Y given A and L).
+    Backward regressions have binary inputs only (L_O, and L_M2 first in
+    TMLE-B), so they are saturated, i.e. exact. Step 4 compares TMLE's pi
+    learners (logistic_main vs mlp) on top of these.
+    """
+    if spec not in FAMILY_SPECS:
+        raise ValueError(f'Unknown spec {spec!r} for a step 4 family; choose from {FAMILY_SPECS}.')
+    outcome = None
+    if spec == 'true_outcome':
+        names = ['1', 'A'] + list(meta['L_O_names']) + list(meta['L_M_names'])
+        outcome = Terms(names, true_outcome_terms(meta['nonlinear_outcome']), intercept_col=0)
+    return {
+        'outcome': DesignGLMRegressor(outcome),
+        'backward': DesignGLMRegressor(Saturated(intercept_col=0)),
+        'pi_A': DesignLogisticClassifier(None),
+        'pi_RA': DesignLogisticClassifier(None),
+        'pi_RL': DesignLogisticClassifier(None),
     }

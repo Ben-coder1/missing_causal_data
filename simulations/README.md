@@ -42,11 +42,13 @@ simulations/
   _package.py         loads TMLEA/TMLEB from ../python_package/src
   dgp/
     common.py         shared U1-U3, L_M1, L_M2, L_O, Y; the ObservedData container
-    scenarios.py      one function per scenario: I, II, III
+    builder.py        scenario builder: true nuisances in, simulator + truth + diagnostics out
+    scenarios.py      Scenarios I, II, III, built with the builder; SCENARIOS = paper + families
+    families.py       step 4 families D1-D4 (x structures I, IA, IB) and stress dials
     truth.py          exact E(Y^a) by enumeration (0.2876; the paper reports 0.288)
   methods/
     cc.py             complete cases, then complete-data TMLE
-    mi.py             MICE (m = 50, as in the authors' code; logistic imputation), then complete-data TMLE
+    mi.py             MICE (m = 50; binary variables only), then complete-data TMLE, as in the paper
     ice.py            ICE-A / ICE-B / ICE-C (Web Appendix G)
     ipw.py            IPW-A / IPW-B / IPW-C (Web Appendix G)
     tmle.py           wrapper around the package's TMLEA / TMLEB (SE from the package's influence functions)
@@ -72,9 +74,108 @@ They differ in how A and the observation indicators are generated:
 | II | I_A: separate R_A and joint R_L, with unmeasured U4-U6 | A 21%, L_M 18% |
 | III | I_B: separate R_A, R_L1, R_L2 | A 28%, L_M1 18%, L_M2 20% |
 
-To add a data-generating process, write a function `(rng, n) -> ObservedData`
-in `dgp/scenarios.py`, add it to `SCENARIOS`, and reference it in a study in
-`config.py`. (New DGPs are step 4, which we'll agree on first.)
+### Building a scenario (step 4)
+
+A scenario is defined by its true nuisances with `dgp/builder.py`:
+
+```python
+from scipy.special import expit
+from dgp.builder import Bernoulli, Normal, Scenario, Var
+
+sc = Scenario(
+    'example',
+    covariates=[                       # drawn in order; roles U / L_O / L_M
+        Var('U1', 'U', Normal()),
+        Var('L_O', 'L_O', Bernoulli(lambda c: expit(c.U1), uses='U1')),
+        Var('L_M1', 'L_M', Normal(lambda c: .7 * c.U1, .5, uses='U1')),
+    ],
+    exposure=Bernoulli(lambda c: expit(c.L_M1 + c.L_O), uses=('L_M1', 'L_O')),
+    outcome=Bernoulli(lambda c: expit(-1 + c.A - c.L_M1), uses=('A', 'L_M1')),
+    structure='joint',                 # 'joint' (I, MAR), 'A' (I_A) or 'B' (I_B)
+    missingness={'R': Bernoulli(lambda c: expit(1 - c.L_O), uses='L_O')},
+)
+data = sc(rng, n)       # ObservedData, as every method expects
+sc.truth(1)             # E(Y^1): exact if discrete, else Monte Carlo
+print(sc.describe())    # missing shares and probability ranges
+```
+
+`'A'` needs indicators `R_L` and `R_A`; `'B'` needs `R_L1`, ..., `R_Lq` and
+`R_A`. Each dist may read only the variables in its `uses`, and the builder
+checks (by d-separation) that they imply the structure's identifying assumption,
+and, in one large sample (so rare strata can be missed), that probabilities
+satisfy positivity (pass
+`check=False` to break it on purpose). To run it in a study, add it
+to `SCENARIOS`, reference it in `config.py`, and give it working models in
+`nuisance/specs.py`: `choose_models` knows only the paper's scenarios and D1-D4,
+so the example above can be simulated but not yet run as a study. Scenarios I to III are built this
+way and reproduce the original hand-written versions draw for draw.
+
+### Step 4 families and stress dials
+
+`dgp/families.py` defines four families on shared covariates with a
+continuous confounder (U1, U2 ~ N(0, 1), U3 ~ Ber(0.5); binary L_O and
+L_M2; continuous L_M1 = 0.7 U1 - 0.5 U2 + 0.5 e):
+
+| Family | Generating predictors (A, R) | Outcome | E(Y^1) |
+|---|---|---|---|
+| D1 | linear | linear | 0.4257 |
+| D2 | nonlinear (sin, interaction, thresholds) | linear | 0.4257 |
+| D3 | linear | nonlinear (square, threshold, A x L_M1) | 0.4370 |
+| D4 | nonlinear | nonlinear | 0.4370 |
+
+"Linear" describes the generating logits given L and the U's. In IA and IB the
+fitted pi models average over U4-U6, so they are not exactly linear in D1/D3.
+
+Each comes in structures I (joint MAR), IA and IB, named `D2-I`, `D2-IA`,
+`D2-IB`, with the paper's Scenario I, II or III as the missingness template.
+Intercepts are calibrated so 30% of A is missing (and 20% of each L_M in
+IA/IB). L_M is ordered (L_M2, L_M1), binary first. Truth is Monte Carlo
+(10^7 draws, MC SE under 1e-4).
+
+Stress dials, on D2 in structure I: positivity (`D2-I-pos2`, `D2-I-pos3`
+scale the exposure's linear predictor by 2 and 3), missingness rate
+(`D2-I-miss15`, `D2-I-miss50`), and sample size (`run_study.py --n`, over
+`SAMPLE_SIZES` = 500 to 10,000). `make_family(family, structure, gamma,
+missing_share)` builds any other combination.
+
+Step 4 studies run TMLE only (TMLE-A in I and IA, TMLE-B in IB), each with
+two pi learners, `logistic_main` and `mlp`, under two outcome specs:
+
+- `main_effects`: the outcome GLM on A, L_O, L_M1, L_M2 (mildly wrong in
+  D1/D2, clearly wrong in D3/D4).
+- `true_outcome`: the generating outcome terms (exactly correct in every
+  structure).
+
+The pi models (pi_A, pi_RA, pi_RL) come from the learner; backward
+regressions have only binary inputs and stay saturated. The MLP is fixed at
+`MLP_PARAMS` in `nuisance/learners.py` ((32, 16), alpha 1e-3); override it
+with `--mlp-params '{"hidden_layer_sizes": [64], "alpha": 0.01}'`.
+
+```bash
+cd simulations
+python run_study.py --study step4 --scale fast             # D1-D4 x I, IA, IB
+python run_study.py --study step4_positivity --scale fast  # gamma 1, 2, 3
+python run_study.py --study step4_missing --scale fast     # 15%, 30%, 50% missing
+for n in 500 1000 2500 5000 10000; do
+  python run_study.py --study step4_n --scale fast --n $n  # sample size
+done
+python summarize.py results/step4_fast                     # per-scenario truth
+```
+
+At `fast` (500 datasets, no bootstrap) one dataset takes about 0.85 s (the
+two MLP fits dominate), so `step4` is about 1.5 core-hours.
+
+Seeds: the paper's scenarios keep their seed index, so the same datasets are
+drawn as in earlier runs (MI's imputation draws changed, so MI estimates differ); new scenarios get a stable index from their name.
+
+For step 4 runs not compared with the authors' R code, `--scale fast` runs
+500 datasets with no bootstrap at n = 2,500 (MI keeps m = 50); `--reps` and
+`--n` override it. A run with n other than 2,500 gets `_n<n>` in its folder name.
+
+Each run folder has a `settings.json`; resuming with different settings is
+refused. Datasets with missing rows are rerun. A bootstrap interval needs at
+least 95% of its resamples to succeed (`MIN_BOOT_SUCCESS` in `config.py`);
+the summary reports the failure rate and the number of intervals.
 
 ## Methods and model specifications
 

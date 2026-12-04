@@ -9,7 +9,8 @@ Examples (from the simulations/ folder; see the Makefile for shortcuts):
 Each (scenario, rep) is one task: the dataset and its bootstrap resamples
 are shared by every spec and method (common random numbers). Rows are
 appended to results/<run>/raw.csv as tasks finish, so an interrupted run
-resumes where it stopped when started again with the same arguments.
+resumes where it stopped when started again with the same arguments
+(settings.json records them; a mismatch is refused).
 
 CIs: Wald intervals from the bootstrap SE (estimate +/- 1.96 SE_boot) and
 percentile intervals are both stored; summarize.py reports coverage for
@@ -18,10 +19,13 @@ each, plus EIF-based coverage for TMLE.
 
 import argparse
 import csv
+import io
+import json
 import os
 import sys
 import time
 import warnings
+import zlib
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
@@ -34,28 +38,53 @@ from tqdm import tqdm
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from config import BASE_SEED, ESTIMAND_A, SCALES, STUDIES  # noqa: E402
-from dgp import SCENARIOS  # noqa: E402
+from config import (BASE_SEED, DEFAULT_N, ESTIMAND_A, MIN_BOOT_SUCCESS,  # noqa: E402
+                    SCALES, STUDIES)
+from dgp import PAPER_SCENARIOS, SCENARIOS  # noqa: E402
 from methods import MethodNotAvailable, label, run_method  # noqa: E402
-from nuisance import build_models  # noqa: E402
-from nuisance.learners import LEARNERS, apply_learner, uses_pi  # noqa: E402
+from nuisance import choose_models  # noqa: E402
+from methods.mi import M_IMPUTATIONS, MAX_ITERATIONS  # noqa: E402
+from nuisance.learners import LEARNERS, MLP_PARAMS, apply_learner, uses_pi  # noqa: E402
 
 FIELDS = ['study', 'scenario', 'spec', 'learner', 'method', 'label',
           'rep', 'n', 'estimate', 'boot_se', 'boot_lo', 'boot_hi', 'boot_ok',
-          'boot_failed', 'if_se', 'seconds_point', 'seconds_boot', 'error']
+          'boot_failed', 'boot_error', 'if_se', 'seconds_point', 'seconds_boot', 'error']
 
-SCENARIO_INDEX = {name: i for i, name in enumerate(sorted(SCENARIOS))}
+# Seed index per scenario. The paper's scenarios keep 0, 1, 2 (as before the
+# step 4 families were added, so earlier results reproduce); other scenarios
+# get a stable index from their name.
+SCENARIO_INDEX = {name: i for i, name in enumerate(sorted(PAPER_SCENARIOS))}
+SCENARIO_INDEX.update({name: 1000 + zlib.crc32(name.encode()) % 10 ** 6
+                       for name in SCENARIOS if name not in SCENARIO_INDEX})
 
 
 def _estimate(name, data, models, rng):
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
-        return run_method(name, data, models, ESTIMAND_A, rng)
+        result = run_method(name, data, models, ESTIMAND_A, rng)
+    if not np.isfinite(result['estimate']):
+        raise FloatingPointError('non-finite estimate')
+    return result
+
+
+def expected_combos(specs, method_names, learners):
+    """(spec, method, learner) rows of one dataset. TMLE runs once per learner;
+    other methods use the spec's models."""
+    return [(spec, name, learner) for spec in specs for name in method_names
+            for learner in (learners if uses_pi(name) else ['parametric'])]
+
+
+def _method_rngs(method_seq, name):
+    """Point-estimate and bootstrap streams, fixed by the method's name (so
+    the grid's order does not matter, and MI is paired across specs)."""
+    seq = np.random.SeedSequence(method_seq.entropy,
+                                 spawn_key=method_seq.spawn_key + (zlib.crc32(name.encode()),))
+    return [np.random.default_rng(s) for s in seq.spawn(2)]
 
 
 def run_task(job):
     """One (scenario, rep): all specs x methods, point estimate + bootstrap."""
-    scenario, rep, n, boot, specs, method_names, learner, study = job
+    scenario, rep, n, boot, specs, method_names, learners, study, mlp_params = job
     seq = np.random.SeedSequence([BASE_SEED, SCENARIO_INDEX[scenario], rep])
     data_seq, boot_seq, method_seq = seq.spawn(3)
     data = SCENARIOS[scenario](np.random.default_rng(data_seq), n)
@@ -64,53 +93,109 @@ def run_task(job):
     ident = data.meta['identification']
 
     rows = []
-    for spec in specs:
-        for name in method_names:
-            models = build_models(spec, data.meta)
-            method_data = data
-            if learner != 'parametric' and uses_pi(name):
-                models, method_data = apply_learner(models, data, learner)
-            row = dict(study=study, scenario=scenario, spec=spec, learner=learner,
-                       method=name, label=label(name, ident),
-                       rep=rep, n=n, error='')
-            rng = np.random.default_rng(method_seq.spawn(1)[0])
-            start = time.perf_counter()
-            try:
-                result = _estimate(name, method_data, models, rng)
-            except MethodNotAvailable as exc:
-                row['error'] = f'not available: {exc}'
-                rows.append(row)
-                continue
-            except Exception as exc:  # record and keep the study running
-                row['error'] = f'{type(exc).__name__}: {exc}'
-                rows.append(row)
-                continue
-            row['seconds_point'] = time.perf_counter() - start
-            row['estimate'] = result['estimate']
-            row['if_se'] = result.get('if_se', '')
-
-            start = time.perf_counter()
-            estimates, failed = [], 0
-            for index in boot_index:
-                try:
-                    estimates.append(_estimate(name, method_data.subset(index),
-                                               models, rng)['estimate'])
-                except Exception:
-                    failed += 1
-            row['seconds_boot'] = time.perf_counter() - start
-            row['boot_ok'], row['boot_failed'] = len(estimates), failed
-            if len(estimates) >= 2:
-                row['boot_se'] = float(np.std(estimates, ddof=1))
-                row['boot_lo'], row['boot_hi'] = np.percentile(estimates, [2.5, 97.5])
+    for spec, name, learner in expected_combos(specs, method_names, learners):
+        models = choose_models(spec, data.meta)
+        method_data = data
+        if learner != 'parametric':
+            models, method_data = apply_learner(models, data, learner,
+                                                mlp_params=mlp_params)
+        row_label = label(name, ident)
+        if len(learners) > 1 and uses_pi(name):
+            row_label += f' ({learner})'
+        row = dict(study=study, scenario=scenario, spec=spec, learner=learner,
+                   method=name, label=row_label,
+                   rep=rep, n=n, error='')
+        rng, rng_boot = _method_rngs(method_seq, name)
+        start = time.perf_counter()
+        try:
+            result = _estimate(name, method_data, models, rng)
+        except MethodNotAvailable as exc:
+            row['error'] = f'not available: {exc}'
             rows.append(row)
+            continue
+        except Exception as exc:  # record and keep the study running
+            row['error'] = f'{type(exc).__name__}: {exc}'
+            rows.append(row)
+            continue
+        row['seconds_point'] = time.perf_counter() - start
+        row['estimate'] = result['estimate']
+        if_se = result.get('if_se', '')
+        row['if_se'] = if_se if if_se != '' and np.isfinite(if_se) else ''
+
+        start = time.perf_counter()
+        estimates, failed = [], 0
+        for index in boot_index:
+            try:
+                estimates.append(_estimate(name, method_data.subset(index),
+                                           models, rng_boot)['estimate'])
+            except Exception:
+                failed += 1
+        row['seconds_boot'] = time.perf_counter() - start
+        row['boot_ok'], row['boot_failed'] = len(estimates), failed
+        if boot and len(estimates) < MIN_BOOT_SUCCESS * boot:
+            row['boot_error'] = f'{failed} of {boot} resamples failed'
+        elif len(estimates) >= 2:
+            row['boot_se'] = float(np.std(estimates, ddof=1))
+            row['boot_lo'], row['boot_hi'] = np.percentile(estimates, [2.5, 97.5])
+        rows.append(row)
     return rows
 
 
-def run_name(study, scale, learner, reps, boot):
+def run_name(study, scale, learner, reps, boot, n=DEFAULT_N):
     parts = [study, scale if scale else f'r{reps}_b{boot}']
+    if n != DEFAULT_N:
+        parts.append(f'n{n}')
     if learner != 'parametric':
         parts.append(learner)
     return '_'.join(parts)
+
+
+def check_settings(out_dir, settings):
+    """Write settings.json for a new run; refuse to resume a different one."""
+    path, raw = out_dir / 'settings.json', out_dir / 'raw.csv'
+    settings = json.loads(json.dumps(settings))
+    if raw.exists() and not path.exists():
+        sys.exit(f'{raw} has no settings.json (an older run), so it cannot be resumed safely. '
+                 'Move it or pass another --out.')
+    if raw.exists():
+        old = json.loads(path.read_text())
+        changed = [k for k in sorted(settings.keys() | old.keys()) if settings.get(k) != old.get(k)]
+        if changed:
+            sys.exit(f'{out_dir} was run with different settings: '
+                     + ', '.join(f'{k} ({old.get(k)} vs {settings.get(k)})' for k in changed)
+                     + '. Move it or pass another --out.')
+    else:
+        path.write_text(json.dumps(settings, indent=2) + '\n')
+
+
+def completed_datasets(raw, expected):
+    """The (scenario, rep) pairs with exactly the expected rows. Rows of any
+    other dataset (a run stopped mid-write) are removed, so it is rerun."""
+    with open(raw, newline='', errors='replace') as handle:   # a cut can split a character
+        text = handle.read()
+    rows = list(csv.DictReader(io.StringIO(text, newline='')))
+    # A last row cut mid-write has no line end, or an unclosed quote. It can
+    # still parse (a cut inside `error`, the last field), so drop it here.
+    total = len(rows)
+    if rows and (not text.endswith('\n') or text.count('"') % 2):
+        rows.pop()
+    datasets = {}
+    for r in rows:
+        datasets.setdefault((r['scenario'], r['rep']), []).append(r)
+    expected = sorted(expected)
+    good = {key for key, group in datasets.items()
+            if all(None not in r and None not in r.values() for r in group)
+            and sorted((r['spec'], r['method'], r['learner']) for r in group) == expected}
+    keep = [r for r in rows if (r['scenario'], r['rep']) in good]
+    if len(keep) < total or not text.endswith('\n'):
+        temp = raw.with_suffix('.tmp')
+        with open(temp, 'w', newline='') as handle:
+            writer = csv.DictWriter(handle, fieldnames=FIELDS)
+            writer.writeheader()
+            writer.writerows(keep)
+        os.replace(temp, raw)
+        print(f'{raw}: removed {total - len(keep)} rows of incomplete datasets')
+    return {(scenario, int(rep)) for scenario, rep in good}
 
 
 def main(argv=None):
@@ -124,7 +209,11 @@ def main(argv=None):
     parser.add_argument('--n', type=int)
     parser.add_argument('--jobs', type=int, default=os.cpu_count())
     parser.add_argument('--learner', choices=LEARNERS, default='parametric',
-                        help='learner for pi_A, pi_RA, pi_RL (step 3).')
+                        help="learner for pi_A, pi_RA, pi_RL (step 3); a study's "
+                             "'learners' list takes precedence.")
+    parser.add_argument('--mlp-params', type=json.loads, default=None,
+                        help='JSON overriding the MLP settings, e.g. '
+                             '\'{"hidden_layer_sizes": [64], "alpha": 0.01}\'.')
     parser.add_argument('--methods', default=None,
                         help='comma-separated methods overriding the study list, e.g. TMLE,IPW.')
     parser.add_argument('--out', type=Path, default=HERE / 'results')
@@ -140,18 +229,29 @@ def main(argv=None):
     if args.methods:
         study['methods'] = [m.strip() for m in args.methods.split(',') if m.strip()]
 
-    name = run_name(args.study, scale, args.learner, reps, boot)
+    learners = study.get('learners', [args.learner])
+    mlp_params = args.mlp_params if args.mlp_params is not None else study.get('mlp_params')
+    name = run_name(args.study, scale, args.learner if 'learners' not in study else 'parametric',
+                    reps, boot, n)
+    if args.mlp_params is not None:
+        name += '_mlp-' + '-'.join(f'{k}{v}' for k, v in sorted(args.mlp_params.items())).replace(' ', '')
     if args.methods:
         name += '_' + '-'.join(study['methods'])
     out_dir = args.out / name
     out_dir.mkdir(parents=True, exist_ok=True)
     raw = out_dir / 'raw.csv'
-    done = set()
-    if raw.exists():
-        with open(raw) as handle:
-            done = {(r['scenario'], int(r['rep'])) for r in csv.DictReader(handle)}
-    jobs = [(s, rep, n, boot, study['specs'], study['methods'], args.learner,
-             args.study)
+    settings = {
+        'study': args.study, 'scenarios': study['scenarios'], 'specs': study['specs'],
+        'methods': study['methods'], 'learners': learners, 'n': n, 'reps': reps, 'boot': boot,
+        'mlp_params': dict(MLP_PARAMS, **(mlp_params or {})) if 'mlp' in learners else None,
+        'mi': {'m': M_IMPUTATIONS, 'iterations': MAX_ITERATIONS},
+        'min_boot_success': MIN_BOOT_SUCCESS, 'base_seed': BASE_SEED, 'estimand_a': ESTIMAND_A,
+    }
+    check_settings(out_dir, settings)
+    expected = expected_combos(study['specs'], study['methods'], learners)
+    done = completed_datasets(raw, expected) if raw.exists() else set()
+    jobs = [(s, rep, n, boot, study['specs'], study['methods'], learners,
+             args.study, mlp_params)
             for s in study['scenarios'] for rep in range(reps) if (s, rep) not in done]
     print(f'{out_dir.name}: {len(jobs)} of {reps * len(study["scenarios"])} '
           f'datasets to run (n={n}, bootstrap={boot}, jobs={args.jobs})')

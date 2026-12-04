@@ -17,10 +17,10 @@ from scipy.special import expit
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 
-from dgp import SCENARIOS, TRUTH  # noqa: E402
+from dgp import PAPER_SCENARIOS, SCENARIOS, TRUTH  # noqa: E402
 from dgp.common import generate_covariates, outcome_probability  # noqa: E402
 from methods import label, run_method  # noqa: E402
-from nuisance import build_models  # noqa: E402
+from nuisance import choose_models  # noqa: E402
 from nuisance.learners import LEARNERS, apply_learner  # noqa: E402
 from nuisance.specs import DesignLogisticClassifier, Saturated  # noqa: E402
 
@@ -31,7 +31,7 @@ LARGE_N = 200_000
 def estimate(name, data, spec, rng=None):
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
-        return run_method(name, data, build_models(spec, data.meta), 1, rng)
+        return run_method(name, data, choose_models(spec, data.meta), 1, rng)
 
 
 class TruthTests(unittest.TestCase):
@@ -46,7 +46,7 @@ class TruthTests(unittest.TestCase):
 
 class ScenarioTests(unittest.TestCase):
     def test_missingness_rates_and_shapes(self):
-        for name, generate in SCENARIOS.items():
+        for name, generate in PAPER_SCENARIOS.items():
             d = generate(np.random.default_rng(1), 100_000)
             with self.subTest(scenario=name):
                 self.assertEqual(d.L_O.shape, (d.n, 1))
@@ -89,7 +89,7 @@ class SpecLayoutTests(unittest.TestCase):
         X = np.array([[1., 0., 1.], [0., 1., 1.]])  # [L_O, L_M1, L_M2]
         for s, expected in (('I', 7), ('II', 2), ('III', 7)):
             d = SCENARIOS[s](np.random.default_rng(30), 200)
-            design = build_models('misspecified_exposure', d.meta)['pi_RA'].design
+            design = choose_models('misspecified_exposure', d.meta)['pi_RA'].design
             with self.subTest(scenario=s):
                 self.assertEqual(design(X).shape[1], expected)
 
@@ -162,7 +162,7 @@ class LearnerTests(unittest.TestCase):
             d = SCENARIOS[s](np.random.default_rng(20), 1500)
             boot = np.random.default_rng(21).integers(0, d.n, d.n)
             for learner in LEARNERS[1:]:
-                models, data = apply_learner(build_models('correct', d.meta), d, learner)
+                models, data = apply_learner(choose_models('correct', d.meta), d, learner)
                 with self.subTest(scenario=s, learner=learner):
                     with warnings.catch_warnings():
                         warnings.simplefilter('ignore')
@@ -188,6 +188,123 @@ class RunnerTests(unittest.TestCase):
             run_study.main(argv)
             with open(raw) as handle:
                 self.assertEqual(len(list(csv.DictReader(handle))), len(rows))
+
+    def test_run_names_separate_sample_sizes(self):
+        import run_study
+        names = {run_study.run_name('step4_n', None, 'parametric', 500, 0, n)
+                 for n in (500, 1000, 2500)}
+        self.assertEqual(len(names), 3)
+
+    def _run(self, tmp, *extra):
+        import run_study
+        return Path(run_study.main(['--study', 'table3', '--reps', '2', '--boot', '0', '--methods',
+                                    'CC,IPW', '--jobs', '1', '--out', tmp, *extra]))
+
+    def test_partial_dataset_is_rerun_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = self._run(tmp) / 'raw.csv'
+            full = raw.read_text()
+            raw.write_text(full[:-30])          # cut the last row short
+            self._run(tmp)
+            def strip(text):
+                return sorted((r['scenario'], r['rep'], r['spec'], r['method'], r['estimate'])
+                              for r in csv.DictReader(text.splitlines()))
+            self.assertEqual(strip(raw.read_text()), strip(full))
+
+    def test_changed_settings_are_refused(self):
+        import run_study
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            run_study.check_settings(out, {'n': 500})
+            (out / 'raw.csv').write_text('x\n')
+            run_study.check_settings(out, {'n': 500})
+            with self.assertRaises(SystemExit):
+                run_study.check_settings(out, {'n': 1000})
+            (out / 'settings.json').unlink()
+            with self.assertRaises(SystemExit):
+                run_study.check_settings(out, {'n': 500})
+
+    def _task(self, estimates, boot=10, methods=('IPW',)):
+        """One task with run_method replaced by a list of return values."""
+        import run_study
+        from unittest import mock
+        values = iter(estimates)
+        with mock.patch.object(run_study, 'run_method',
+                               lambda *a: {'estimate': next(values)}):
+            return run_study.run_task(('I', 0, 200, boot, ['correct'], list(methods),
+                                       ['parametric'], 'test', None))[0]
+
+    def test_bootstrap_failures_give_no_interval(self):
+        row = self._task([.3, .2, .4] + [np.nan] * 8)
+        self.assertEqual((row['boot_ok'], row['boot_failed']), (2, 8))
+        self.assertTrue(row['boot_error'])
+        self.assertNotIn('boot_se', row)
+
+    def test_nonfinite_point_estimate_is_an_error(self):
+        for value in (np.nan, np.inf):
+            self.assertTrue(self._task([value], boot=0)['error'])
+
+    def test_method_randomness_ignores_grid_order(self):
+        import run_study
+        def mi(methods):
+            rows = run_study.run_task(('II', 0, 400, 0, ['correct'], methods,
+                                       ['parametric'], 'test', None))
+            return next(r['estimate'] for r in rows if r['method'] == 'MI')
+        self.assertEqual(mi(['MI']), mi(['CC', 'MI']))
+
+
+class SummaryTests(unittest.TestCase):
+    def frame(self, **extra):
+        import pandas as pd
+        return pd.DataFrame(dict({'scenario': 'I', 'spec': 'correct', 'label': 'IPW-A',
+                                  'rep': [0, 1], 'n': 2500, 'estimate': [.2, .4], 'error': ''}, **extra))
+
+    def test_duplicates_and_mixed_n_are_refused(self):
+        from summarize import summarize_frame
+        for bad in ({'rep': [0, 0]}, {'n': [500, 2500]}):
+            with self.assertRaises(ValueError):
+                summarize_frame(self.frame(**bad), truth=.3)
+
+    def test_nonfinite_estimates_count_as_failures(self):
+        from summarize import summarize_frame
+        row = summarize_frame(self.frame(estimate=[.3, np.inf]), truth=.3).iloc[0]
+        self.assertEqual((row['n_reps'], row['n_errors']), (1, 1))
+        self.assertAlmostEqual(row['bias_x100'], 0)
+
+    def test_bootstrap_failures_are_reported(self):
+        from summarize import summarize_frame, to_markdown
+        s = summarize_frame(self.frame(boot_ok=[2, 2], boot_failed=[8, 8]), truth=.3)
+        self.assertEqual((s.iloc[0]['boot_fail_pct'], s.iloc[0]['n_boot_ci']), (80, 0))
+        self.assertIn('80.0', to_markdown(s, 't'))
+
+
+class MITests(unittest.TestCase):
+    def test_continuous_missing_variable_is_refused(self):
+        from methods import MethodNotAvailable
+        d = SCENARIOS['D1-I'](np.random.default_rng(1), 500)
+        with self.assertRaises(MethodNotAvailable):
+            run_method('MI', d, {}, 1, np.random.default_rng(0))
+
+
+class CompareTests(unittest.TestCase):
+    def test_unmatched_and_duplicate_datasets(self):
+        import pandas as pd
+        sys.path.insert(0, str(HERE / 'compare_to_original'))
+        import compare
+        r = pd.DataFrame([dict(scenario='I', method='TMLE', spec=s, rep=k, estimate=.3)
+                          for s in compare.SPECS for k in (1, 2)])
+        p = r.drop(columns='method').assign(error='')
+        tm = compare.match(r, p[p['rep'] == 1])
+        self.assertEqual((tm['_merge'] == 'left_only').sum(), 3)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            r.to_csv(tmp / 'r.csv', index=False)
+            p[p['rep'] == 1].to_csv(tmp / 'p.csv', index=False)
+            compare.main(['--r-estimates', str(tmp / 'r.csv'), '--package-estimates',
+                          str(tmp / 'p.csv'), '--out', str(tmp / 'o.md')])
+            self.assertIn('| I | correct | 2 | ok | missing |', (tmp / 'o.md').read_text())
+        with self.assertRaises(pd.errors.MergeError):
+            compare.match(r, pd.concat([p, p]))
 
 
 if __name__ == '__main__':
