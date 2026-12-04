@@ -94,6 +94,32 @@ def influence_tmle_b(Y, A, L_O, L_M, a, models, T_updated, estimates):
     return D
 
 
+def influence_cross_fitted(Y, A, a, C, T_updated, pi_A, pi_RA, pi_RL_cumulative, estimates):
+    """EIF matrix (n, len(a)) for the cross-fitted TMLEs (CVTMLEA, CVTMLEB).
+
+    Same formula as influence_tmle_a / influence_tmle_b, but every row uses
+    the probabilities from the models of its own fold, so the inputs are
+    per-row arrays rather than fitted models. C is the (n, s+1) cumulative
+    observation mask (TMLE-A: s = 1, columns [all, R_L]). pi_A has shape
+    (n, len(a)) and is filled on complete cases with A == a[j]; pi_RA is
+    filled on complete cases; pi_RL_cumulative[:, k] is prod_{h<=k} pi_RLh,
+    filled on C[:, k]. T_updated maps stage r = 0, ..., s to (n, len(a))
+    held-out targeted predictions.
+    """
+    s = C.shape[1] - 1
+    R = ~np.isnan(A) & C[:, s]
+    D = T_updated[0] - estimates[None, :]
+    for k in range(1, s + 1):
+        rows = C[:, k]
+        D[rows] += ((T_updated[k][rows] - T_updated[k - 1][rows])
+                    / pi_RL_cumulative[rows, k, None])
+    for j, a_value in enumerate(a):
+        treated = R & (A == a_value)
+        weight = 1 / (pi_A[treated, j] * pi_RA[treated] * pi_RL_cumulative[treated, s])
+        D[treated, j] += weight * (Y[treated] - T_updated[s][treated, j])
+    return D
+
+
 def wald_inference(estimates, influence, ci_level=0.95):
     """Standard errors and Wald intervals from an influence matrix.
 
