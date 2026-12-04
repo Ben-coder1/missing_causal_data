@@ -8,16 +8,6 @@ learners for the exposure and missingness models (the pi models).
 
 The package is used as is. Everything in this folder calls it from outside.
 
-## Plan
-
-| Step | What | Status |
-|---|---|---|
-| 1 | Set up this folder | done |
-| 2 | Replicate the main paper's Table 3 (Scenarios I to III) | code done; full-scale run pending |
-| 3 | Machine-learning pi estimators for the package's TMLE | code done |
-| 4 | New data-generating processes and performance comparison | to be agreed before starting |
-| 5 | Related methods beyond TMLE-A/B | will live in `../python_package`, not here |
-
 ## Quick start
 
 Run `make` from the repository root (the Makefile lives there):
