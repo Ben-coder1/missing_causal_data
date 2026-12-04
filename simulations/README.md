@@ -96,6 +96,25 @@ ICE-B in III). A suffixed name such as `TMLE-A` forces a variant.
 Only the main paper's simulations are recreated; the supplement-only
 studies (Web Appendix M.1 and M.2) are out of scope.
 
+### Differences from the authors' MI code
+
+`methods/mi.py` follows the paper's description (MI, then complete-data TMLE)
+but is not a copy of the authors' `MI_tmle/MICE1*.R` scripts:
+
+1. Their imputation model also uses an L_O * Y predictor (`LOY`); ours uses
+   main effects of Y, L_O, A, L_M only.
+2. They use R `mice` (`method = 'logreg'`, `seed = 1989` in every dataset);
+   ours is a Python re-implementation of mice's logreg method, so the
+   imputations match theirs in distribution only, not draw for draw.
+3. Their analysis step on each imputed dataset is pi_A = LO + LM1 + LM2 plus a
+   1/pi_A-weighted outcome regression on the A = 1 rows; ours is standard
+   complete-data TMLE via the package's `TMLEA`, as the paper's text describes.
+4. Their spec formulas inside MI differ (e.g. their misspecified outcome model
+   has no A and is fit on the A = 1 rows).
+
+MI therefore matches the paper at the summary level only (bias and SE within
+about 2 Monte Carlo SEs) and is not part of `compare_to_original/`.
+
 ## Inference
 
 As in the paper, confidence intervals come from a nonparametric bootstrap

@@ -7,6 +7,9 @@ their approximate posterior, then draw values), with every other variable
 (Y, L_O, A, L_M) as a main-effect predictor, and starting values drawn at
 random from the observed values. The MI estimate averages the m
 complete-data TMLE estimates (Web Appendix F).
+
+Not a copy of the authors' MI scripts: see "Differences from the authors'
+MI code" in simulations/README.md.
 """
 
 import numpy as np
