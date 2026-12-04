@@ -21,6 +21,22 @@ TOL = 1e-4
 SPECS = ['correct', 'misspecified_outcome', 'misspecified_exposure']
 
 
+KEYS = ['scenario', 'spec', 'rep']
+
+
+def match(r, p):
+    """One row per dataset and spec, keeping those present on one side only
+    (or on neither: every scenario and rep should have every spec)."""
+    r = r.loc[r['method'] == 'TMLE', KEYS + ['estimate']]
+    tm = r.merge(p[KEYS + ['estimate', 'error']], on=KEYS, how='outer',
+                 suffixes=('_R', '_pkg'), validate='one_to_one', indicator=True)
+    tm['_merge'] = tm['_merge'].astype(str)
+    grid = tm[['scenario', 'rep']].drop_duplicates().merge(pd.DataFrame({'spec': SPECS}), how='cross')
+    tm = grid.merge(tm, on=KEYS, how='outer')
+    tm['_merge'] = tm['_merge'].fillna('neither')
+    return tm.replace([np.inf, -np.inf], np.nan)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--r-estimates', type=Path, default=HERE / 'results' / 'R_estimates.csv')
@@ -31,9 +47,8 @@ def main(argv=None):
 
     r = pd.read_csv(args.r_estimates)
     p = pd.read_csv(args.package_estimates)
-    tm = r[r['method'] == 'TMLE'].merge(p, on=['scenario', 'spec', 'rep'],
-                                        suffixes=('_R', '_pkg'))
-    if tm.empty:
+    tm = match(r, p)
+    if not (tm['_merge'] == 'both').any():
         sys.exit('No overlapping TMLE rows to compare.')
     tm['diff'] = tm['estimate_pkg'] - tm['estimate_R']
 
@@ -43,24 +58,35 @@ def main(argv=None):
              'dataset by dataset, their TMLE script with the package\'s TMLE-A (I, II) or '
              'TMLE-B (III) fitted with the same glm formulas. Bias and SE are x100.', '',
              '| Scenario | Spec | Datasets | max abs diff | mean abs diff | corr | '
-             'Bias R | Bias pkg | Emp SE R | Emp SE pkg | pkg errors |',
-             '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
-    flagged = []
+             'Bias R | Bias pkg | Emp SE R | Emp SE pkg | pkg errors | not compared |',
+             '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
+    flagged, skipped = [], []
     for (scenario, spec), g in tm.groupby(['scenario', 'spec'], sort=False):
         ok = g.dropna(subset=['estimate_R', 'estimate_pkg'])
         d = ok['diff'].abs()
+        skipped += [row for _, row in g.drop(ok.index).iterrows()]
         lines.append(
             f'| {scenario} | {spec.replace("_", " ")} | {len(ok)} | {d.max():.2e} | {d.mean():.2e} | '
             f'{np.corrcoef(ok.estimate_R, ok.estimate_pkg)[0, 1]:.8f} | '
             f'{100 * (ok.estimate_R.mean() - TRUTH):.3f} | {100 * (ok.estimate_pkg.mean() - TRUTH):.3f} | '
             f'{100 * ok.estimate_R.std(ddof=1):.3f} | {100 * ok.estimate_pkg.std(ddof=1):.3f} | '
-            f'{int(g["error"].dropna().astype(str).str.len().gt(0).sum())} |')
+            f'{int(g["error"].dropna().astype(str).str.len().gt(0).sum())} | {len(g) - len(ok)} |')
         flagged += [row for _, row in ok[d > TOL].iterrows()]
     lines += ['', f'## Datasets with |diff| > {TOL:g}', '']
     if flagged:
         lines += ['| Scenario | Spec | Rep | R | package | diff |', '|---|---|---:|---:|---:|---:|']
         lines += [f'| {f.scenario} | {f.spec} | {int(f.rep)} | {f.estimate_R:.8f} | '
                   f'{f.estimate_pkg:.8f} | {f["diff"]:.2e} |' for f in flagged]
+    else:
+        lines.append('None.')
+
+    lines += ['', '## Datasets not compared (missing or failed on a side)', '']
+    if skipped:
+        lines += ['| Scenario | Spec | Rep | R | package | package error |', '|---|---|---:|---|---|---|']
+        lines += [f'| {f.scenario} | {f.spec} | {int(f.rep)} | '
+                  f'{"missing" if pd.isna(f.estimate_R) else "ok"} | '
+                  f'{"missing" if pd.isna(f.estimate_pkg) else "ok"} | '
+                  f'{"" if pd.isna(f.error) else f.error} |' for f in skipped]
     else:
         lines.append('None.')
 
