@@ -64,6 +64,16 @@ simulations/
 
 ## Data-generating processes
 
+The data-generating code is written for these simulation studies, not as a
+general library. The scenario builder (`dgp/builder.py`) covers a binary
+exposure, a binary or numeric outcome and the paper's three missingness
+structures (MNAR indicators only with `check=False`, where the methods are
+not valid). The paper's scenarios (`dgp/scenarios.py`) and the step 4 families
+(`dgp/families.py`) fix their covariates, models and calibrated intercepts,
+and turn only the dials listed below. The working-model builders
+(`build_paper_models`, `build_family_models` in `nuisance/specs.py`) are
+likewise written for those covariates. Other designs would need new code.
+
 All scenarios share the covariates and outcome from Web Appendix M:
 U1, U2, U3 ~ Ber(0.5); L_M1, L_M2, L_O depend on the U's; and
 Y ~ Ber(expit(-1 + A - L_M1 - L_M2 - 2 L_M1 L_M2 + L_O - 2 L_M1 L_O)).
@@ -136,8 +146,15 @@ IA/IB). L_M is ordered (L_M2, L_M1), binary first. Truth is Monte Carlo
 Stress dials, on D2 in structure I: positivity (`D2-I-pos2`, `D2-I-pos3`
 scale the exposure's linear predictor by 2 and 3), missingness rate
 (`D2-I-miss15`, `D2-I-miss50`), and sample size (the `step4_n` study, one run per
-n in `SAMPLE_SIZES` = 500 to 10,000). `make_family(family, structure, gamma,
-missing_share)` builds any other combination.
+n in `SAMPLE_SIZES` = 500 to 10,000).
+
+Missingness shape, in IA and IB: by default D2 and D4 have nonlinear
+missingness models and D1 and D3 linear ones. `D1-IA-nlmiss` and
+`D1-IB-nlmiss` give D1 nonlinear missingness, and `D2-IA-linmiss` and
+`D2-IB-linmiss` give D2 linear missingness, so the `step4_missing_shape` study
+crosses exposure shape with missingness shape. `make_family(family,
+structure, gamma, missing_share, missingness)` builds any other combination
+of these dials.
 
 Step 4 studies run TMLE only (TMLE-A in I and IA, TMLE-B in IB), each with
 two pi learners, `logistic_main` and `mlp`, under two outcome specs:
@@ -168,7 +185,7 @@ resumed run notices most but not all changes to it. With more than one
 job it must be picklable (no lambdas).
 
 ```bash
-make fast                    # step4, step4_positivity, step4_missing, step4_n
+make fast                    # step4, step4_positivity, step4_missing, step4_n, step4_missing_shape
 make fast STEP4=step4        # one of them
 ```
 

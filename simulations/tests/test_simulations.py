@@ -29,10 +29,10 @@ PSI = TRUTH[1]
 LARGE_N = 200_000
 
 
-def estimate(name, data, spec, rng=None):
+def estimate(name, data, specs_name, rng=None):
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
-        return run_method(name, data, choose_models(spec, data.meta), 1, rng)
+        return run_method(name, data, choose_models(specs_name, data.meta), 1, rng)
 
 
 class TruthTests(unittest.TestCase):
@@ -111,9 +111,9 @@ class LargeSampleTests(unittest.TestCase):
 
     def test_tmle_double_robust(self):
         for s, d in self.data.items():
-            for spec in ('misspecified_outcome', 'misspecified_exposure'):
-                with self.subTest(scenario=s, spec=spec):
-                    self.assertAlmostEqual(estimate('TMLE', d, spec)['estimate'], PSI, delta=.005)
+            for specs_name in ('misspecified_outcome', 'misspecified_exposure'):
+                with self.subTest(scenario=s, spec=specs_name):
+                    self.assertAlmostEqual(estimate('TMLE', d, specs_name)['estimate'], PSI, delta=.005)
 
     def test_singly_robust_methods_break_as_in_paper(self):
         # Paper Table 3: ICE bias < 0 under misspecified outcome, IPW bias < 0

@@ -33,8 +33,11 @@ paper's scenario as the template:
                   R_L2 (L_M1) ~ U5, U6, L_O, L_M2;
                   R_A ~ U4, U5, A, L, R_L1, R_L2                 (as Scenario III)
 In IA and IB the exposure also gets the paper's + 3 U4 + U6 (U4-U6 ~ N(0, 1)).
-In the nonlinear families R_A adds -1.5 1{|L_M1| > 1} (extreme L_M1 is
-missing A more often) and R_L2 adds 1.5 L_O L_M2. Intercepts are
+With nonlinear missingness (by default in D2 and D4) R_A adds
+-1.5 1{|L_M1| > 1} (extreme L_M1 is missing A more often) and R_L2 adds
+1.5 L_O L_M2. make_family(..., missingness='linear' or 'nonlinear') sets the
+missingness shape apart from the exposure's (IA and IB only: R in structure
+I depends on L_O alone). Intercepts are
 calibrated (tests/test_families.py checks): about 30% of A missing in every
 scenario, and in IA/IB about 20% of each L_M.
 
@@ -42,6 +45,9 @@ Stress dials (on D2 in structure I):
     positivity      the exposure's linear predictor x gamma, gamma = 1, 2, 3
     missingness     R's intercept shifted for about 15%, 30%, 50% of A missing
     sample size     the step4_n study, over SAMPLE_SIZES (no DGP change)
+Missingness shape (IA and IB): D1 with nonlinear missingness ('D1-IA-nlmiss',
+'D1-IB-nlmiss') and D2 with linear missingness ('D2-IA-linmiss',
+'D2-IB-linmiss'), so exposure and missingness shapes can be crossed.
 
 "Linear" describes the generating logits given L and the U's. In IA and IB
 the pi models the methods fit average over U4-U6 (and selection), so they
@@ -57,7 +63,7 @@ from scipy.special import expit
 
 from .builder import Bernoulli, Normal, Scenario, Var
 
-FAMILIES = {   # family: (nonlinear pi models, nonlinear outcome)
+FAMILIES = {   # family: (nonlinear exposure and, by default, missingness; nonlinear outcome)
     'D1': (False, False),
     'D2': (True, False),
     'D3': (False, True),
@@ -107,30 +113,41 @@ def _r_a_eta(c, nonlinear):
 # Calibrated intercepts (see calibrate() and tests/test_families.py).
 # R (joint): intercept for 30% of A missing; MISSING_SHIFT moves it to 15%/50%.
 INTERCEPTS = {
-    # (nonlinear pi, structure): {indicator: intercept}
-    (False, 'I'): {'R': 1.553},
-    (True, 'I'): {'R': 1.553},
-    (False, 'IA'): {'R_L': 1.367, 'R_A': 0.788},
-    (True, 'IA'): {'R_L': 1.367, 'R_A': 1.252},
-    (False, 'IB'): {'R_L1': 1.367, 'R_L2': 2.051, 'R_A': 1.603},
-    (True, 'IB'): {'R_L1': 1.367, 'R_L2': 1.790, 'R_A': 2.062},
+    # (nonlinear exposure, nonlinear missingness, structure): {indicator: intercept}
+    (False, False, 'I'): {'R': 1.553},
+    (True, True, 'I'): {'R': 1.553},
+    (False, False, 'IA'): {'R_L': 1.367, 'R_A': 0.788},
+    (True, True, 'IA'): {'R_L': 1.367, 'R_A': 1.252},
+    (False, True, 'IA'): {'R_L': 1.367, 'R_A': 1.282},
+    (True, False, 'IA'): {'R_L': 1.367, 'R_A': 0.765},
+    (False, False, 'IB'): {'R_L1': 1.367, 'R_L2': 2.051, 'R_A': 1.603},
+    (True, True, 'IB'): {'R_L1': 1.367, 'R_L2': 1.790, 'R_A': 2.062},
+    (False, True, 'IB'): {'R_L1': 1.367, 'R_L2': 1.790, 'R_A': 2.082},
+    (True, False, 'IB'): {'R_L1': 1.367, 'R_L2': 2.051, 'R_A': 1.575},
 }
 MISSING_SHIFT = {.15: 0.971, .30: 0.0, .50: -0.966}
 
 
-def make_family(family, structure, gamma=1., missing_share=.30, name=None):
+def make_family(family, structure, gamma=1., missing_share=.30, name=None, missingness=None):
     """Build family D1-D4 in structure 'I', 'IA' or 'IB'.
 
     gamma scales the exposure's linear predictor (positivity dial).
     missing_share sets the share of A missing, through R's intercept
     (structure I only; one of MISSING_SHARES).
+    missingness is 'linear' or 'nonlinear' (IA and IB only); None follows
+    the family (nonlinear in D2 and D4).
     """
     if family not in FAMILIES:
         raise ValueError(f'Unknown family {family!r}; choose from {list(FAMILIES)}.')
     if structure not in STRUCTURES:
         raise ValueError(f'Unknown structure {structure!r}; choose from {list(STRUCTURES)}.')
     nonlinear_pi, nonlinear_outcome = FAMILIES[family]
-    b = INTERCEPTS[(nonlinear_pi, structure)]
+    if missingness not in (None, 'linear', 'nonlinear'):
+        raise ValueError(f"missingness must be 'linear' or 'nonlinear'; got {missingness!r}.")
+    if structure == 'I' and missingness is not None:
+        raise ValueError("Structure I's R depends on L_O only, so it has no missingness shape.")
+    nonlinear_r = nonlinear_pi if missingness is None else missingness == 'nonlinear'
+    b = INTERCEPTS[(nonlinear_pi, nonlinear_r, structure)]
     if missing_share != .30:
         if structure != 'I' or missing_share not in MISSING_SHIFT:
             raise ValueError(f'missing_share must be one of {MISSING_SHARES}, in structure I.')
@@ -141,7 +158,7 @@ def make_family(family, structure, gamma=1., missing_share=.30, name=None):
         covariates = COVARIATES
         exposure = Bernoulli(lambda c: expit(gamma * exposure_eta(c, nonlinear_pi)), uses=L)
         r0 = b['R'] + MISSING_SHIFT[missing_share]
-        missingness = {'R': Bernoulli(lambda c: expit(r0 - 1.5 * c.L_O), uses='L_O')}
+        indicators = {'R': Bernoulli(lambda c: expit(r0 - 1.5 * c.L_O), uses='L_O')}
     else:
         covariates = COVARIATES + UNMEASURED
         exposure = Bernoulli(
@@ -150,32 +167,35 @@ def make_family(family, structure, gamma=1., missing_share=.30, name=None):
         r_l = Bernoulli(lambda c: expit(b.get('R_L', b.get('R_L1')) + c.U5 - c.U6 + 1.5 * c.L_O),
                         uses=('U5', 'U6', 'L_O'))
         if structure == 'IA':
-            missingness = {
+            indicators = {
                 'R_L': r_l,
                 'R_A': Bernoulli(lambda c: expit(b['R_A'] + 2 * c.U4 - c.U5 + c.A
-                                                 + _r_a_eta(c, nonlinear_pi) + c.R_L),
+                                                 + _r_a_eta(c, nonlinear_r) + c.R_L),
                                  uses=('U4', 'U5', 'A', 'R_L') + L),
             }
         else:
             def r_l2(c):
                 eta = b['R_L2'] + c.U5 - c.U6 + 1.5 * c.L_O - c.L_M2
-                if nonlinear_pi:
+                if nonlinear_r:
                     eta = eta + 1.5 * c.L_O * c.L_M2
                 return expit(eta)
-            missingness = {
+            indicators = {
                 'R_L1': r_l,
                 'R_L2': Bernoulli(r_l2, uses=('U5', 'U6', 'L_O', 'L_M2')),
                 'R_A': Bernoulli(lambda c: expit(b['R_A'] + 2 * c.U4 - c.U5 + c.A
-                                                 + _r_a_eta(c, nonlinear_pi)
+                                                 + _r_a_eta(c, nonlinear_r)
                                                  + c.R_L1 - c.R_L2),
                                  uses=('U4', 'U5', 'A', 'R_L1', 'R_L2') + L),
             }
 
     if name is None:
         name = f'{family}-{structure}'
-    return Scenario(name, covariates, exposure, outcome, STRUCTURES[structure], missingness,
+        if missingness is not None and nonlinear_r != nonlinear_pi:
+            name += '-nlmiss' if nonlinear_r else '-linmiss'
+    return Scenario(name, covariates, exposure, outcome, STRUCTURES[structure], indicators,
                     meta={'family': family, 'gamma': gamma, 'missing_share': missing_share,
-                          'nonlinear_pi': nonlinear_pi, 'nonlinear_outcome': nonlinear_outcome})
+                          'nonlinear_exposure': nonlinear_pi, 'nonlinear_missingness': nonlinear_r and structure != 'I',
+                          'nonlinear_outcome': nonlinear_outcome})
 
 
 def _registry():
@@ -190,42 +210,53 @@ def _registry():
     for share in (.15, .50):
         sc = make_family('D2', 'I', missing_share=share, name=f'D2-I-miss{round(100 * share)}')
         scenarios[sc.name] = sc
+    for family, shape in (('D1', 'nonlinear'), ('D2', 'linear')):
+        for structure in ('IA', 'IB'):
+            sc = make_family(family, structure, missingness=shape)
+            scenarios[sc.name] = sc
     return scenarios
 
 
 FAMILY_SCENARIOS = _registry()
 
 
-def calibrate(n=400_000, seed=0):
+def calibrate(n=400_000, seed=0, keys=None):
     """Print the intercepts that hit the target missing shares (for
-    INTERCEPTS and MISSING_SHIFT). Bisection on simulated data."""
+    INTERCEPTS and MISSING_SHIFT). Bisection on simulated data. keys limits
+    it to some INTERCEPTS entries, e.g. [(False, True, 'IA')]."""
     from scipy.optimize import brentq
-    def share(family, structure, key, value, field):
-        nl = FAMILIES[family][0]
-        old = dict(INTERCEPTS[(nl, structure)])
-        INTERCEPTS[(nl, structure)][key] = value
+    targets = {'R': ('missing_A', .30), 'R_L': ('missing_L_M1', .20),
+               'R_L1': ('missing_L_M2', .20), 'R_L2': ('missing_L_M1', .20),
+               'R_A': ('missing_A', .30)}
+
+    def make(key):
+        nl_exposure, nl_missing, structure = key
+        family = 'D2' if nl_exposure else 'D1'
+        shape = None if nl_missing == nl_exposure else ('nonlinear' if nl_missing else 'linear')
+        return make_family(family, structure, missingness=shape)
+
+    def share(key, indicator, value, field):
+        old = INTERCEPTS[key][indicator]
+        INTERCEPTS[key][indicator] = value
         try:
-            d = make_family(family, structure).diagnostics(n=n, seed=seed)
+            return make(key).diagnostics(n=n, seed=seed)[field]
         finally:
-            INTERCEPTS[(nl, structure)].update(old)
-        return d[field]
+            INTERCEPTS[key][indicator] = old
 
     out = {}
-    for nl, family in ((False, 'D1'), (True, 'D2')):
-        out[(nl, 'I')] = {'R': brentq(lambda v: share(family, 'I', 'R', v, 'missing_A') - .30, -3, 6, xtol=1e-3)}
-        for structure, keys in (('IA', (('R_L', 'missing_L_M1', .20), ('R_A', 'missing_A', .30))),
-                                ('IB', (('R_L1', 'missing_L_M2', .20), ('R_L2', 'missing_L_M1', .20),
-                                        ('R_A', 'missing_A', .30)))):
-            found = {}
-            for key, field, target in keys:
-                found[key] = brentq(lambda v: share(family, structure, key, v, field) - target,
-                                    -4, 8, xtol=1e-3)
-                INTERCEPTS[(nl, structure)][key] = found[key]
-            out[(nl, structure)] = found
-    base = out[(True, 'I')]['R']
-    for target in (.15, .50):
-        v = brentq(lambda v: share('D2', 'I', 'R', v, 'missing_A') - target, -3, 8, xtol=1e-3)
-        print('MISSING_SHIFT', target, round(v - base, 3))
-    for key, value in out.items():
-        print(key, {k: round(v, 3) for k, v in value.items()})
+    for key in INTERCEPTS if keys is None else keys:
+        found = {}
+        for indicator in INTERCEPTS[key]:      # in draw order: R_A last
+            field, target = targets[indicator]
+            found[indicator] = brentq(lambda v: share(key, indicator, v, field) - target,
+                                      -4, 8, xtol=1e-3)
+            INTERCEPTS[key][indicator] = found[indicator]
+        out[key] = found
+        print(key, {k: round(v, 3) for k, v in found.items()})
+    if keys is None:
+        base = out[(True, True, 'I')]['R']
+        for target in (.15, .50):
+            v = brentq(lambda v: share((True, True, 'I'), 'R', v, 'missing_A') - target,
+                       -3, 8, xtol=1e-3)
+            print('MISSING_SHIFT', target, round(v - base, 3))
     return out

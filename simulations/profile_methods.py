@@ -33,7 +33,7 @@ from methods import MethodNotAvailable, label, run_method  # noqa: E402
 from nuisance import choose_models  # noqa: E402
 
 METHODS = STUDIES['table3']['methods']
-SPEC = 'correct'        # the paper's specs only: SCENARIOS I, II, III
+SPECS_NAME = 'correct'        # the paper's specs only: SCENARIOS I, II, III
 SEED = 0
 
 COMPONENTS = ['logistic fitting', 'design building', 'package (TMLE/targeting)',
@@ -94,7 +94,7 @@ def main(argv=None):
     ident = data.meta['identification']
     shares, timings, labels = {}, {}, []
     for name in tqdm(METHODS, desc='methods', unit='method'):
-        models = choose_models(SPEC, data.meta, method=name)
+        models = choose_models(SPECS_NAME, data.meta, method=name)
         method_label = label(name, ident)
         rng = np.random.default_rng(SEED)
         profiler = cProfile.Profile()
@@ -135,7 +135,7 @@ def main(argv=None):
                 ax.text(j, i, f'{matrix[i, j]:.0f}%', ha='center', va='center', fontsize=9,
                         color='white' if matrix[i, j] > 55 else 'black')
         fig.colorbar(image, ax=ax, label='% of time')
-        ax.set_title(f'Where time goes: scenario {args.scenario}, n={args.n}, {SPEC}')
+        ax.set_title(f'Where time goes: scenario {args.scenario}, n={args.n}, {SPECS_NAME}')
         fig.tight_layout()
         fig.savefig(args.out / 'profile_heatmap.png', dpi=150)
         plt.close(fig)

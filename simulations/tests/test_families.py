@@ -27,6 +27,7 @@ class FamilyTests(unittest.TestCase):
         expected = {f'{f}-{s}' for f in FAMILIES for s in STRUCTURES}
         expected |= {f'D2-I-pos{g}' for g in POSITIVITY_GAMMAS[1:]}
         expected |= {'D2-I-miss15', 'D2-I-miss50'}
+        expected |= {f'{c}-{s}-{m}' for c, m in (('D1', 'nlmiss'), ('D2', 'linmiss')) for s in ('IA', 'IB')}
         self.assertEqual(set(FAMILY_SCENARIOS), expected)
         for name in expected:
             self.assertIn(name, SCENARIOS)
@@ -98,6 +99,23 @@ class FamilyTests(unittest.TestCase):
             make_family('D2', 'IA', missing_share=.5)
         with self.assertRaises(ValueError):
             make_family('D5', 'I')
+        for shape in ('linear', 'nonlinear'):                  # R depends on L_O only
+            with self.assertRaises(ValueError):
+                make_family('D2', 'I', missingness=shape)
+        self.assertFalse(SCENARIOS['D2-I'].meta['nonlinear_missingness'])
+        with self.assertRaises(ValueError):
+            make_family('D1', 'IA', missingness='curved')
+
+    def test_missingness_shape_is_set_apart_from_the_exposure(self):
+        draws = {name: SCENARIOS[name].draw(np.random.default_rng(0), 50_000)
+                 for name in ('D1-IB', 'D1-IB-nlmiss', 'D2-IB-linmiss', 'D2-IB')}
+        same = lambda a, b, key: np.array_equal(draws[a][key], draws[b][key])
+        self.assertTrue(same('D1-IB', 'D1-IB-nlmiss', 'A'))      # exposure follows the family
+        self.assertTrue(same('D2-IB', 'D2-IB-linmiss', 'A'))
+        self.assertFalse(same('D1-IB', 'D1-IB-nlmiss', 'R_A'))   # missingness does not
+        self.assertEqual(SCENARIOS['D1-IB-nlmiss'].meta['nonlinear_missingness'], True)
+        self.assertEqual(SCENARIOS['D2-IB-linmiss'].meta['nonlinear_missingness'], False)
+        self.assertEqual(make_family('D2', 'IB', missingness='nonlinear').name, 'D2-IB')
 
 
 
@@ -112,8 +130,8 @@ class FamilySpecTests(unittest.TestCase):
         from nuisance import choose_models
         from nuisance.specs import true_outcome_terms
         d = SCENARIOS['D3-IB'](np.random.default_rng(1), 400)
-        for spec in ('main_effects', 'true_outcome'):
-            models = choose_models(spec, d.meta)
+        for specs_name in ('main_effects', 'true_outcome'):
+            models = choose_models(specs_name, d.meta)
             self.assertEqual(set(models), {'outcome', 'backward', 'pi_A', 'pi_RA', 'pi_RL'})
         design = choose_models('true_outcome', d.meta)['outcome'].design
         X = np.column_stack((np.ones(3), [1, 0, 1], [0, 1, 1], [1, 1, 0], [-1., .5, 2.]))
@@ -144,15 +162,15 @@ class FamilySpecTests(unittest.TestCase):
         self.assertEqual((forest.n_estimators, forest.min_samples_leaf), (7, 20))
         with self.assertRaises(ValueError):
             make_learner('logistic_main', params={'C': 1})
-        spec = choose_models('correct', d.meta)
+        spec_models = choose_models('correct', d.meta)
         for old in ('parametric', 'spec'):
             same = choose_models('correct', d.meta, old, 'TMLE')
-            self.assertEqual({k: type(v) for k, v in same.items()}, {k: type(v) for k, v in spec.items()})
+            self.assertEqual({k: type(v) for k, v in same.items()}, {k: type(v) for k, v in spec_models.items()})
         mlp = choose_models('correct', d.meta, 'mlp', 'TMLE', {'mlp': {'hidden_layer_sizes': [5]}})
         self.assertEqual(mlp['pi_A'].base.steps[-1][1].hidden_layer_sizes, (5,))
         for key in ('outcome', 'backward'):          # only the pi models change
-            self.assertEqual(type(mlp[key].design), type(spec[key].design))
-            self.assertEqual(vars(mlp[key].design), vars(spec[key].design))
+            self.assertEqual(type(mlp[key].design), type(spec_models[key].design))
+            self.assertEqual(vars(mlp[key].design), vars(spec_models[key].design))
         for method in ('IPW', None):
             with self.assertRaises(ValueError):
                 choose_models('correct', d.meta, 'mlp', method)

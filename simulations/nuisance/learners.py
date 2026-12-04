@@ -1,7 +1,7 @@
 """Step 3: machine-learning learners for the pi (exposure/missingness) models.
 
 Only pi_A, pi_RA and pi_RL change; the outcome and backward regressions stay
-as the spec defines them, so e.g. spec='misspecified_outcome' with an ML
+as the spec defines them, so e.g. specs_name='misspecified_outcome' with an ML
 learner tests whether flexible pi models rescue TMLE. Only TMLE gets the
 learner; CC, MI, ICE and IPW always use the spec's own models.
 

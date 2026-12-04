@@ -28,6 +28,11 @@ STUDIES.update({
     'step4_missing': dict(_STEP4, scenarios=['D2-I-miss15', 'D2-I', 'D2-I-miss50']),
     # Sample-size dial: one run folder per n in SAMPLE_SIZES.
     'step4_n': dict(_STEP4, scenarios=['D2-I', 'D4-I'], sizes=list(SAMPLE_SIZES)),
+    # Missingness shape crossed with exposure shape (IA and IB): linear or
+    # nonlinear exposure x linear or nonlinear missingness, outcome linear.
+    'step4_missing_shape': dict(_STEP4, scenarios=[
+        name for s in ('IA', 'IB')
+        for name in (f'D1-{s}', f'D1-{s}-nlmiss', f'D2-{s}-linmiss', f'D2-{s}')]),
 })
 
 SCALES = {

@@ -67,10 +67,10 @@ def _estimate(name, data, models, rng):
     return result
 
 
-def expected_combos(specs, method_names, learners):
+def expected_combos(specs_names, method_names, learners):
     """(spec, method, learner) rows of one dataset. TMLE runs once per learner;
     other methods use the spec's models."""
-    return [(spec, name, learner) for spec in specs for name in method_names
+    return [(specs_name, name, learner) for specs_name in specs_names for name in method_names
             for learner in (learners if uses_pi(name) else ['spec'])]
 
 
@@ -84,7 +84,7 @@ def _method_rngs(method_seq, name):
 
 def run_task(job):
     """One (scenario, rep): all specs x methods, point estimate + bootstrap."""
-    scenario, rep, n, boot, specs, method_names, learners, study, learner_params = job
+    scenario, rep, n, boot, specs_names, method_names, learners, study, learner_params = job
     seq = np.random.SeedSequence([BASE_SEED, SCENARIO_INDEX[scenario], rep])
     data_seq, boot_seq, method_seq = seq.spawn(3)
     data = SCENARIOS[scenario](np.random.default_rng(data_seq), n)
@@ -93,14 +93,14 @@ def run_task(job):
     ident = data.meta['identification']
 
     rows = []
-    for spec, name, learner in expected_combos(specs, method_names, learners):
-        models = choose_models(spec, data.meta, learner, name, learner_params)
+    for specs_name, name, learner in expected_combos(specs_names, method_names, learners):
+        models = choose_models(specs_name, data.meta, learner, name, learner_params)
         method_data = data
         learner = learner_name(learner)
         row_label = label(name, ident)
         if len(learners) > 1 and uses_pi(name):
             row_label += f' ({learner})'
-        row = dict(study=study, scenario=scenario, spec=spec, learner=learner,
+        row = dict(study=study, scenario=scenario, spec=specs_name, learner=learner,
                    method=name, label=row_label,
                    rep=rep, n=n, error='')
         rng, rng_boot = _method_rngs(method_seq, name)

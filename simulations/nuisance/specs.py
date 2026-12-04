@@ -9,7 +9,7 @@ from the package's column layout:
     pi_A, pi_RA:          [L_O, L_M...]              -> classifier object
     pi_RL (stage k):      [L_O, L_M[:k-1]]           -> classifier object
 
-Specifications (spec argument):
+Specifications (the specs_name argument):
     'correct'                 outcome = data-generating model; pi models
                               saturated ("cannot be misspecified").
     'misspecified_outcome'    logit T1 = k0 + k1 A + k2 L_O + k3 L_M1 L_M2.
@@ -120,7 +120,7 @@ class DesignGLMRegressor:
 
 
 # ------------------------------------------------------- working models
-def choose_models(spec, meta, learner='spec', method=None, learner_params=None):
+def choose_models(specs_name, meta, learner='spec', method=None, learner_params=None):
     """Every working model one method fits, for one scenario, spec and learner.
 
     The spec gives the outcome, backward and pi models: the D1-D4 models
@@ -138,7 +138,7 @@ def choose_models(spec, meta, learner='spec', method=None, learner_params=None):
     are unfitted templates; the package and the methods copy them per fit.
     """
     from .learners import apply_learner, learner_name, uses_pi   # learners imports this module
-    models = build_family_models(spec, meta) if 'family' in meta else build_paper_models(spec, meta)
+    models = build_family_models(specs_name, meta) if 'family' in meta else build_paper_models(specs_name, meta)
     name = learner_name(learner)
     if name == 'spec':
         return models
@@ -149,28 +149,28 @@ def choose_models(spec, meta, learner='spec', method=None, learner_params=None):
     return apply_learner(models, learner, params=(learner_params or {}).get(name))
 
 
-def build_paper_models(spec, meta):
+def build_paper_models(specs_name, meta):
     """The paper's working models (Scenarios I, II, III only).
 
     Not general: they are written for one L_O column and the two confounders
     L_M1 and L_M2, whose positions come from meta['lm1_col'] and
-    meta['lm2_col']. spec is one of PAPER_SPECS.
+    meta['lm2_col']. specs_name is one of PAPER_SPECS.
     """
-    if spec not in PAPER_SPECS:
-        raise ValueError(f'Unknown spec {spec!r}; choose from {PAPER_SPECS}.')
+    if specs_name not in PAPER_SPECS:
+        raise ValueError(f'Unknown spec {specs_name!r}; choose from {PAPER_SPECS}.')
     lm1, lm2 = meta['lm1_col'], meta['lm2_col']
     # eta_1 columns: 0 intercept, 1 A, 2 L_O, 3 + j for L_M column j.
     o_lm1, o_lm2, o_lo = 3 + lm1, 3 + lm2, 2
-    if spec == 'misspecified_outcome':
+    if specs_name == 'misspecified_outcome':
         outcome = Columns([0, 1, o_lo], products=[(o_lm1, o_lm2)])
     else:
         outcome = Columns([0, 1, 2, 3, 4], products=[(o_lm1, o_lm2), (o_lm1, o_lo)])
-    if spec == 'misspecified_exposure':
+    if specs_name == 'misspecified_exposure':
         # pi_A columns: 0 L_O, 1 + j for L_M column j.
         exposure = Columns([0, 1 + lm2])
     else:
         exposure = Saturated()
-    if spec == 'misspecified_exposure' and meta.get('scenario') == 'II':
+    if specs_name == 'misspecified_exposure' and meta.get('scenario') == 'II':
         # pi_RA columns: 0 L_O, 1 + j for L_M column j (RA ~ LO + LM2).
         exposure_observed = Columns([0, 1 + lm2])
     else:
@@ -209,7 +209,7 @@ def true_outcome_terms(nonlinear):
     return lambda c: [c['A'], c['L_O'], c['L_M1'], c['L_M2'], c['L_M1'] * c['L_O']]
 
 
-def build_family_models(spec, meta):
+def build_family_models(specs_name, meta):
     """Models for the step 4 families (dgp/families.py).
 
     main_effects   what a practitioner would fit: every GLM on main effects
@@ -222,10 +222,10 @@ def build_family_models(spec, meta):
     TMLE-B), so they are saturated, i.e. exact. Step 4 compares TMLE's pi
     learners (logistic_main vs mlp) on top of these.
     """
-    if spec not in FAMILY_SPECS:
-        raise ValueError(f'Unknown spec {spec!r} for a step 4 family; choose from {FAMILY_SPECS}.')
+    if specs_name not in FAMILY_SPECS:
+        raise ValueError(f'Unknown spec {specs_name!r} for a step 4 family; choose from {FAMILY_SPECS}.')
     outcome = None
-    if spec == 'true_outcome':
+    if specs_name == 'true_outcome':
         names = ['1', 'A'] + list(meta['L_O_names']) + list(meta['L_M_names'])
         outcome = Terms(names, true_outcome_terms(meta['nonlinear_outcome']), intercept_col=0)
     return {
