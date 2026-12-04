@@ -15,6 +15,8 @@ STUDIES = {
         'methods': ['CC', 'MI', 'ICE', 'IPW', 'TMLE'],
     },
 }
+# Table 3 without MI, which takes most of the run time (50 imputations per fit).
+STUDIES['table3_no_mi'] = dict(STUDIES['table3'], methods=['CC', 'ICE', 'IPW', 'TMLE'])
 
 # Step 4 (dgp/families.py): TMLE only, logistic_main vs MLP pi models.
 _FAMILY_CELLS = [f'{f}-{s}' for f in ('D1', 'D2', 'D3', 'D4') for s in ('I', 'IA', 'IB')]

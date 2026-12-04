@@ -25,7 +25,8 @@ make help           # every target and variable
 ```
 
 Set `JOBS=` to control parallel workers (default: all cores) and `STUDY=` or
-`STUDIES=` to pick studies. Runs write to `results/<study>_<scale>/` and can
+`STUDIES=` to pick studies. `STUDIES=table3_no_mi` runs Table 3 without MI,
+which takes most of the run time (50 imputations per fit). Runs write to `results/<study>_<scale>/` and can
 be resumed: rerunning the same command skips the datasets already in
 `raw.csv`.
 
