@@ -10,7 +10,7 @@ from link_function_suites import (
     estimate_logistic_regression, resolve_regression,
 )
 from influence_functions import influence_cross_fitted, wald_inference
-from cross_fitting import make_folds, default_strata, cross_fit_tmle
+from cross_fitting import make_folds, default_strata, cross_fit_missing_data_tmle
 
 # TMLE-A.py is not importable by name; reuse its pi_RL fit without editing it.
 fit_pi_RL = runpy.run_path(str(Path(__file__).with_name('TMLE-A.py')))['fit_pi_RL']
@@ -93,7 +93,7 @@ def CVTMLEA(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
         estimator_choices.update(estimators)
 
     labels = make_folds(len(Y), folds, default_strata(A, C), random_state)
-    fit = cross_fit_tmle(
+    fit = cross_fit_missing_data_tmle(
         Y, A, L_O, L_M, a, C, [0, L_M.shape[1]], labels,
         lambda train: [fit_pi_RL(R_L[train], L_O[train], estimator_choices['pi_RL'])],
         estimator_choices, link_function_suite,

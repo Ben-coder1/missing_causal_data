@@ -274,10 +274,11 @@ def target_T_k_minus_1(T_k_updated, T_initial, C, k, labels, cumulative, chains,
     return fluctuations, T_updated, diagnostics
 
 
-def cross_fit_tmle(Y, A, L_O, L_M, a, C, m, labels, fit_pi_RL, pi_estimators,
-                   link_function_suite, backward_regressions,
-                   tolerance=None, residual_tolerance=1e-8):
-    """Run the cross-fitted TMLE on validated inputs; see the module docstring.
+def cross_fit_missing_data_tmle(Y, A, L_O, L_M, a, C, m, labels, fit_pi_RL, pi_estimators,
+                                link_function_suite, backward_regressions,
+                                tolerance=None, residual_tolerance=1e-8):
+    """Run cross-fitted TMLE-A or TMLE-B (missing exposure and confounders)
+    on validated inputs; see the module docstring.
 
     fit_pi_RL(train_mask) returns the s fitted stage models for one training
     set. backward_regressions holds s resolved (X, y) fitting functions;

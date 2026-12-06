@@ -10,7 +10,7 @@ from link_function_suites import (
     estimate_epsilon_brent,
 )
 from influence_functions import influence_cross_fitted, wald_inference
-from cross_fitting import make_folds, default_strata, cross_fit_tmle
+from cross_fitting import make_folds, default_strata, cross_fit_missing_data_tmle
 
 # TMLE-A.py is not importable by name. Its pi_RL fit takes any indicator and
 # predictors, so it is reused unchanged for each stage.
@@ -161,7 +161,7 @@ def CVTMLEB(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
         estimator_choices.update(estimators)
 
     labels = make_folds(len(Y), folds, default_strata(A, C), random_state)
-    fit = cross_fit_tmle(
+    fit = cross_fit_missing_data_tmle(
         Y, A, L_O, L_M, a, C, m, labels,
         lambda train: fit_pi_RL(L_O[train], L_M[train], C[train], m, estimator_choices['pi_RL']),
         estimator_choices, link_function_suite, backward_regressions,
