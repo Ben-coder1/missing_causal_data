@@ -102,6 +102,178 @@ def _update(link_function_suite, initial, epsilon, context):
     return updated
 
 
+def _inverse_weights(denominator):
+    """1 / denominator, refusing a zero probability product or an infinite weight."""
+    if np.any(denominator == 0):
+        raise ValueError('Targeting probability product underflowed to zero.')
+    with np.errstate(over='ignore'):
+        weights = 1 / denominator
+    if not np.isfinite(weights).all():
+        raise ValueError('Targeting weights must be finite; inverse probabilities overflowed.')
+    return weights
+
+
+def _shift_chains(chains, labels, observed, stage, j, epsilon, link_function_suite):
+    """Add a pooled fluctuation to every fold's training chain for one target."""
+    for v, chain in enumerate(chains):
+        rows = (labels != v) & observed
+        chain[stage][rows, j] = link_function_suite['g_inverse'](
+            link_function_suite['g'](chain[stage][rows, j]) + epsilon)
+
+
+def check_stage_layout(L_M, C, m, backward_regressions):
+    """Check that m, the stage masks C and the backward regressions agree."""
+    s = C.shape[1] - 1
+    if len(m) != s + 1 or len(backward_regressions) != s:
+        raise ValueError(f'With {s} stages, m needs {s + 1} entries and backward_regressions {s}.')
+    if any(later < earlier for earlier, later in zip(m, m[1:])) or not 0 <= m[0] <= m[-1] <= L_M.shape[1]:
+        raise ValueError('m must be nondecreasing and between 0 and the number of L_M columns.')
+    if any(np.isnan(L_M[C[:, k], :m[k]]).any() for k in range(s + 1)):
+        raise ValueError('m uses L_M columns that are missing for rows observed through that stage.')
+
+
+def check_training_targets(A, a, R, labels):
+    """Every fold's training set needs complete cases with each target exposure."""
+    for v in range(labels.max() + 1):
+        missing_targets = ~np.isin(a, A[(labels != v) & R])
+        if missing_targets.any():
+            raise ValueError(
+                f'Training set for fold {v} has no complete cases with exposure '
+                f'{a[missing_targets][0]!r}; use fewer folds or other fold labels.'
+            )
+
+
+def fit_fold_models(Y, A, L, R, C, train, fit_pi_RL, pi_estimators, link_function_suite):
+    """Steps 1-2 (fit): one fold's pi models and outcome model, on its training rows."""
+    s = C.shape[1] - 1
+    models = {
+        'pi_A': fit_pi_A(A[train], L[train], R[train], pi_estimators['pi_A']),
+        'pi_RA': fit_pi_RA(~np.isnan(A[train]), L[train], C[train, s], pi_estimators['pi_RA']),
+        'pi_RL': fit_pi_RL(train),
+    }
+    if len(models['pi_RL']) != s:
+        raise ValueError(f'fit_pi_RL must return {s} stage models.')
+    models['eta_1'] = fit_eta_1(Y[train], A[train], L[train], R[train], link_function_suite)
+    models['eta_backward'] = {}
+    return models
+
+
+def predict_held_out(models, A, L, L_O, L_M, R, C, m, a, test, pi_A, pi_RA, cumulative, T_s_initial):
+    """Steps 1-2 (predict): fill one fold's held-out rows of the probability
+    arrays and of the initial outcome predictions, in place."""
+    s = C.shape[1] - 1
+    rows = test & R
+    if rows.any():
+        pi_RA[rows] = predict_class_probability(models['pi_RA'], L[rows], True)
+    for j, a_value in enumerate(a):
+        rows = test & R & (A == a_value)
+        if not rows.any():          # no held-out rows need this target
+            continue
+        pi_A[rows, j] = predict_class_probability(models['pi_A'], L[rows], a_value)
+    for k in range(1, s + 1):
+        rows = test & C[:, k - 1]
+        if rows.any():
+            cumulative[rows, k] = cumulative[rows, k - 1] * predict_class_probability(
+                models['pi_RL'][k - 1], _stage_features(L_O, L_M, m[k - 1], rows), True)
+        cumulative[test & ~C[:, k - 1], k] = np.nan
+    rows = test & C[:, s]
+    if rows.any():
+        T_s_initial[rows] = predict_T_1_initial(models['eta_1'], L, rows, a)[rows]
+
+
+def target_T_s(Y, A, R, C, a, labels, pi_A, pi_RA, cumulative, T_s_initial, chains,
+               link_function_suite, tolerance=None, residual_tolerance=1e-8):
+    """Step 3: one pooled fluctuation per target for the outcome predictions.
+
+    Fit on complete cases with A equal to the target, weighted by
+    1 / (pi_A * pi_RA * prod pi_RL) from held-out predictions, then update
+    every row observed through the last stage. Each fold's training chain
+    gets the same fluctuation. Return fluctuations, updates and diagnostics.
+    """
+    s = C.shape[1] - 1
+    T_s_updated = np.full_like(T_s_initial, np.nan)
+    fluctuations = np.empty(len(a))
+    diagnostics = []
+    for j, a_value in enumerate(a):
+        selected = R & (A == a_value)
+        weights = _inverse_weights(pi_A[selected, j] * pi_RA[selected] * cumulative[selected, s])
+        offset = link_function_suite['g'](T_s_initial[selected, j])
+        fluctuations[j], diagnostic = _solve(
+            link_function_suite, np.sum(weights * Y[selected]), offset, weights,
+            tolerance, residual_tolerance)
+        diagnostics.append(diagnostic)
+        rows = C[:, s]
+        T_s_updated[rows, j] = _update(link_function_suite, T_s_initial[rows, j],
+                                       fluctuations[j], f'T_{s} update for exposure {a_value!r}')
+        _shift_chains(chains, labels, C[:, s], s, j, fluctuations[j], link_function_suite)
+    return fluctuations, T_s_updated, diagnostics
+
+
+def fit_T_k_minus_1(L_O, L_M, C, m, k, labels, chains, fold_models, estimate_regression):
+    """Step 4(A): each fold regresses its training chain at stage k on
+    [1, L_O, L_M[:, :m[k-1]]] over its training rows observed through k.
+
+    Return held-out initial predictions for stage k-1 (on C_(k-1)); each
+    fold's chain gets its own training-row predictions, and its models are
+    stored in fold_models[v]['eta_backward'][k-1].
+    """
+    r = k - 1
+    n, J = len(labels), chains[0][k].shape[1]
+    T_initial = np.full((n, J), np.nan)
+    for v, chain in enumerate(chains):
+        test, train = labels == v, labels != v
+        fit_rows = train & C[:, k]
+        if not fit_rows.any():
+            raise ValueError(f'Training set for fold {v} has no rows observed through stage {k}.')
+        if not np.isfinite(chain[k][fit_rows]).all():
+            raise ValueError('Training pseudo-outcomes must be finite on the fitting sample.')
+        test_rows, train_rows = test & C[:, r], train & C[:, r]
+        X_fit, X_test, X_train = (
+            np.column_stack((np.ones(rows.sum()), _stage_features(L_O, L_M, m[r], rows)))
+            for rows in (fit_rows, test_rows, train_rows))
+        chain[r] = np.full((n, J), np.nan)
+        stage_models = []
+        for j in range(J):
+            model = estimate_regression(X_fit, chain[k][fit_rows, j])
+            stage_models.append(model)
+            if test_rows.any():
+                T_initial[test_rows, j] = model.predict(X_test)
+            chain[r][train_rows, j] = model.predict(X_train)
+        fold_models[v]['eta_backward'][r] = stage_models
+    return T_initial
+
+
+def target_T_k_minus_1(T_k_updated, T_initial, C, k, labels, cumulative, chains,
+                       link_function_suite, tolerance=None, residual_tolerance=1e-8):
+    """Step 4(B): one pooled fluctuation per target for stage k-1.
+
+    Fit on C_k with updated T_k as the response and 1 / prod_(h<=k) pi_RLh
+    (held out) as the weight; update on C_(k-1). Each fold's training chain
+    gets the same fluctuation. Return fluctuations, updates and diagnostics.
+    """
+    r = k - 1
+    selected = C[:, k]
+    weights = _inverse_weights(cumulative[selected, k])
+    if not np.isfinite(T_k_updated[selected]).all():
+        raise ValueError('Updated pseudo-outcomes must be finite on the fitting sample.')
+    T_updated = np.full_like(T_initial, np.nan)
+    fluctuations = np.empty(T_initial.shape[1])
+    diagnostics = []
+    for j in range(T_initial.shape[1]):
+        offset = link_function_suite['g'](T_initial[selected, j])
+        if not np.isfinite(offset).all():
+            raise ValueError('Initial predictions must have finite link values; no clipping is applied.')
+        fluctuations[j], diagnostic = _solve(
+            link_function_suite, np.sum(weights * T_k_updated[selected, j]),
+            offset, weights, tolerance, residual_tolerance)
+        diagnostics.append(diagnostic)
+        rows = C[:, r]
+        T_updated[rows, j] = _update(link_function_suite, T_initial[rows, j],
+                                     fluctuations[j], f'T_{r} update for target column {j}')
+        _shift_chains(chains, labels, C[:, r], r, j, fluctuations[j], link_function_suite)
+    return fluctuations, T_updated, diagnostics
+
+
 def cross_fit_tmle(Y, A, L_O, L_M, a, C, m, labels, fit_pi_RL, pi_estimators,
                    link_function_suite, backward_regressions,
                    tolerance=None, residual_tolerance=1e-8):
@@ -113,15 +285,10 @@ def cross_fit_tmle(Y, A, L_O, L_M, a, C, m, labels, fit_pi_RL, pi_estimators,
     pooled fluctuations, per-fold models and diagnostics.
     """
     n, J, s = len(Y), len(a), C.shape[1] - 1
-    K = labels.max() + 1
-    if len(m) != s + 1 or len(backward_regressions) != s:
-        raise ValueError(f'With {s} stages, m needs {s + 1} entries and backward_regressions {s}.')
-    if any(later < earlier for earlier, later in zip(m, m[1:])) or not 0 <= m[0] <= m[-1] <= L_M.shape[1]:
-        raise ValueError('m must be nondecreasing and between 0 and the number of L_M columns.')
-    if any(np.isnan(L_M[C[:, k], :m[k]]).any() for k in range(s + 1)):
-        raise ValueError('m uses L_M columns that are missing for rows observed through that stage.')
+    check_stage_layout(L_M, C, m, backward_regressions)
     L = np.column_stack((L_O, L_M))
     R = ~np.isnan(A) & C[:, s]
+    check_training_targets(A, a, R, labels)
 
     # Steps 1-2: per-fold nuisances; held-out probabilities and predictions.
     pi_A = np.full((n, J), np.nan)          # P(A = a_j | L, R = 1), on R rows
@@ -130,129 +297,30 @@ def cross_fit_tmle(Y, A, L_O, L_M, a, C, m, labels, fit_pi_RL, pi_estimators,
     T_initial = {s: np.full((n, J), np.nan)}
     chains = []                             # each fold's training-row chain
     fold_models = []
-    for v in range(K):
-        missing_targets = ~np.isin(a, A[(labels != v) & R])
-        if missing_targets.any():
-            raise ValueError(
-                f'Training set for fold {v} has no complete cases with exposure '
-                f'{a[missing_targets][0]!r}; use fewer folds or other fold labels.'
-            )
-    for v in range(K):
+    for v in range(labels.max() + 1):
         test, train = labels == v, labels != v
-        models = {
-            'pi_A': fit_pi_A(A[train], L[train], R[train], pi_estimators['pi_A']),
-            'pi_RA': fit_pi_RA(~np.isnan(A[train]), L[train], C[train, s],
-                               pi_estimators['pi_RA']),
-            'pi_RL': fit_pi_RL(train),
-        }
-        if len(models['pi_RL']) != s:
-            raise ValueError(f'fit_pi_RL must return {s} stage models.')
-        eta_1 = fit_eta_1(Y[train], A[train], L[train], R[train], link_function_suite)
-        fold_models.append({**models, 'eta_1': eta_1, 'eta_backward': {}})
-
-        rows = test & R
-        if rows.any():
-            pi_RA[rows] = predict_class_probability(models['pi_RA'], L[rows], True)
-        for j, a_value in enumerate(a):
-            rows = test & R & (A == a_value)
-            if not rows.any():          # no held-out rows need this target
-                continue
-            pi_A[rows, j] = predict_class_probability(models['pi_A'], L[rows], a_value)
-        for k in range(1, s + 1):
-            rows = test & C[:, k - 1]
-            if rows.any():
-                cumulative[rows, k] = cumulative[rows, k - 1] * predict_class_probability(
-                    models['pi_RL'][k - 1], _stage_features(L_O, L_M, m[k - 1], rows), True)
-            cumulative[test & ~C[:, k - 1], k] = np.nan
-
-        rows = test & C[:, s]
-        if rows.any():
-            T_initial[s][rows] = predict_T_1_initial(eta_1, L, rows, a)[rows]
-        chains.append({s: predict_T_1_initial(eta_1, L, train & C[:, s], a)})
+        models = fit_fold_models(Y, A, L, R, C, train, fit_pi_RL, pi_estimators,
+                                 link_function_suite)
+        fold_models.append(models)
+        predict_held_out(models, A, L, L_O, L_M, R, C, m, a, test,
+                         pi_A, pi_RA, cumulative, T_initial[s])
+        chains.append({s: predict_T_1_initial(models['eta_1'], L, train & C[:, s], a)})
 
     # Step 3: pooled fluctuation of the outcome predictions.
-    T_updated = {s: np.full((n, J), np.nan)}
-    fluctuations = {s: np.empty(J)}
-    diagnostics = {s: []}
-    for j, a_value in enumerate(a):
-        selected = R & (A == a_value)
-        denominator = pi_A[selected, j] * pi_RA[selected] * cumulative[selected, s]
-        if np.any(denominator == 0):
-            raise ValueError('Targeting probability product underflowed to zero.')
-        with np.errstate(over='ignore'):
-            weights = 1 / denominator
-        if not np.isfinite(weights).all():
-            raise ValueError('Targeting weights must be finite; inverse probabilities overflowed.')
-        offset = link_function_suite['g'](T_initial[s][selected, j])
-        fluctuations[s][j], diagnostic = _solve(
-            link_function_suite, np.sum(weights * Y[selected]), offset, weights,
-            tolerance, residual_tolerance)
-        diagnostics[s].append(diagnostic)
-        rows = C[:, s]
-        T_updated[s][rows, j] = _update(link_function_suite, T_initial[s][rows, j],
-                                        fluctuations[s][j], f'T_{s} update for exposure {a_value!r}')
-        for v, chain in enumerate(chains):
-            rows = (labels != v) & C[:, s]
-            chain[s][rows, j] = link_function_suite['g_inverse'](
-                link_function_suite['g'](chain[s][rows, j]) + fluctuations[s][j])
+    T_updated, fluctuations, diagnostics = {}, {}, {}
+    fluctuations[s], T_updated[s], diagnostics[s] = target_T_s(
+        Y, A, R, C, a, labels, pi_A, pi_RA, cumulative, T_initial[s], chains,
+        link_function_suite, tolerance, residual_tolerance)
 
-    # Step 4: backward recursion; folds inside, pooled fluctuation per stage.
+    # Step 4: backward recursion; (A) per-fold regressions, (B) pooled fluctuation.
     for k in range(s, 0, -1):
-        r = k - 1
-        T_initial[r] = np.full((n, J), np.nan)
-        for v, chain in enumerate(chains):
-            test, train = labels == v, labels != v
-            fit_rows = train & C[:, k]
-            if not fit_rows.any():
-                raise ValueError(f'Training set for fold {v} has no rows observed through stage {k}.')
-            if not np.isfinite(chain[k][fit_rows]).all():
-                raise ValueError('Training pseudo-outcomes must be finite on the fitting sample.')
-            X_fit = np.column_stack((np.ones(fit_rows.sum()),
-                                     _stage_features(L_O, L_M, m[r], fit_rows)))
-            test_rows, train_rows = test & C[:, r], train & C[:, r]
-            X_test = np.column_stack((np.ones(test_rows.sum()),
-                                      _stage_features(L_O, L_M, m[r], test_rows)))
-            X_train = np.column_stack((np.ones(train_rows.sum()),
-                                       _stage_features(L_O, L_M, m[r], train_rows)))
-            chain[r] = np.full((n, J), np.nan)
-            stage_models = []
-            for j in range(J):
-                model = backward_regressions[r](X_fit, chain[k][fit_rows, j])
-                stage_models.append(model)
-                if test_rows.any():
-                    T_initial[r][test_rows, j] = model.predict(X_test)
-                chain[r][train_rows, j] = model.predict(X_train)
-            fold_models[v]['eta_backward'][r] = stage_models
+        T_initial[k - 1] = fit_T_k_minus_1(L_O, L_M, C, m, k, labels, chains, fold_models,
+                                           backward_regressions[k - 1])
+        fluctuations[k - 1], T_updated[k - 1], diagnostics[k - 1] = target_T_k_minus_1(
+            T_updated[k], T_initial[k - 1], C, k, labels, cumulative, chains,
+            link_function_suite, tolerance, residual_tolerance)
 
-        selected = C[:, k]
-        denominator = cumulative[selected, k]
-        if np.any(denominator == 0):
-            raise ValueError('Targeting probability product underflowed to zero.')
-        with np.errstate(over='ignore'):
-            weights = 1 / denominator
-        if not np.isfinite(weights).all():
-            raise ValueError('Targeting weights must be finite; inverse probabilities overflowed.')
-        if not np.isfinite(T_updated[k][selected]).all():
-            raise ValueError('Updated pseudo-outcomes must be finite on the fitting sample.')
-        T_updated[r] = np.full((n, J), np.nan)
-        fluctuations[r] = np.empty(J)
-        diagnostics[r] = []
-        for j in range(J):
-            offset = link_function_suite['g'](T_initial[r][selected, j])
-            if not np.isfinite(offset).all():
-                raise ValueError('Initial predictions must have finite link values; no clipping is applied.')
-            fluctuations[r][j], diagnostic = _solve(
-                link_function_suite, np.sum(weights * T_updated[k][selected, j]),
-                offset, weights, tolerance, residual_tolerance)
-            diagnostics[r].append(diagnostic)
-            rows = C[:, r]
-            T_updated[r][rows, j] = _update(link_function_suite, T_initial[r][rows, j],
-                                            fluctuations[r][j], f'T_{r} update for target column {j}')
-            for v, chain in enumerate(chains):
-                rows = (labels != v) & C[:, r]
-                chain[r][rows, j] = link_function_suite['g_inverse'](
-                    link_function_suite['g'](chain[r][rows, j]) + fluctuations[r][j])
-
+    # Step 5: empirical average of the final predictions over all subjects.
     return {
         'estimates': T_updated[0].mean(axis=0),
         'T_initial': T_initial,
