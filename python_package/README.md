@@ -77,6 +77,27 @@ estimates = TMLEA(Y, A, L_O, L_M, a=[0, 1],
                   estimators={'pi_A': spline_logistic, 'pi_RA': spline_logistic})
 ```
 
+### Fractional responses for the backward regressions
+
+scikit-learn's classifiers reject fractional responses, and its regressors do
+not keep predictions inside (0, 1). `FractionalClassifierRegressor` wraps a
+classifier that accepts `sample_weight` (or a Pipeline ending in one), so it
+can be used for the outcome and backward regressions:
+
+```python
+from sklearn.ensemble import HistGradientBoostingClassifier
+from missing_tmle import FractionalClassifierRegressor, LOGISTIC_LINK_FUNCTION_SUITE
+
+suite = dict(LOGISTIC_LINK_FUNCTION_SUITE,
+             regression=FractionalClassifierRegressor(HistGradientBoostingClassifier()))
+estimates = TMLEB(Y, A, L_O, L_M, a=[0, 1], link_function_suite=suite)
+```
+
+With no classifier it is unpenalized logistic regression, the same fit as the
+default. It matches the binomial likelihood only for classifiers that
+minimize log loss; trees and forests can predict exactly 0 or 1, which the
+logit link rejects.
+
 ## Tests
 
 ```bash

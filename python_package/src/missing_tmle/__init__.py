@@ -5,6 +5,8 @@ Main entry points:
     CVTMLEA, CVTMLEB    their cross-fitted (CV-TMLE) versions
     contrast            differences of estimates, from return_inference=True
     split_confounders   split confounders into fully observed L_O and missing L_M
+    FractionalClassifierRegressor
+                        a scikit-learn classifier as a regression for responses in [0, 1]
 
 Example:
     from missing_tmle import TMLEA
@@ -19,8 +21,10 @@ from .influence_functions import contrast, wald_inference
 from .data_preparation import split_confounders
 from .link_function_suites import LOGISTIC_LINK_FUNCTION_SUITE
 from .model_dictionaries import AlwaysObserved
+from .fractional import FractionalClassifierRegressor
 
 __all__ = [
     'TMLEA', 'TMLEB', 'CVTMLEA', 'CVTMLEB', 'contrast', 'wald_inference',
     'split_confounders', 'LOGISTIC_LINK_FUNCTION_SUITE', 'AlwaysObserved',
+    'FractionalClassifierRegressor',
 ]
