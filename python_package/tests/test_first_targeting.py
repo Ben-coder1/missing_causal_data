@@ -31,7 +31,7 @@ class FirstTargetingTests(unittest.TestCase):
         Y = rng.binomial(1, .5, n)
         A[::5] = np.nan
         L_M[::7] = np.nan
-        classifier = LogisticRegression(penalty=None, max_iter=2000)
+        classifier = LogisticRegression(C=np.inf, max_iter=2000)
         outcome = DummyRegressor()
         suite = link_function_suites.LOGISTIC_LINK_FUNCTION_SUITE.copy()
         suite['regression'] = outcome

@@ -20,14 +20,16 @@ DEFAULT_PI_ESTIMATORS = {
 }
 
 # lbfgs uses multinomial logistic regression for more than two classes,
-# and binary logistic regression otherwise. No regularization is applied.
-# Add further names here as factories returning fresh model instances.
+# and binary logistic regression otherwise. No regularization is applied:
+# C=np.inf turns the penalty off (scikit-learn 1.8 deprecated penalty=None,
+# and 1.10 removes it). Add further names here as factories returning fresh
+# model instances.
 ESTIMATORS = {
     'multinomial_logistic': lambda: LogisticRegression(
-        penalty=None, solver='lbfgs', max_iter=2000
+        C=np.inf, solver='lbfgs', max_iter=2000
     ),
     'logistic': lambda: LogisticRegression(
-        penalty=None, solver='lbfgs', max_iter=2000
+        C=np.inf, solver='lbfgs', max_iter=2000
     ),
 }
 
