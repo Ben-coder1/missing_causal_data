@@ -31,15 +31,24 @@ from .outcome_helpers import fit_eta_1, predict_T_1_initial
 from .link_function_suites import check_epsilon_solution, warn_inverse_link_boundaries
 
 
-def make_folds(n, folds=5, strata=None, random_state=None):
+def make_folds(n, folds=5, strata=None, random_state=None, groups=None):
     """Return integer fold labels 0, ..., K-1 of shape (n,).
 
-    folds is the number of folds K (at least 2) or an array of n fold labels
-    of any type, which is relabelled to 0, ..., K-1 in sorted order. With an
-    integer, rows are shuffled within each stratum (rows sharing a value of
-    strata, an (n,) or (n, d) array) and dealt round-robin, so every fold
-    gets a near-equal share of each stratum.
+    folds is the number of folds K (at least 2), an array of n fold labels
+    of any type, which is relabelled to 0, ..., K-1 in sorted order, or a
+    scikit-learn splitter (an object with split, such as KFold,
+    StratifiedKFold or GroupKFold). With an integer, rows are shuffled within
+    each stratum (rows sharing a value of strata, an (n,) or (n, d) array) and
+    dealt round-robin, so every fold gets a near-equal share of each stratum.
+    A splitter's split(X, y, groups) receives the stratum codes as y (so
+    StratifiedKFold stratifies on them) and groups; random_state is not used,
+    so set the splitter's own. Its test sets must cover every row exactly once,
+    with each training set the rest of the rows.
     """
+    if hasattr(folds, 'split'):
+        return _labels_from_splitter(folds, n, strata, groups)
+    if groups is not None:
+        raise ValueError('groups is used only with a scikit-learn splitter such as GroupKFold.')
     if np.ndim(folds) == 0:
         K = int(folds)
         if K != folds or K < 2:
@@ -68,6 +77,32 @@ def make_folds(n, folds=5, strata=None, random_state=None):
     if unique.size < 2:
         raise ValueError('Cross-fitting needs at least 2 folds.')
     return labels.ravel()
+
+
+def _labels_from_splitter(splitter, n, strata, groups):
+    """Fold labels from a scikit-learn splitter, checking it partitions the rows."""
+    if strata is None:
+        codes = np.zeros(n, dtype=int)
+    else:
+        strata = np.asarray(strata)
+        strata = strata.reshape(n, -1) if strata.ndim > 1 else strata[:, None]
+        codes = np.unique(strata, axis=0, return_inverse=True)[1].ravel()
+    if groups is not None and len(groups) != n:
+        raise ValueError('groups must have one entry per row.')
+    labels = np.full(n, -1)
+    rows = np.arange(n)
+    for v, (train, test) in enumerate(splitter.split(np.zeros((n, 1)), codes, groups)):
+        test = rows[test]
+        if np.any(labels[test] >= 0):
+            raise ValueError('The splitter put a row in more than one test fold.')
+        if not np.array_equal(np.sort(rows[train]), np.setdiff1d(rows, test)):
+            raise ValueError('Each training set must be every row outside its test fold.')
+        labels[test] = v
+    if np.any(labels < 0):
+        raise ValueError('The splitter left some rows out of every test fold.')
+    if labels.max() < 1:
+        raise ValueError('Cross-fitting needs at least 2 folds.')
+    return labels
 
 
 def default_strata(A, C):

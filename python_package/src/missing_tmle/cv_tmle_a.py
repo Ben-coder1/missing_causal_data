@@ -13,15 +13,21 @@ from .tmle_a import fit_pi_RL
 
 def CVTMLEA(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
             link_function_suite=None, tolerance=None, return_intermediates=False,
-            residual_tolerance=1e-8, return_inference=False, ci_level=0.95):
+            residual_tolerance=1e-8, return_inference=False, ci_level=0.95,
+            groups=None):
     """Estimate E(Y^a) for each requested exposure with cross-fitted TMLE-A.
 
     Inputs, estimators, link_function_suite, tolerances and the return
     options follow TMLEA; see its docstring. The differences are:
 
-    folds: the number of folds K (default 5), or an array of n fold labels.
-        With an integer, folds are stratified on observed A and on the
-        observation pattern (R_A, R_L), using random_state.
+    folds: the number of folds K (default 5), an array of n fold labels, or
+        a scikit-learn splitter. With an integer, folds are stratified on
+        observed A and on the observation pattern (R_A, R_L), using random_state.
+        A scikit-learn splitter also works, e.g. StratifiedKFold(5,
+        shuffle=True, random_state=0), which stratifies on the same strata,
+        or GroupKFold(5) with groups (one cluster label per row) to keep
+        clusters together. The standard errors still treat rows as independent.
+    groups: cluster labels passed to a splitter's split, as GroupKFold needs.
     Every nuisance (pi_A, pi_RA, pi_RL, eta_1 and eta_0) is fitted K times,
     once per training set, and enters targeting and inference through held-out
     predictions. eta_0
@@ -87,7 +93,7 @@ def CVTMLEA(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
             raise ValueError('Estimator keys must be pi_A, pi_RA, or pi_RL.')
         estimator_choices.update(estimators)
 
-    labels = make_folds(len(Y), folds, default_strata(A, C), random_state)
+    labels = make_folds(len(Y), folds, default_strata(A, C), random_state, groups)
     fit = cross_fit_missing_data_tmle(
         Y, A, L_O, L_M, a, C, [0, L_M.shape[1]], labels,
         lambda train: [fit_pi_RL(R_L[train], L_O[train], estimator_choices['pi_RL'])],

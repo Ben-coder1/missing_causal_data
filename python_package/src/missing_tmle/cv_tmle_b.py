@@ -61,16 +61,21 @@ def fit_pi_RL(L_O, L_M, C, m, estimator):
 def CVTMLEB(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
             link_function_suite=None, tolerance=None, return_intermediates=False,
             residual_tolerance=1e-8, return_inference=False, ci_level=0.95,
-            lookback=None):
+            lookback=None, groups=None):
     """Estimate E(Y^a) for each requested exposure with cross-fitted TMLE-B.
 
     Inputs, estimators (including a list-valued pi_RL), link_function_suite
     (including a list-valued estimate_eta_0), tolerances and the return
     options follow TMLEB; see its docstring. The differences are:
 
-    folds: the number of folds K (default 5), or an array of n fold labels.
-        With an integer, folds are stratified on observed A and on the
-        cumulative observation pattern, using random_state.
+    folds: the number of folds K (default 5), an array of n fold labels, or
+        a scikit-learn splitter. With an integer, folds are stratified on
+        observed A and on the cumulative observation pattern, using random_state.
+        A scikit-learn splitter also works, e.g. StratifiedKFold(5,
+        shuffle=True, random_state=0), which stratifies on the same strata,
+        or GroupKFold(5) with groups (one cluster label per row) to keep
+        clusters together. The standard errors still treat rows as independent.
+    groups: cluster labels passed to a splitter's split, as GroupKFold needs.
     lookback: one integer per L_M column (default all 1, TMLE-B's sequence).
         Stage k normally predicts from columns 1, ..., k-1; lookback[k] = 2
         stops one column earlier, at k-2, and so on. It applies to both the
@@ -161,7 +166,7 @@ def CVTMLEB(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
             raise ValueError('Estimator keys must be pi_A, pi_RA, or pi_RL.')
         estimator_choices.update(estimators)
 
-    labels = make_folds(len(Y), folds, default_strata(A, C), random_state)
+    labels = make_folds(len(Y), folds, default_strata(A, C), random_state, groups)
     fit = cross_fit_missing_data_tmle(
         Y, A, L_O, L_M, a, C, m, labels,
         lambda train: fit_pi_RL(L_O[train], L_M[train], C[train], m, estimator_choices['pi_RL']),

@@ -98,6 +98,14 @@ default. It matches the binomial likelihood only for classifiers that
 minimize log loss; trees and forests can predict exactly 0 or 1, which the
 logit link rejects.
 
+### Folds from a scikit-learn splitter
+
+`folds` in CV-TMLE-A and CV-TMLE-B also takes a scikit-learn splitter. For
+example, `StratifiedKFold(5, shuffle=True, random_state=0)` stratifies on the
+same exposure and missingness pattern as the default, and `GroupKFold(5)` with
+`groups=cluster_ids` keeps each cluster in one fold. The standard errors still
+treat rows as independent.
+
 ## Tests
 
 ```bash
