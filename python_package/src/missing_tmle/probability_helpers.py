@@ -21,11 +21,34 @@ def make_estimator(choice):
     return model
 
 
+def add_note(error, note):
+    """Attach context to an exception without changing its type or message."""
+    if hasattr(error, 'add_note'):      # Python 3.11 and later
+        error.add_note(note)
+
+
+def fit_probability_model(model, X, y, name):
+    """Fit a pi model; if fitting fails, note which model and what data it saw.
+
+    The estimator's own exception propagates unchanged, with a note giving
+    the model name, the number of rows and feature columns, and the class
+    counts. Small or one-class training sets (for example inside a
+    cross-fitting fold, or inside a GridSearchCV's own folds) are the usual cause.
+    """
+    try:
+        model.fit(X, y)
+    except Exception as error:
+        values, counts = np.unique(y, return_counts=True)
+        class_counts = ', '.join(f'{value!r}: {count}' for value, count in zip(values.tolist(), counts.tolist()))
+        add_note(error, f'While fitting {name} on {len(y)} rows and {X.shape[1]} feature '
+                        f'columns, with class counts {{{class_counts}}}.')
+        raise
+    return model
+
+
 def fit_pi_A(A, L, R, estimator):
     """Fit P(A = a | L, R = 1) on complete cases, for all exposure classes."""
-    model = make_estimator(estimator)
-    model.fit(L[R], A[R])
-    return model
+    return fit_probability_model(make_estimator(estimator), L[R], A[R], 'pi_A')
 
 
 def fit_pi_RA(R_A, L, R_L, estimator):
@@ -35,9 +58,7 @@ def fit_pi_RA(R_A, L, R_L, estimator):
     """
     if R_L.any() and R_A[R_L].all():
         return AlwaysObserved()
-    model = make_estimator(estimator)
-    model.fit(L[R_L], R_A[R_L])
-    return model
+    return fit_probability_model(make_estimator(estimator), L[R_L], R_A[R_L], 'pi_RA')
 
 
 def predict_class_probability(model, X, value):

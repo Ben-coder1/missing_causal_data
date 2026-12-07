@@ -26,7 +26,7 @@ enter fold v's nuisances only through those finite-dimensional scalars.
 
 import numpy as np
 
-from .probability_helpers import fit_pi_A, fit_pi_RA, predict_class_probability
+from .probability_helpers import add_note, fit_pi_A, fit_pi_RA, predict_class_probability
 from .outcome_helpers import fit_eta_1, predict_T_1_initial
 from .link_function_suites import check_epsilon_solution, warn_inverse_link_boundaries
 
@@ -234,7 +234,12 @@ def fit_T_k_minus_1(L_O, L_M, C, m, k, labels, chains, fold_models, estimate_reg
         chain[r] = np.full((n, J), np.nan)
         stage_models = []
         for j in range(J):
-            model = estimate_regression(X_fit, chain[k][fit_rows, j])
+            try:
+                model = estimate_regression(X_fit, chain[k][fit_rows, j])
+            except Exception as error:
+                add_note(error, f'While fitting the stage {r} backward regression for target '
+                                f'column {j} on {fit_rows.sum()} training rows of fold {v}.')
+                raise
             stage_models.append(model)
             if test_rows.any():
                 T_initial[test_rows, j] = model.predict(X_test)
@@ -300,8 +305,12 @@ def cross_fit_missing_data_tmle(Y, A, L_O, L_M, a, C, m, labels, fit_pi_RL, pi_e
     fold_models = []
     for v in range(labels.max() + 1):
         test, train = labels == v, labels != v
-        models = fit_fold_models(Y, A, L, R, C, train, fit_pi_RL, pi_estimators,
-                                 link_function_suite)
+        try:
+            models = fit_fold_models(Y, A, L, R, C, train, fit_pi_RL, pi_estimators,
+                                     link_function_suite)
+        except Exception as error:
+            add_note(error, f'In the training set for fold {v} ({train.sum()} rows).')
+            raise
         fold_models.append(models)
         predict_held_out(models, A, L, L_O, L_M, R, C, m, a, test,
                          pi_A, pi_RA, cumulative, T_initial[s])

@@ -2,6 +2,7 @@
 
 import numpy as np
 from .model_dictionaries import DEFAULT_PI_ESTIMATORS
+from .probability_helpers import add_note
 from .link_function_suites import (
     LOGISTIC_LINK_FUNCTION_SUITE, estimate_logistic_regression, resolve_regression,
     estimate_epsilon_brent,
@@ -48,8 +49,12 @@ def fit_pi_RL(L_O, L_M, C, m, estimator):
         rows = C[:, k - 1]
         if not rows.any():
             raise ValueError(f'No subjects have all confounders preceding stage {k} observed.')
-        models.append(fit_one_pi_RL(
-            C[rows, k], np.column_stack((L_O[rows], L_M[rows, :m[k - 1]])), choices[k - 1]))
+        try:
+            models.append(fit_one_pi_RL(
+                C[rows, k], np.column_stack((L_O[rows], L_M[rows, :m[k - 1]])), choices[k - 1]))
+        except Exception as error:
+            add_note(error, f'This pi_RL model is stage {k}.')
+            raise
     return models
 
 

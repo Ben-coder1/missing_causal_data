@@ -2,7 +2,9 @@
 
 import numpy as np
 from .model_dictionaries import AlwaysObserved, DEFAULT_PI_ESTIMATORS
-from .probability_helpers import make_estimator, fit_pi_A, fit_pi_RA, predict_class_probability
+from .probability_helpers import (
+    make_estimator, fit_pi_A, fit_pi_RA, fit_probability_model, predict_class_probability,
+)
 from .outcome_helpers import fit_eta_1, predict_T_1_initial
 from .link_function_suites import (
     LOGISTIC_LINK_FUNCTION_SUITE, estimate_logistic_regression, resolve_regression,
@@ -65,8 +67,8 @@ def fit_pi_RL(L_O, L_M, estimator='logistic'):
             model = AlwaysObserved()
         else:
             X = np.column_stack((L_O[eligible], L_M[eligible, :k]))
-            model = make_estimator(choices[k])
-            model.fit(X, observed)
+            model = fit_probability_model(make_estimator(choices[k]), X, observed,
+                                          f'pi_RL stage {k + 1}')
         models.append(model)
         eligible = eligible & R_L[:, k]
     return models

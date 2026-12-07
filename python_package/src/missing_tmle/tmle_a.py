@@ -2,7 +2,9 @@
 
 import numpy as np
 from .model_dictionaries import DEFAULT_PI_ESTIMATORS, AlwaysObserved
-from .probability_helpers import make_estimator, fit_pi_A, fit_pi_RA, predict_class_probability
+from .probability_helpers import (
+    make_estimator, fit_pi_A, fit_pi_RA, fit_probability_model, predict_class_probability,
+)
 from .outcome_helpers import fit_eta_1, predict_T_1_initial
 from .link_function_suites import (
     LOGISTIC_LINK_FUNCTION_SUITE, estimate_epsilon_brent,
@@ -16,9 +18,7 @@ def fit_pi_RL(R_L, L_O, estimator):
     """Fit P(R_L = 1 | L_O) on all subjects."""
     if R_L.all():
         return AlwaysObserved()
-    model = make_estimator(estimator)
-    model.fit(L_O, R_L)
-    return model
+    return fit_probability_model(make_estimator(estimator), L_O, R_L, 'pi_RL')
 
 
 def fit_eta_0(T_1_updated, L_O, R_L, a, link_function_suite):
