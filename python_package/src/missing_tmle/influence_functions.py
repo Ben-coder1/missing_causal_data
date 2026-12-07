@@ -29,7 +29,7 @@ Probabilities are used without clipping, as everywhere in the package.
 import numpy as np
 from scipy.stats import norm
 
-from probability_helpers import predict_class_probability
+from .probability_helpers import predict_class_probability
 
 
 def _treated_weight(models, L, treated, a_value, pi_RL_product):

@@ -1,19 +1,14 @@
 """Cross-fitted TMLE-A (CV-TMLE version of Algorithm 1)."""
 
-from pathlib import Path
-import runpy
-
 import numpy as np
-from model_dictionaries import DEFAULT_PI_ESTIMATORS
-from link_function_suites import (
+from .model_dictionaries import DEFAULT_PI_ESTIMATORS
+from .link_function_suites import (
     LOGISTIC_LINK_FUNCTION_SUITE, estimate_epsilon_brent,
     estimate_logistic_regression, resolve_regression,
 )
-from influence_functions import influence_cross_fitted, wald_inference
-from cross_fitting import make_folds, default_strata, cross_fit_missing_data_tmle
-
-# TMLE-A.py is not importable by name; reuse its pi_RL fit without editing it.
-fit_pi_RL = runpy.run_path(str(Path(__file__).with_name('TMLE-A.py')))['fit_pi_RL']
+from .influence_functions import influence_cross_fitted, wald_inference
+from .cross_fitting import make_folds, default_strata, cross_fit_missing_data_tmle
+from .tmle_a import fit_pi_RL
 
 
 def CVTMLEA(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,

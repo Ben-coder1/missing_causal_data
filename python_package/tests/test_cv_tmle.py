@@ -6,7 +6,6 @@ forests for every nuisance function.
 
 import os
 from pathlib import Path
-import runpy
 import sys
 import unittest
 import warnings
@@ -18,15 +17,15 @@ from sklearn.linear_model import LogisticRegression
 
 SRC = Path(__file__).resolve().parents[1] / 'src'
 sys.path.insert(0, str(SRC))
-from cross_fitting import make_folds  # noqa: E402
-from link_function_suites import LOGISTIC_LINK_FUNCTION_SUITE, estimate_logistic_regression  # noqa: E402
+from missing_tmle.cross_fitting import make_folds  # noqa: E402
+from missing_tmle.link_function_suites import LOGISTIC_LINK_FUNCTION_SUITE, estimate_logistic_regression  # noqa: E402
 
-TMLEA = runpy.run_path(str(SRC / 'TMLE-A.py'))['TMLEA']
-TMLEB = runpy.run_path(str(SRC / 'TMLE-B.py'))['TMLEB']
-CVTMLEA = runpy.run_path(str(SRC / 'CVTMLE-A.py'))['CVTMLEA']
-CVTMLEB_MODULE = runpy.run_path(str(SRC / 'CVTMLE-B.py'))
-CVTMLEB = CVTMLEB_MODULE['CVTMLEB']
-FIT_PI_RL_B = runpy.run_path(str(SRC / 'TMLE-B.py'))['fit_pi_RL']
+from missing_tmle.tmle_a import TMLEA  # noqa: E402
+from missing_tmle.tmle_b import TMLEB  # noqa: E402
+from missing_tmle.cv_tmle_a import CVTMLEA  # noqa: E402
+from missing_tmle import cv_tmle_b as CVTMLEB_MODULE  # noqa: E402
+CVTMLEB = CVTMLEB_MODULE.CVTMLEB
+from missing_tmle.tmle_b import fit_pi_RL as FIT_PI_RL_B  # noqa: E402
 
 warnings.filterwarnings('ignore', category=FutureWarning)
 
@@ -218,7 +217,7 @@ class CrossFittedTMLETests(unittest.TestCase):
         Y, A, L_O, L_M = simulate(1500, 9, q=3)
         C = np.column_stack((np.ones(len(Y), dtype=bool),
                              np.logical_and.accumulate(~np.isnan(L_M), axis=1)))
-        new = CVTMLEB_MODULE['fit_pi_RL'](L_O, L_M, C, [0, 1, 2, 3], 'logistic')
+        new = CVTMLEB_MODULE.fit_pi_RL(L_O, L_M, C, [0, 1, 2, 3], 'logistic')
         old = FIT_PI_RL_B(L_O, L_M, 'logistic')
         for k, (left, right) in enumerate(zip(new, old)):
             X = np.column_stack((L_O, np.nan_to_num(L_M[:, :k])))

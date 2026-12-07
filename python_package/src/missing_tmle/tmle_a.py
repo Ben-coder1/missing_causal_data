@@ -1,15 +1,15 @@
 """TMLE-A for multiple discrete exposure targets (Algorithm 1)."""
 
 import numpy as np
-from model_dictionaries import DEFAULT_PI_ESTIMATORS, AlwaysObserved
-from probability_helpers import make_estimator, fit_pi_A, fit_pi_RA, predict_class_probability
-from outcome_helpers import fit_eta_1, predict_T_1_initial
-from link_function_suites import (
+from .model_dictionaries import DEFAULT_PI_ESTIMATORS, AlwaysObserved
+from .probability_helpers import make_estimator, fit_pi_A, fit_pi_RA, predict_class_probability
+from .outcome_helpers import fit_eta_1, predict_T_1_initial
+from .link_function_suites import (
     LOGISTIC_LINK_FUNCTION_SUITE, estimate_epsilon_brent,
     estimate_logistic_regression, resolve_regression, check_epsilon_solution,
     warn_inverse_link_boundaries,
 )
-from influence_functions import influence_tmle_a, wald_inference
+from .influence_functions import influence_tmle_a, wald_inference
 
 
 def fit_pi_RL(R_L, L_O, estimator):

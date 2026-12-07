@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "missing_tmle"
+version = "0.1.0"
+description = "TMLE-A and TMLE-B for causal effects with a missing exposure and missing confounders"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "scikit-learn>=1.2",
+    "statsmodels>=0.14",
+    "pandas>=1.5",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]

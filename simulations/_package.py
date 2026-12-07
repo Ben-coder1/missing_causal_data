@@ -1,11 +1,10 @@
-"""Load TMLEA and TMLEB from python_package/src without modifying the package.
+"""Load TMLEA, TMLEB, CVTMLEA and CVTMLEB from the missing_tmle package.
 
-The package files use hyphenated names (TMLE-A.py), so they cannot be
-imported normally; runpy loads them once per process.
+Works whether or not missing_tmle is installed: python_package/src is put
+first on the import path, so the repository's copy is always the one used.
 """
 
 import os
-import runpy
 import sys
 from pathlib import Path
 
@@ -16,10 +15,8 @@ PACKAGE_SRC = Path(__file__).resolve().parents[1] / 'python_package' / 'src'
 if str(PACKAGE_SRC) not in sys.path:
     sys.path.insert(0, str(PACKAGE_SRC))
 
-TMLEA = runpy.run_path(str(PACKAGE_SRC / 'TMLE-A.py'))['TMLEA']
-TMLEB = runpy.run_path(str(PACKAGE_SRC / 'TMLE-B.py'))['TMLEB']
+from missing_tmle import (  # noqa: E402
+    CVTMLEA, CVTMLEB, LOGISTIC_LINK_FUNCTION_SUITE, TMLEA, TMLEB, AlwaysObserved,
+)
 
-from link_function_suites import LOGISTIC_LINK_FUNCTION_SUITE  # noqa: E402
-from model_dictionaries import AlwaysObserved  # noqa: E402
-
-__all__ = ['TMLEA', 'TMLEB', 'LOGISTIC_LINK_FUNCTION_SUITE', 'AlwaysObserved']
+__all__ = ['TMLEA', 'TMLEB', 'CVTMLEA', 'CVTMLEB', 'LOGISTIC_LINK_FUNCTION_SUITE', 'AlwaysObserved']

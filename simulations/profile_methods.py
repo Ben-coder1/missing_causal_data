@@ -46,7 +46,7 @@ def component(filename, function):
         return 'logistic fitting'
     if name == 'specs.py':
         return 'design building'
-    if name in ('TMLE-A.py', 'TMLE-B.py', 'link_function_suites.py', 'probability_helpers.py',
+    if name in ('tmle_a.py', 'tmle_b.py', 'link_function_suites.py', 'probability_helpers.py',
                 'outcome_helpers.py', 'model_dictionaries.py'):
         return 'package (TMLE/targeting)'
     if name == 'mi.py':

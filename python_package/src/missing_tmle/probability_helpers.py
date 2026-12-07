@@ -1,7 +1,7 @@
 """Probability-estimator construction and fits shared by TMLE-A and TMLE-B."""
 
 import numpy as np
-from model_dictionaries import AlwaysObserved, ESTIMATORS, copy_estimator
+from .model_dictionaries import AlwaysObserved, ESTIMATORS, copy_estimator
 
 
 def make_estimator(choice):

@@ -5,7 +5,7 @@ from scipy.optimize import bisect, brentq
 import numpy as np
 import statsmodels.api as sm
 import warnings
-from model_dictionaries import copy_estimator
+from .model_dictionaries import copy_estimator
 
 
 def estimate_logistic_regression(X, Y):

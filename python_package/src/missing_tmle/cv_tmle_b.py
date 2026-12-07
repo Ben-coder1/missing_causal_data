@@ -1,20 +1,16 @@
 """Cross-fitted TMLE-B (CV-TMLE version of Algorithm 2)."""
 
-from pathlib import Path
-import runpy
-
 import numpy as np
-from model_dictionaries import DEFAULT_PI_ESTIMATORS
-from link_function_suites import (
+from .model_dictionaries import DEFAULT_PI_ESTIMATORS
+from .link_function_suites import (
     LOGISTIC_LINK_FUNCTION_SUITE, estimate_logistic_regression, resolve_regression,
     estimate_epsilon_brent,
 )
-from influence_functions import influence_cross_fitted, wald_inference
-from cross_fitting import make_folds, default_strata, cross_fit_missing_data_tmle
-
-# TMLE-A.py is not importable by name. Its pi_RL fit takes any indicator and
-# predictors, so it is reused unchanged for each stage.
-fit_one_pi_RL = runpy.run_path(str(Path(__file__).with_name('TMLE-A.py')))['fit_pi_RL']
+from .influence_functions import influence_cross_fitted, wald_inference
+from .cross_fitting import make_folds, default_strata, cross_fit_missing_data_tmle
+# TMLE-A's pi_RL fit takes any indicator and predictors, so it is reused
+# unchanged for each stage.
+from .tmle_a import fit_pi_RL as fit_one_pi_RL
 
 
 def columns_per_stage(lookback, q):

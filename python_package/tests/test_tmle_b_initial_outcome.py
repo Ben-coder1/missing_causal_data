@@ -1,7 +1,6 @@
 """Initial outcome fitting and eligible predictions for TMLE-B step 2."""
 
 from pathlib import Path
-import runpy
 import sys
 import unittest
 from unittest.mock import patch
@@ -11,9 +10,9 @@ from sklearn.dummy import DummyRegressor
 
 SRC = Path(__file__).resolve().parents[1] / 'src'
 sys.path.insert(0, str(SRC))
-from outcome_helpers import predict_T_1_initial
+from missing_tmle.outcome_helpers import predict_T_1_initial
 
-TMLEB = runpy.run_path(str(SRC / 'TMLE-B.py'))['TMLEB']
+from missing_tmle.tmle_b import TMLEB  # noqa: E402
 
 
 class InitialOutcomeTests(unittest.TestCase):

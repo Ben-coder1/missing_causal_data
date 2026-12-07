@@ -6,7 +6,6 @@ SE matches the sampling SD of the estimator.
 
 import os
 from pathlib import Path
-import runpy
 import sys
 import unittest
 
@@ -15,11 +14,11 @@ from scipy.special import expit
 
 SRC = Path(__file__).resolve().parents[1] / 'src'
 sys.path.insert(0, str(SRC))
-from influence_functions import contrast, wald_inference  # noqa: E402
-from probability_helpers import predict_class_probability  # noqa: E402
+from missing_tmle.influence_functions import contrast, wald_inference  # noqa: E402
+from missing_tmle.probability_helpers import predict_class_probability  # noqa: E402
 
-TMLEA = runpy.run_path(str(SRC / 'TMLE-A.py'))['TMLEA']
-TMLEB = runpy.run_path(str(SRC / 'TMLE-B.py'))['TMLEB']
+from missing_tmle.tmle_a import TMLEA  # noqa: E402
+from missing_tmle.tmle_b import TMLEB  # noqa: E402
 
 
 def simulate(n, seed, q=2, joint=False, missing=True):

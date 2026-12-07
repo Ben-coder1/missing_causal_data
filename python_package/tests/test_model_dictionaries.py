@@ -10,7 +10,7 @@ import statsmodels.api as sm
 
 SRC = Path(__file__).resolve().parents[1] / 'src'
 sys.path.insert(0, str(SRC))
-from model_dictionaries import ESTIMATORS  # noqa: E402
+from missing_tmle.model_dictionaries import ESTIMATORS  # noqa: E402
 
 
 class DefaultPiModelTests(unittest.TestCase):

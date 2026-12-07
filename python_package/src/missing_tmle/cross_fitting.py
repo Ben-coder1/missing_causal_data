@@ -26,9 +26,9 @@ enter fold v's nuisances only through those finite-dimensional scalars.
 
 import numpy as np
 
-from probability_helpers import fit_pi_A, fit_pi_RA, predict_class_probability
-from outcome_helpers import fit_eta_1, predict_T_1_initial
-from link_function_suites import check_epsilon_solution, warn_inverse_link_boundaries
+from .probability_helpers import fit_pi_A, fit_pi_RA, predict_class_probability
+from .outcome_helpers import fit_eta_1, predict_T_1_initial
+from .link_function_suites import check_epsilon_solution, warn_inverse_link_boundaries
 
 
 def make_folds(n, folds=5, strata=None, random_state=None):

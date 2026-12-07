@@ -1,7 +1,6 @@
 """Backward fitting, cumulative weights, and iteration checks for step 4."""
 
 from pathlib import Path
-import runpy
 import sys
 import unittest
 from unittest.mock import patch
@@ -12,11 +11,11 @@ import statsmodels.api as sm
 
 SRC = Path(__file__).resolve().parents[1] / 'src'
 sys.path.insert(0, str(SRC))
-from link_function_suites import LOGISTIC_LINK_FUNCTION_SUITE, resolve_regression
+from missing_tmle.link_function_suites import LOGISTIC_LINK_FUNCTION_SUITE, resolve_regression
 
-tmle_a = runpy.run_path(str(SRC / 'TMLE-A.py'))
-tmle_b = runpy.run_path(str(SRC / 'TMLE-B.py'))
-TMLEB = tmle_b['TMLEB']
+from missing_tmle import tmle_a  # noqa: E402
+from missing_tmle import tmle_b  # noqa: E402
+TMLEB = tmle_b.TMLEB
 
 
 class MeanRegression:
@@ -55,7 +54,7 @@ class BackwardStepTests(unittest.TestCase):
         Y, A, L_O, L_M = self.make_data(3)
         C_L = np.column_stack((np.ones(len(Y), dtype=bool),
                                np.logical_and.accumulate(~np.isnan(L_M), axis=1)))
-        pi_RL = tmle_b['fit_pi_RL'](L_O, L_M)
+        pi_RL = tmle_b.fit_pi_RL(L_O, L_M)
         fit_regression = resolve_regression({'regression': 'logistic'}, 'estimate_eta_0')
         for k in (2, 1):
             with self.subTest(k=k):
@@ -63,12 +62,12 @@ class BackwardStepTests(unittest.TestCase):
                 pseudo = expit(.2 + .25 * L_O[:, 0] + .3 * L_M[:, k-1])
                 T_k = np.column_stack((pseudo, .15 + .6 * pseudo))
                 T_k[~selected] = np.nan
-                eta, initial = tmle_b['fit_T_k_minus_1'](
+                eta, initial = tmle_b.fit_T_k_minus_1(
                     T_k, L_O, L_M, C_L, k, fit_regression,
                 )
                 # Only the first k observation models should be evaluated.
                 models = {'pi_RL': pi_RL[:k] + [ForbiddenProbability()] * (3-k)}
-                nu, updated, diagnostics = tmle_b['target_T_k_minus_1'](
+                nu, updated, diagnostics = tmle_b.target_T_k_minus_1(
                     T_k, initial, eta, L_O, L_M, C_L, k, models,
                     LOGISTIC_LINK_FUNCTION_SUITE, tolerance=1e-10,
                 )
@@ -105,9 +104,9 @@ class BackwardStepTests(unittest.TestCase):
         events = []
         updated = {}
         fitted = {}
-        initial_target = tmle_b['target_T_q']
-        fit_a = tmle_b['fit_T_k_minus_1']
-        target_b = tmle_b['target_T_k_minus_1']
+        initial_target = tmle_b.target_T_q
+        fit_a = tmle_b.fit_T_k_minus_1
+        target_b = tmle_b.target_T_k_minus_1
 
         def capture_initial(*args, **kwargs):
             result = initial_target(*args, **kwargs)
@@ -149,7 +148,7 @@ class BackwardStepTests(unittest.TestCase):
 
     def test_one_confounder_matches_complete_tmle_a_predictions(self):
         Y, A, L_O, L_M = self.make_data(1)
-        expected = tmle_a['TMLEA'](Y, A, L_O, L_M, [2, 0], return_intermediates=True)
+        expected = tmle_a.TMLEA(Y, A, L_O, L_M, [2, 0], return_intermediates=True)
         actual = TMLEB(Y, A, L_O, L_M, [2, 0], return_intermediates=True)
         np.testing.assert_allclose(actual['nu_backward'][0], expected['epsilon_0'], atol=1e-9)
         np.testing.assert_allclose(actual['T_0_updated'], expected['T_0_updated'], atol=1e-9)
