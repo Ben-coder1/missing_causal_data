@@ -18,7 +18,9 @@ class DefaultPiModelTests(unittest.TestCase):
         rng = np.random.default_rng(0)
         X = rng.normal(size=(500, 2))
         y = rng.random(500) < 1 / (1 + np.exp(-(0.3 + X @ [0.8, -0.5])))
-        for name in ESTIMATORS:
+        # Only the two logistic defaults are checked against the logistic MLE;
+        # other names may be added to ESTIMATORS later.
+        for name in ('multinomial_logistic', 'logistic'):
             with warnings.catch_warnings():
                 warnings.simplefilter('error', FutureWarning)
                 model = ESTIMATORS[name]().fit(X, y)
