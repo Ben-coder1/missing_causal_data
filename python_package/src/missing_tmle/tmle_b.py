@@ -14,25 +14,30 @@ from .influence_functions import influence_tmle_b, wald_inference
 
 
 def fit_pi_RL(L_O, L_M, estimator='logistic'):
-    """Fit q confounder-observation models using one method or a method list.
-
-    L_O is fully observed, with shape (n, p). L_M has shape (n, q), uses
-    np.nan for missing entries, and its column order defines the sequence.
-    One-dimensional inputs represent a single confounder.
+    """Fit TMLE-B's q confounder-observation models, one per L_M column.
 
     For k = 1, ..., q, fit
         P(R_Lk = 1 | C_(k-1) = 1, L_O, L_M1, ..., L_M(k-1)),
     where C_0 = 1 and C_k indicates that the first k confounders are observed.
-    The response includes both observed and missing kth-confounder rows.
-    Neither the current nor later confounders enter the predictors.
+    The fitting rows are those with C_(k-1) = 1, and the response includes both
+    observed and missing kth-confounder rows. Neither the current nor later
+    confounders enter the predictors. A fresh model is built for each stage;
+    supplied objects and inputs are unchanged. Empty fitting samples raise
+    ValueError; other estimator errors propagate.
 
-    estimator is a registered name or fit/predict_proba model object reused
-    for every stage, or a list of q such choices in L_M column order.
-    A fresh model is constructed for each stage; supplied objects and inputs
-    are unchanged. An always-observed stage returns AlwaysObserved instead.
-    Return a list of q fitted models in L_M column order. Model k-1 expects
-    features [L_O, L_M[:, :k-1]] when predicting eligible subjects.
-    Empty fitting samples raise ValueError; other estimator errors propagate.
+    Keyword arguments:
+    L_O -- (n, p) fully observed confounders; one confounder may be (n,).
+    L_M -- (n, q) partially missing confounders, np.nan where missing; one
+        confounder may be (n,). The column order defines the stage order.
+    estimator -- one registered name or model object with fit and
+        predict_proba, reused for every stage, or a list of q such choices in
+        L_M column order (default 'logistic').
+
+    Returns:
+    models -- list of q fitted models in L_M column order. Model k-1 is stage k:
+        it predicts P(R_Lk = 1) from features [L_O, L_M[:, :k-1]] on rows with
+        C_(k-1) = 1, and is AlwaysObserved when every such row has column k
+        observed.
     """
     L_O = np.asarray(L_O, dtype=float)
     L_M = np.asarray(L_M, dtype=float)
@@ -76,12 +81,40 @@ def fit_pi_RL(L_O, L_M, estimator='logistic'):
 
 def target_T_q(Y, A, L, L_O, L_M, R, observed_L, a, models, T_q_initial,
                link_function_suite, tolerance=None, residual_tolerance=1e-8):
-    """Step 3: fit one epsilon per target and update where all L is observed.
+    """Step 3: solve one fluctuation per target and update T_q where all of L is observed.
 
-    Epsilon is fitted only on complete cases with A equal to the target.
-    Weights are 1 / (pi_A * pi_RA * product_k pi_RLk). Each pi_RLk sees
-    L_O and only the preceding L_M columns. Updates include observed_L
-    rows with missing or different A; other rows remain NaN.
+    For target a_j the fluctuation is fitted only on complete cases with
+    A = a_j, with offset g(T_q_initial) and weight
+    1 / (pi_A * pi_RA * prod_k pi_RLk); each pi_RLk sees L_O and only the
+    preceding L_M columns. It then updates every row with all confounders
+    observed, including rows with A missing or different from a_j; other rows
+    remain NaN.
+
+    Keyword arguments:
+    Y -- (n,) outcome.
+    A -- (n,) exposure, np.nan where missing.
+    L -- (n, p+q) all confounders [L_O, L_M].
+    L_O -- (n, p) fully observed confounders.
+    L_M -- (n, q) partially missing confounders in stage order.
+    R -- (n,) boolean complete-case mask: A observed and C_L[:, q].
+    observed_L -- (n,) boolean mask C_L[:, q] of rows with all confounders
+        observed; the rows updated.
+    a -- (J,) target exposure values.
+    models -- fitted pi models; pi_RL is the list of q stage models.
+    T_q_initial -- (n, J) initial predictions from predict_T_1_initial, filled
+        on observed_L.
+    link_function_suite -- resolved link function suite; uses g, g_inverse and
+        estimate_epsilon.
+    tolerance -- absolute tolerance on each epsilon, passed to the solver;
+        None lets the built-in solvers use 1e-8 (default None).
+    residual_tolerance -- bound on each weighted-mean equation error
+        (default 1e-8).
+
+    Returns:
+    epsilon_q -- (J,) fluctuation for each target, in the order of a.
+    T_q_updated -- (n, J) targeted predictions, filled on observed_L and NaN
+        elsewhere.
+    diagnostics -- list of J dictionaries from check_epsilon_solution.
     """
     if len(models['pi_RL']) != L_M.shape[1]:
         raise ValueError('There must be one fitted pi_RL model per L_M column.')
@@ -133,11 +166,26 @@ def target_T_q(Y, A, L, L_O, L_M, R, observed_L, a, models, T_q_initial,
 
 
 def fit_T_k_minus_1(T_k_updated, L_O, L_M, C_L, k, estimate_regression):
-    """Step 4(A): regress updated T_k on [1, L_O, L_M[:, :k-1]].
+    """Step 4(A): regress the updated T_k on [1, L_O, L_M[:, :k-1]] to start stage k-1.
 
-    Fit one model per exposure target on C_L[:, k]. estimate_regression is
-    a resolved (X, y) fitting function. Return fitted models and initial
-    predictions on that fitting sample; other prediction rows remain NaN.
+    One model is fitted per target on rows with the first k confounders
+    observed (C_L[:, k]).
+
+    Keyword arguments:
+    T_k_updated -- (n, J) targeted stage-k predictions, finite on C_L[:, k].
+    L_O -- (n, p) fully observed confounders.
+    L_M -- (n, q) partially missing confounders in stage order.
+    C_L -- (n, q+1) boolean cumulative masks; column k marks rows with the
+        first k confounders observed.
+    k -- the stage whose updated predictions are regressed, 1, ..., q.
+    estimate_regression -- resolved fitting function (X, y) returning a model
+        whose predict(X) gives means.
+
+    Returns:
+    eta_previous -- list of J fitted stage k-1 models, one per target.
+    T_previous_initial -- (n, J) initial stage k-1 predictions on the fitting
+        sample C_L[:, k] and NaN elsewhere. target_T_k_minus_1 evaluates
+        eta_previous on C_L[:, k-1] and returns the updated predictions there.
     """
     if not 1 <= k <= L_M.shape[1]:
         raise ValueError('k must be between 1 and the number of L_M columns.')
@@ -163,10 +211,35 @@ def target_T_k_minus_1(T_k_updated, T_previous_initial, eta_previous,
                        tolerance=None, residual_tolerance=1e-8):
     """Step 4(B): target T_(k-1), fitting on C_k and predicting on C_(k-1).
 
-    Use updated T_k as the response and 1 / product_(h=1)^k pi_RLh as the
-    weight. No exposure probability or exposure-observation factor enters.
-    Return one intercept and diagnostic per target, plus updated predictions
-    on C_L[:, k-1]. Rows outside that prediction sample remain NaN.
+    The fluctuation uses the updated T_k as the response, offset
+    g(T_previous_initial) and weight 1 / prod_{h=1}^k pi_RLh. No exposure
+    probability or exposure-observation factor enters. The stage k-1 models
+    are then evaluated, and updated, on every row with the first k-1
+    confounders observed.
+
+    Keyword arguments:
+    T_k_updated -- (n, J) targeted stage-k predictions, finite on C_L[:, k].
+    T_previous_initial -- (n, J) initial stage k-1 predictions from
+        fit_T_k_minus_1, filled on C_L[:, k].
+    eta_previous -- list of J fitted stage k-1 models from fit_T_k_minus_1.
+    L_O -- (n, p) fully observed confounders.
+    L_M -- (n, q) partially missing confounders in stage order.
+    C_L -- (n, q+1) boolean cumulative masks.
+    k -- the stage whose updated predictions are the response, 1, ..., q.
+    models -- fitted pi models; pi_RL must hold all q stage models, of which
+        the first k are used.
+    link_function_suite -- resolved link function suite; uses g, g_inverse and
+        estimate_epsilon.
+    tolerance -- absolute tolerance on each epsilon, passed to the solver;
+        None lets the built-in solvers use 1e-8 (default None).
+    residual_tolerance -- bound on each weighted-mean equation error
+        (default 1e-8).
+
+    Returns:
+    nu_previous -- (J,) fluctuation for each target column.
+    T_previous_updated -- (n, J) targeted stage k-1 predictions, filled on
+        C_L[:, k-1] and NaN elsewhere.
+    diagnostics -- list of J dictionaries from check_epsilon_solution.
     """
     if not 1 <= k <= L_M.shape[1]:
         raise ValueError('k must be between 1 and the number of L_M columns.')
@@ -225,57 +298,81 @@ def target_T_k_minus_1(T_k_updated, T_previous_initial, eta_previous,
 def TMLEB(Y, A, L_O, L_M, a, estimators=None, link_function_suite=None,
           tolerance=None, return_intermediates=False, residual_tolerance=1e-8,
           return_inference=False, ci_level=0.95):
-    """Estimate E(Y^a) for each requested exposure using Algorithm 2.
+    """Estimate E(Y^a) for each requested exposure with TMLE-B (Algorithm 2).
 
-    Inputs follow TMLEA, but L_M columns define an ordered sequence of q
-    partially observed confounders. estimators accepts pi_A, pi_RA, and
-    pi_RL; pi_RL is one name or model reused through independent fits for
-    all q observation models, or a list of q names/models in L_M column
-    order. It defaults to 'logistic', regardless of q.
+    Inputs follow TMLEA, but the L_M columns define an ordered sequence of q
+    partially observed confounders. R_L has shape (n, q), with R_L[:, k-1]
+    marking rows where column k alone is observed; C_L has shape (n, q+1), with
+    column 0 all True and column k marking rows where the first k columns are
+    all observed. R selects complete exposure and confounder rows.
 
-    Y and L_O must be fully observed and finite. Missing A and L_M entries
-    are np.nan. Each target in a must occur among complete cases.
+    Step 2 fits one outcome model on R, then predicts T_q_initial for each
+    target wherever C_L[:, q] is True, including rows with missing A. Step 3
+    targets these predictions with one epsilon per target and weights from
+    pi_A, pi_RA and all q pi_RL models. Step 4 is a backward loop over
+    k = q, ..., 1, alternating regression (A) and targeting (B); each A step
+    uses the preceding updated predictions, and B expands predictions from C_k
+    to C_(k-1). Step 5 averages the final T_0 predictions over all subjects.
 
-    R_L has shape (n, q), and C_L has shape (n, q+1): column 0 is all
-    True and column k means that the first k confounders are observed.
-    R selects complete exposure/confounder rows. Step 2 fits one outcome
-    model on R, then predicts T_q_initial for each target wherever C_L[:, -1]
-    is True, including rows with missing A. Other prediction rows are NaN.
-    link_function_suite selects the outcome regression as in TMLEA; its
-    estimate_eta_1 override takes precedence over the shared regression.
-    estimate_eta_0 optionally overrides the backward regressions: supply one
-    name/model/fitting function for every backward stage, or a list of q
-    such choices. List entry r estimates T_r, for r = 0, ..., q-1, so the
-    list is used in reverse order. Entries may mix names and model objects.
-    Omitted overrides use regression. Supplied model objects are copied for
-    every fit, including separate fits for each exposure target. Backward
-    regressions must support fractional pseudo-outcomes and predict means.
-    The default logistic outcome estimator requires binary Y.
-    Step 3 targets these predictions using one epsilon per exposure target
-    and weights from pi_A, pi_RA, and all q pi_RL models. tolerance controls
-    the epsilon solver; residual_tolerance controls its equation check.
-    Step 4 uses an explicit backward for loop, alternating regression (A)
-    and targeting (B) for k = q, ..., 1. Each A step uses the preceding
-    updated predictions; B expands predictions from C_k to C_(k-1).
-    Step 5 averages the final T_0 predictions over all subjects. By default,
-    return an array of estimates of shape (len(a),), preserving target order.
-    With return_intermediates=True, return a dictionary containing estimates,
-    a, models, eta_1, T_q_initial, epsilon_q, T_q_updated, eta_backward,
-    T_initial, nu_backward, T_updated, T_0_initial, T_0_updated,
-    targeting_diagnostics, and a copy of the resolved link_function_suite.
-    Set return_inference=True to return a dictionary with estimates, se,
-    ci_lower, ci_upper (Wald, at ci_level), ci_level and influence: the
-    (n, len(a)) efficient influence function at the targeted fit (see
-    influence_functions.py), with se = sd(influence) / sqrt(n). Pass it to
-    influence_functions.contrast for differences such as E(Y^1) - E(Y^0).
-    With return_intermediates=True these keys are included as well.
-    The stage dictionaries use the stage r as the key: T_initial/T_updated
-    contain stages 0 through q; eta_backward/nu_backward contain 0 through
-    q-1. Each prediction array has shape (n, len(a)). Initial backward
-    predictions for stage r are NaN outside C_(r+1); updated predictions
-    are NaN outside C_r. T_0_updated contains predictions for everyone.
-    targeting_diagnostics has step_3 (one diagnostic per target) and step_4
-    (a dictionary keyed by the updated stage r, one diagnostic per target).
+    Keyword arguments:
+    Y -- (n,) outcome, fully observed and finite.
+    A -- (n,) exposure, np.nan where missing.
+    L_O -- (n, p) fully observed confounders; one confounder may be (n,).
+    L_M -- (n, q) partially missing confounders, np.nan where missing; the
+        column order is the stage order. One confounder may be (n,).
+    a -- (J,) distinct target exposure values; each must occur among complete
+        cases. Results follow this order.
+    estimators -- dictionary with any of the keys pi_A, pi_RA and pi_RL, as in
+        TMLEA. pi_RL may be one name or model, refitted independently for all q
+        stages, or a list of q names or models in L_M column order. Omitted
+        keys use logistic models, regardless of q (default None).
+    link_function_suite -- dictionary as in TMLEA; estimate_eta_1 takes
+        precedence over regression for the outcome model. estimate_eta_0
+        optionally overrides the backward regressions: one name, model or
+        fitting function for every backward stage, or a list of q such choices,
+        where entry r estimates T_r for r = 0, ..., q-1 (so the list is used in
+        reverse order). Entries may mix names and model objects; omitted
+        overrides use regression. Supplied model objects are copied for every
+        fit, including separate fits for each target. Backward regressions must
+        accept fractional pseudo-outcomes and predict means. The default
+        logistic outcome estimator requires binary Y (default None).
+    tolerance -- absolute tolerance on each epsilon, passed to the solver;
+        None lets the built-in solvers use 1e-8 (default None).
+    return_intermediates -- return a dictionary with the fitting state as well
+        as the estimates (default False).
+    residual_tolerance -- bound on the weighted-mean equation error checked
+        after every solve (default 1e-8).
+    return_inference -- return a dictionary with Wald inference (default
+        False).
+    ci_level -- confidence level of the Wald intervals (default 0.95).
+
+    Returns:
+    estimates -- by default, a (J,) array in the order of a, the mean of
+        T_0_updated over all subjects.
+    With return_inference=True, a dictionary with estimates, se, ci_lower,
+        ci_upper, ci_level, influence and a, as in TMLEA.
+    With return_intermediates=True, a dictionary with all of those keys and
+        targeting_diagnostics: step_3 (one diagnostic per target) and step_4
+            (a dictionary keyed by the updated stage r, one diagnostic per
+            target);
+        models: the fitted pi models, with pi_RL the list of q stage models;
+        eta_1: the fitted outcome model;
+        T_q_initial, T_q_updated: (n, J) step 2 and step 3 predictions, NaN
+            outside C_q;
+        epsilon_q: (J,) step 3 fluctuations;
+        eta_backward: dictionary from stage r = 0, ..., q-1 to its list of J
+            backward models;
+        nu_backward: dictionary from stage r = 0, ..., q-1 to its (J,)
+            fluctuations;
+        T_initial: dictionary from stage r = 0, ..., q to (n, J) initial
+            predictions; stage q is filled on C_q and stage r < q on C_(r+1),
+            the sample its regression was fitted on, and NaN elsewhere;
+        T_updated: dictionary from stage r = 0, ..., q to (n, J) targeted
+            predictions, filled on C_r and NaN elsewhere;
+        T_0_initial, T_0_updated: T_initial[0] and T_updated[0]; T_0_updated
+            is filled for every subject;
+        link_function_suite: a copy of the resolved suite, with estimate_eta_0
+            the list of q backward fitting functions.
     """
     Y = np.asarray(Y, dtype=float)
     A = np.asarray(A, dtype=float)
