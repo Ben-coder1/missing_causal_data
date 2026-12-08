@@ -193,9 +193,21 @@ def fit_fold_models(Y, A, L, R, C, train, fit_pi_RL, pi_estimators, link_functio
     return models
 
 
-def predict_held_out(models, A, L, L_O, L_M, R, C, m, a, test, pi_A, pi_RA, cumulative, T_s_initial):
-    """Steps 1-2 (predict): fill one fold's held-out rows of the probability
-    arrays and of the initial outcome predictions, in place."""
+def predict_targeting_probabilities(models, A, L, L_O, L_M, R, C, m, a, test,
+                                    pi_A, pi_RA, cumulative):
+    """Fill fold v's held-out rows of the probabilities that form the
+    targeting weights of steps 3 and 4(B), in place.
+
+    The pi models are fitted in step 1 (fit_fold_models); this evaluates
+    fold v's models on fold v's rows only, so every row's weight comes from
+    models that did not see it.
+        pi_A[:, j]        pi_A(L) = P(A = a_j | L, R = 1), on rows with R = 1 and A = a_j
+        pi_RA             pi_RA(L), on rows with R = 1
+        cumulative[:, k]  prod_{h <= k} pi_RLh, on rows observed through stage k-1
+                          (NaN on rows that never reach it)
+    Step 3 weights by 1 / (pi_A * pi_RA * cumulative[:, s]); step 4(B) for
+    stage k-1 weights by 1 / cumulative[:, k].
+    """
     s = C.shape[1] - 1
     rows = test & R
     if rows.any():
@@ -211,7 +223,16 @@ def predict_held_out(models, A, L, L_O, L_M, R, C, m, a, test, pi_A, pi_RA, cumu
             cumulative[rows, k] = cumulative[rows, k - 1] * predict_class_probability(
                 models['pi_RL'][k - 1], _stage_features(L_O, L_M, m[k - 1], rows), True)
         cumulative[test & ~C[:, k - 1], k] = np.nan
-    rows = test & C[:, s]
+
+
+def predict_T_s_initial(models, L, C, a, test, T_s_initial):
+    """Step 2 (predict): fill fold v's held-out rows of T_s_initial in place.
+
+    Evaluates fold v's eta_1 at A = a_j for each target, on every held-out
+    row with all confounders observed (C_s), including rows with A missing,
+    because step 3 updates T_s on all of C_s.
+    """
+    rows = test & C[:, -1]
     if rows.any():
         T_s_initial[rows] = predict_T_1_initial(models['eta_1'], L, rows, a)[rows]
 
@@ -331,7 +352,8 @@ def cross_fit_missing_data_tmle(Y, A, L_O, L_M, a, C, m, labels, fit_pi_RL, pi_e
     R = ~np.isnan(A) & C[:, s]
     check_training_targets(A, a, R, labels)
 
-    # Steps 1-2: per-fold nuisances; held-out probabilities and predictions.
+    # Steps 1-2 per fold: fit the pi models and eta_1 on the training rows; on the
+    # held-out rows, evaluate the targeting probabilities and the step 2 predictions.
     pi_A = np.full((n, J), np.nan)          # P(A = a_j | L, R = 1), on R rows
     pi_RA = np.full(n, np.nan)              # P(R_A = 1 | L, C_s), on R rows
     cumulative = np.ones((n, s + 1))        # prod_{h <= k} pi_RLh, on C_k rows
@@ -347,8 +369,9 @@ def cross_fit_missing_data_tmle(Y, A, L_O, L_M, a, C, m, labels, fit_pi_RL, pi_e
             add_note(error, f'In the training set for fold {v} ({train.sum()} rows).')
             raise
         fold_models.append(models)
-        predict_held_out(models, A, L, L_O, L_M, R, C, m, a, test,
-                         pi_A, pi_RA, cumulative, T_initial[s])
+        predict_targeting_probabilities(models, A, L, L_O, L_M, R, C, m, a, test,
+                                        pi_A, pi_RA, cumulative)
+        predict_T_s_initial(models, L, C, a, test, T_initial[s])
         chains.append({s: predict_T_1_initial(models['eta_1'], L, train & C[:, s], a)})
 
     # Step 3: pooled fluctuation of the outcome predictions.
