@@ -56,6 +56,24 @@ remainder='passthrough')`. CV-TMLE-B's `lookback` shortens the L_M columns a
 stage uses; see its docstring. In CV-TMLE-A and CV-TMLE-B every model is fitted
 on the rows above within each training fold.
 
+The package passes raw columns only: it adds no interactions, splines or
+other transformations. To fit a different model, put the feature steps and the
+classifier in a scikit-learn `Pipeline` and pass the pipeline. For example, a
+logistic model with all two-way interactions:
+
+```python
+from sklearn.preprocessing import PolynomialFeatures
+
+interactions_logistic = make_pipeline(
+    PolynomialFeatures(degree=2, interaction_only=True, include_bias=False),
+    LogisticRegression(penalty=None, max_iter=1000),
+)
+```
+
+pi_RL stage k sees fewer columns than pi_A (see the table above), so a
+pipeline that picks columns by position, like the next example, suits only
+the models whose columns it names.
+
 ### Example: different features for different columns
 
 Columns are chosen by position. Here pi_A and pi_RA use splines for the
