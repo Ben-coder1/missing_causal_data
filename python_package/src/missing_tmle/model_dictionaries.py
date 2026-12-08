@@ -7,10 +7,29 @@ import numpy as np
 
 
 class AlwaysObserved:
-    """Observation probability is exactly one; no regression is needed."""
+    """Stand-in observation model whose probability of being observed is exactly one.
+
+    Used for pi_RA or a pi_RL stage when every eligible row is observed, so no
+    regression is fitted. Its classes_ are [0, 1], so class True (== 1) is
+    found by predict_class_probability.
+
+    Keyword arguments:
+    None; the constructor takes no arguments.
+
+    Returns:
+    model -- an AlwaysObserved instance, usable as a fitted model.
+    """
     classes_ = np.array([0, 1])
 
     def predict_proba(self, X):
+        """Return probability 0 for class 0 and 1 for class 1 on every row.
+
+        Keyword arguments:
+        X -- predictors with one row per subject; only their number is used.
+
+        Returns:
+        probabilities -- (len(X), 2) array with columns [0, 1] following classes_.
+        """
         return np.column_stack((np.zeros(len(X)), np.ones(len(X))))
 
 DEFAULT_PI_ESTIMATORS = {
@@ -35,5 +54,14 @@ ESTIMATORS = {
 
 
 def copy_estimator(model):
-    """Clone sklearn models unfitted; copy other model objects independently."""
+    """Copy a model so fits do not change the caller's object.
+
+    Keyword arguments:
+    model -- a model object. scikit-learn estimators (those with get_params)
+        are passed to sklearn.base.clone, which normally returns an unfitted
+        copy; other objects are deep-copied, keeping any fitted state.
+
+    Returns:
+    copy -- the clone or deep copy of model.
+    """
     return clone(model) if hasattr(model, 'get_params') else deepcopy(model)
