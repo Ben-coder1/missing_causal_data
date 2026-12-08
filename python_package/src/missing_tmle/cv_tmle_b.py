@@ -15,9 +15,24 @@ from .tmle_a import fit_pi_RL as fit_one_pi_RL
 
 
 def columns_per_stage(lookback, q):
-    """Turn lookback into m: stage k predicts from the first m[k-1] L_M columns.
+    """Turn lookback into the stage layout m used by CVTMLEB.
 
-    m[k-1] = k - lookback[k-1] for k = 1, ..., q, and m[q] = q.
+    Stage k predicts from the first m[k-1] L_M columns, with
+    m[k-1] = k - lookback[k-1] for k = 1, ..., q (lookback indexed from 0),
+    and m[q] = q.
+
+    Keyword arguments:
+    lookback -- one integer per L_M column, entry k (1-based) between 1 and k
+        and at most 1 more than the previous entry; None means all 1, TMLE-B's
+        full sequence.
+    q -- number of L_M columns.
+
+    Returns:
+    m -- list of q+1 nondecreasing column counts, e.g. [0, 1, 2, 2, 4] for
+        lookback [1, 1, 1, 2]. m[k-1] is the number of L_M columns used by the
+        stage k pi_RL model and the stage k-1 backward regression; m[q] = q
+        covers the outcome stage, which uses every column. Raises ValueError
+        for an invalid lookback.
     """
     if lookback is None:
         return list(range(q + 1))
@@ -35,10 +50,23 @@ def columns_per_stage(lookback, q):
 
 
 def fit_pi_RL(L_O, L_M, C, m, estimator):
-    """Fit the q models P(C_k = 1 | C_(k-1) = 1, L_O, first m[k-1] columns of L_M).
+    """Fit the q stage models P(C_k = 1 | C_(k-1) = 1, L_O, first m[k-1] columns of L_M).
 
-    estimator is one choice or a list of q choices, as in TMLE-B. With
-    m = [0, 1, ..., q] these are exactly TMLE-B's pi_RL fits.
+    With m = [0, 1, ..., q] these are exactly TMLE-B's pi_RL fits. CVTMLEB
+    calls this once per training set.
+
+    Keyword arguments:
+    L_O -- (n_train, p) fully observed confounders.
+    L_M -- (n_train, q) partially missing confounders in stage order.
+    C -- (n_train, q+1) boolean cumulative observation masks.
+    m -- list of q+1 column counts from columns_per_stage.
+    estimator -- one choice or a list of q choices, as in TMLE-B.
+
+    Returns:
+    models -- list of q fitted models; entry k-1 is stage k, fitted on rows
+        with C[:, k-1] and predicting C[:, k] from [L_O, L_M[:, :m[k-1]]]. It is
+        AlwaysObserved when C[:, k] is True on every row with C[:, k-1]; an
+        empty C[:, k-1] raises ValueError.
     """
     q = L_M.shape[1]
     choices = estimator if isinstance(estimator, list) else [estimator] * q
@@ -64,43 +92,81 @@ def CVTMLEB(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
             lookback=None, groups=None):
     """Estimate E(Y^a) for each requested exposure with cross-fitted TMLE-B.
 
-    Inputs, estimators (including a list-valued pi_RL), link_function_suite
-    (including a list-valued estimate_eta_0), tolerances and the return
-    options follow TMLEB; see its docstring. The differences are:
+    Inputs and options follow TMLEB, including a list-valued pi_RL estimator and
+    a list-valued estimate_eta_0. Each nuisance (pi_A, pi_RA, the q pi_RLk,
+    eta_1 and each backward regression) is fitted once per training set, K
+    times in all (observation models may be AlwaysObserved in a fold), and
+    enters targeting and inference through held-out predictions; training-row
+    predictions only build the next stage's pseudo-outcomes. Backward stage k-1
+    for fold v is fitted on fold v's training rows in C_k (train & C[:, k]), to
+    fold v's own targeted stage-k predictions. Step 3 and each backward
+    targeting step solve one pooled fluctuation per target over the eligible
+    rows of all folds; the estimate is the mean of the held-out T_0
+    predictions. The influence function and SE use each row's fold-specific
+    nuisances (influence_functions.influence_cross_fitted). With q = 1 this is
+    the same algorithm as CVTMLEA.
 
-    folds: the number of folds K (default 5), an array of n fold labels, or
-        a scikit-learn splitter. With an integer, folds are stratified on
-        observed A and on the cumulative observation pattern, using random_state.
-        A scikit-learn splitter also works, e.g. StratifiedKFold(5,
-        shuffle=True, random_state=0), which stratifies on the same strata,
-        or GroupKFold(5) with groups (one cluster label per row) to keep
-        clusters together. The standard errors still treat rows as independent.
-    groups: cluster labels passed to a splitter's split, as GroupKFold needs.
-    lookback: one integer per L_M column (default all 1, TMLE-B's sequence).
-        Stage k normally predicts from columns 1, ..., k-1; lookback[k] = 2
-        stops one column earlier, at k-2, and so on. It applies to both the
-        pi_RL model and the backward regression of that stage. For example,
-        [1, 1, 1, 2] gives 0, 1, 2, 2 columns: columns 3 and 4 behave as one
-        batch given columns 1 and 2. [1, 2, ..., q] treats all columns as one
-        batch. Entry k must be in 1, ..., k and may exceed the previous entry
-        by at most 1. Each stage still has its own pi_RL model and targeting
-        step. The reduced models need P(C_k = 1 | C_(k-1) = 1, all confounders)
-        to depend only on L_O and the columns kept; otherwise the estimate can
-        be biased. TMLE-B's other assumptions still apply.
-    Every nuisance (pi_A, pi_RA, the q pi_RLk, eta_1 and each backward
-    regression) is fitted K times, once per training set, and enters
-    targeting and inference through held-out predictions (training-row
-    predictions only build the next stage's pseudo-outcomes). Backward stage k-1 for fold v is fitted to fold
-    v's own targeted stage-k predictions on its training rows. Step 3 and
-    each backward targeting step solve one pooled fluctuation per target
-    over the eligible rows of all folds; the estimate is the mean of held-out T_0.
-    With q = 1 this is the same algorithm as CVTMLEA.
+    Keyword arguments:
+    Y -- (n,) outcome, fully observed and finite.
+    A -- (n,) exposure, np.nan where missing.
+    L_O -- (n, p) fully observed confounders; one confounder may be (n,).
+    L_M -- (n, q) partially missing confounders, np.nan where missing; the
+        column order is the stage order. One confounder may be (n,).
+    a -- (J,) distinct target exposure values. Results follow this order.
+    folds -- the number of folds K; an array of n fold labels; or a
+        scikit-learn splitter, whose test sets must cover every row exactly once
+        with each training set the rest of the rows. With an integer, folds are
+        stratified on observed A and on the cumulative observation pattern, using
+        random_state. A splitter such as StratifiedKFold(5, shuffle=True,
+        random_state=0) stratifies on the same strata; GroupKFold(5) with
+        groups keeps clusters together, though the standard errors still treat
+        rows as independent. Every training set needs complete cases with each
+        target in a (default 5).
+    random_state -- seed or numpy Generator for the stratified fold assignment,
+        used only when folds is an integer (default None).
+    estimators -- as in TMLEB; each fold fits its own copies (default None).
+    link_function_suite -- as in TMLEB (default None).
+    tolerance -- as in TMLEB (default None).
+    return_intermediates -- as in TMLEB (default False).
+    residual_tolerance -- as in TMLEB (default 1e-8).
+    return_inference -- as in TMLEB (default False).
+    ci_level -- as in TMLEB (default 0.95).
+    lookback -- one integer per L_M column; None means all 1, TMLE-B's full
+        sequence. Entry lookback[k-1] sets the stage k pi_RL model and the
+        stage k-1 backward regression to use the first k - lookback[k-1] L_M
+        columns: 1 uses columns 1, ..., k-1, 2 stops one column earlier, and so
+        on. For example, [1, 1, 1, 2] gives 0, 1, 2, 2 columns: columns 3 and 4
+        behave as one batch given columns 1 and 2. [1, 2, ..., q] treats all
+        columns as one batch. Entry k (1-based) must be in 1, ..., k and may
+        exceed the previous entry by at most 1. Each stage still has its own
+        pi_RL model and targeting step. The reduced models need
+        P(C_k = 1 | C_(k-1) = 1, all confounders) to depend only on L_O and the
+        columns kept; otherwise the estimate can be biased. TMLE-B's other
+        assumptions still apply (default None).
+    groups -- (n,) cluster labels passed to a splitter's split, as GroupKFold
+        needs; allowed only when folds is a splitter (default None).
 
-    With return_intermediates=True, columns_per_stage lists how many L_M
-    columns each stage predicts from, models and eta_1 are lists of K per-fold
-    fits, eta_backward[r] is a list of K lists (one model per target), and
-    folds holds the fold labels. Prediction arrays are held-out predictions;
-    T_initial[r] and T_updated[r] are filled on C_r.
+    Returns:
+    estimates -- by default, a (J,) array in the order of a, the mean of the
+        held-out targeted T_0 predictions.
+    With return_inference=True, a dictionary with estimates, se, ci_lower,
+        ci_upper, ci_level, influence and a, as in TMLEB.
+    With return_intermediates=True, a dictionary with TMLEB's keys plus
+        folds: the (n,) fold labels;
+        columns_per_stage: list of q counts; entry k-1 is the number of L_M
+            columns used by the stage k pi_RL model and the stage k-1 backward
+            regression (m[:-1]).
+        The values that differ from TMLEB are
+        models: list of K per-fold dictionaries of fitted pi models;
+        eta_1: list of K per-fold outcome models;
+        eta_backward: dictionary from stage r = 0, ..., q-1 to a list of K
+            lists, each with one model per target;
+        T_initial, T_updated: dictionaries from stage r = 0, ..., q to (n, J)
+            held-out predictions, both filled on C_r and NaN elsewhere (unlike
+            TMLEB's initial predictions), so both stage 0 arrays are filled for
+            every subject;
+        epsilon_q and nu_backward (stages r = 0, ..., q-1): pooled
+            fluctuations.
     """
     Y = np.asarray(Y, dtype=float)
     A = np.asarray(A, dtype=float)
