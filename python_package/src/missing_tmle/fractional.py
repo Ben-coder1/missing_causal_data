@@ -21,27 +21,48 @@ from sklearn.utils.validation import check_is_fitted, has_fit_parameter
 class FractionalClassifierRegressor(RegressorMixin, BaseEstimator):
     """Regress a response in [0, 1] with a classifier that accepts sample_weight.
 
-    classifier: a scikit-learn classifier, or a Pipeline ending in one, whose
-        fit accepts sample_weight. Defaults to unpenalized logistic regression,
-        which reproduces the package's default logistic GLM.
-    predict(X) returns the predicted probability of class 1, i.e. the mean.
-
-    Use it for the outcome or backward regressions, e.g.
+    predict(X) returns the predicted probability of class 1, which is the
+    fitted mean. Use it for the outcome or backward regressions, e.g.
         suite = dict(LOGISTIC_LINK_FUNCTION_SUITE,
                      regression=FractionalClassifierRegressor(MLPClassifier()))
 
-    Caveats: the fit matches the binomial likelihood only for classifiers
-    that minimize weighted log loss (logistic regression, MLPClassifier with
+    Caveats: the fit matches the binomial likelihood only for classifiers that
+    minimize weighted log loss (logistic regression, MLPClassifier with
     scikit-learn 1.7 or later, HistGradientBoostingClassifier). A classifier's
     own internal cross-validation or early stopping can put a row's two copies
-    in different splits. Trees and forests can predict exactly 0 or 1, which
-    the logit link rejects.
+    in different splits. Trees and forests can predict exactly 0 or 1, which the
+    logit link rejects.
+
+    Keyword arguments:
+    classifier -- a scikit-learn classifier, or a Pipeline ending in one, whose
+        fit accepts sample_weight and which has predict_proba and, once fitted,
+        classes_ including 1. None uses unpenalized logistic regression, which
+        reproduces the package's default logistic GLM (default None).
+
+    Returns:
+    regressor -- an unfitted wrapper; fit and predict follow the scikit-learn
+        regressor interface.
     """
 
     def __init__(self, classifier=None):
         self.classifier = classifier
 
     def fit(self, X, y, sample_weight=None):
+        """Fit the classifier to each row as class 1 with weight y and class 0 with weight 1 - y.
+
+        Copies with zero weight are dropped. The classifier passed at
+        construction is cloned and the clone is fitted.
+
+        Keyword arguments:
+        X -- (n, d) predictors.
+        y -- (n,) finite responses in [0, 1]. Both sum(sample_weight * y) and
+            sum(sample_weight * (1 - y)) must be positive.
+        sample_weight -- (n,) finite nonnegative row weights, multiplying both
+            copies of each row; None gives every row weight 1 (default None).
+
+        Returns:
+        self -- with classifier_ (the fitted classifier) and n_features_in_ set.
+        """
         y = np.asarray(y, dtype=float)
         if y.ndim != 1:
             raise ValueError('y must be one-dimensional.')
@@ -67,13 +88,32 @@ class FractionalClassifierRegressor(RegressorMixin, BaseEstimator):
         return self
 
     def predict(self, X):
+        """Predict the fitted mean, the classifier's probability of class 1.
+
+        Keyword arguments:
+        X -- (n_rows, d) predictors laid out as in fit.
+
+        Returns:
+        mean -- (n_rows,) predictions in [0, 1].
+        """
         check_is_fitted(self, 'classifier_')
         column = np.flatnonzero(self.classifier_.classes_ == 1)[0]
         return self.classifier_.predict_proba(X)[:, column]
 
 
 def _sample_weight_argument(model, weights):
-    """Pass sample_weight to a classifier, or to the last step of a Pipeline."""
+    """Build the keyword argument that passes sample weights to a classifier's fit.
+
+    Keyword arguments:
+    model -- a classifier, or a Pipeline whose last step is one.
+    weights -- 1D array of sample weights, one per stacked row.
+
+    Returns:
+    fit_kwargs -- {'sample_weight': weights} for a classifier, or
+        {'<last step name>__sample_weight': weights} for a Pipeline. Raises
+        TypeError when the classifier (or last step) does not accept
+        sample_weight.
+    """
     if isinstance(model, Pipeline):
         name, last = model.steps[-1]
         if not has_fit_parameter(last, 'sample_weight'):
