@@ -272,6 +272,34 @@ class FirstTargetingTests(unittest.TestCase):
         self.assertEqual(single.shape, (1,))
         np.testing.assert_allclose(single, estimates[:1])
 
+    def test_pi_RL_regresses_all_confounders_observed_on_L_O_for_everyone(self):
+        # With q = 2 columns missing separately, R_L must mean "every L_M
+        # column observed": a row missing only L_M2 counts as R_L = 0. The
+        # model is fitted on all n rows, including rows with A missing, with
+        # L_O as the only features.
+        rng = np.random.default_rng(17)
+        n = 800
+        L_O = rng.normal(size=(n, 2))
+        L_M = rng.normal(size=(n, 2))
+        A = rng.binomial(1, .5, n).astype(float)
+        Y = rng.binomial(1, expit(-.3 + .5 * A + .4 * L_O[:, 0]), n).astype(float)
+        L_M[rng.random(n) < expit(-1.5 + L_O[:, 0]), 0] = np.nan
+        L_M[rng.random(n) < expit(-1.0 - L_O[:, 1]), 1] = np.nan
+        # Missing exposures related to L_O, so a fit restricted to observed
+        # exposures would give a different model.
+        A[rng.random(n) < expit(-1.0 + 1.5 * L_O[:, 0])] = np.nan
+        R_L = ~np.isnan(L_M).any(axis=1)
+        only_second_missing = ~np.isnan(L_M[:, 0]) & np.isnan(L_M[:, 1])
+        self.assertTrue(only_second_missing.any())
+        self.assertFalse(R_L[only_second_missing].any())
+
+        result = tmle.TMLEA(Y, A, L_O, L_M, [0, 1], return_intermediates=True)
+        fitted = result['models']['pi_RL']
+        reference = LogisticRegression(C=np.inf, solver='lbfgs', max_iter=2000).fit(L_O, R_L)
+        self.assertEqual(fitted.n_features_in_, L_O.shape[1])
+        np.testing.assert_allclose(fitted.predict_proba(L_O), reference.predict_proba(L_O),
+                                   rtol=1e-6, atol=1e-8)
+
 
 if __name__ == '__main__':
     unittest.main()
