@@ -19,6 +19,7 @@ from missing_tmle.probability_helpers import predict_class_probability  # noqa: 
 
 from missing_tmle.tmle_a import TMLEA  # noqa: E402
 from missing_tmle.tmle_b import TMLEB  # noqa: E402
+from missing_tmle.link_function_suites import LOGISTIC_LINK_FUNCTION_SUITE  # noqa: E402
 
 
 def simulate(n, seed, q=2, joint=False, missing=True):
@@ -40,6 +41,59 @@ def simulate(n, seed, q=2, joint=False, missing=True):
         R_A = rng.random(n) < expit(1.5 + .3 * L_full[:, 0])
         A[~R_A] = np.nan
     return Y, A, L_O, L_M
+
+
+# Worked examples: 8 subjects with fixed nuisance models, so every fluctuation,
+# targeted prediction, influence-function value and SE is derived by hand and
+# written in as a literal. L_O is a single column of subject ids 1-8; the fixed
+# regressions look up their prediction by that id. Every weight within a
+# targeting step is equal. Where the initial prediction is also equal on the
+# fitting rows, a logistic fluctuation moves it to the mean of the response:
+# epsilon = logit(mean) - logit(initial), and other rows' odds are multiplied
+# by exp(epsilon). TMLE-B's stage 2 -> 1 step instead starts from unequal
+# predictions whose mean already equals that of T_2*, so its nu is 0.
+class ConstantProbability:
+    """Pi model whose probability of the larger class label (1 or True) is always p."""
+
+    def __init__(self, p):
+        self.p = p
+
+    def fit(self, X, y):
+        self.classes_ = np.unique(y)
+        return self
+
+    def predict_proba(self, X):
+        return np.column_stack((np.full(len(X), 1 - self.p), np.full(len(X), self.p)))
+
+
+class Constant:
+    """Regression that predicts the same mean for every row."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def fit(self, X, y):
+        return self
+
+    def predict(self, X):
+        return np.full(len(X), self.value)
+
+
+class LookUp:
+    """Regression that predicts a fixed mean per subject, keyed by the id in X[:, column]."""
+
+    def __init__(self, values, column):
+        self.values, self.column = values, column
+
+    def fit(self, X, y):
+        return self
+
+    def predict(self, X):
+        return np.array([self.values[int(i)] for i in X[:, self.column]])
+
+
+IDS = np.arange(1, 9, dtype=float)
+NAN = np.nan
 
 
 class InfluenceFunctionTests(unittest.TestCase):
@@ -128,6 +182,95 @@ class InfluenceFunctionTests(unittest.TestCase):
     def test_invalid_ci_level(self):
         with self.assertRaises(ValueError):
             wald_inference(np.zeros(1), np.zeros((5, 1)), ci_level=1.5)
+
+    def test_tmle_a_worked_example_by_hand(self):
+        #            id:  1  2  3  4  5    6    7    8
+        Y = np.array([1, 1, 1, 0, 0, 1, 1, 0], dtype=float)
+        A = np.array([1, 1, 1, 1, 0, NAN, 1, NAN])
+        L_M = np.array([0, 0, 0, 0, 0, 0, NAN, NAN])
+        # R_L = ids 1-6; complete cases R = ids 1-5; targeting rows (R, A=1) = ids 1-4.
+        suite = dict(LOGISTIC_LINK_FUNCTION_SUITE,
+                     # eta_1 sees X = [1, A, L_O, L_M]; the id is column 2.
+                     estimate_eta_1=LookUp({1: .5, 2: .5, 3: .5, 4: .5, 5: .25, 6: .1}, column=2),
+                     estimate_eta_0=Constant(.5))
+        estimators = {'pi_A': ConstantProbability(.5), 'pi_RA': ConstantProbability(.8),
+                      'pi_RL': ConstantProbability(.5)}
+        out = TMLEA(Y, A, IDS, L_M, [1], estimators=estimators,
+                    link_function_suite=suite, return_intermediates=True)
+
+        # Step 3: ids 1-4 have T_1 = 0.5 and equal weight 1/(0.5*0.8*0.5) = 5;
+        # their Y mean is 3/4, so T_1* = 0.75 and epsilon_1 = logit(3/4) = log 3.
+        # Odds times 3 elsewhere on R_L: id 5, 0.25 -> 0.5; id 6, 0.1 -> 0.25.
+        np.testing.assert_allclose(out['epsilon_1'], [np.log(3)], atol=1e-7)
+        np.testing.assert_allclose(out['T_1_updated'][:, 0],
+                                   [.75, .75, .75, .75, .5, .25, NAN, NAN], atol=1e-7)
+
+        # Steps 4-5: T_0 = 0.5 on ids 1-6, equal weight 1/0.5 = 2; the mean of T_1*
+        # there is (4*0.75 + 0.5 + 0.25)/6 = 5/8, so epsilon_0 = log(5/3) and
+        # T_0* = 5/8 for all 8 subjects. Step 6: psi = 5/8.
+        np.testing.assert_allclose(out['epsilon_0'], [np.log(5 / 3)], atol=1e-7)
+        np.testing.assert_allclose(out['T_0_updated'][:, 0], np.full(8, 5 / 8), atol=1e-7)
+        np.testing.assert_allclose(out['estimates'], [5 / 8], atol=1e-7)
+
+        # Eq. 3: D = 5 (Y - T_1*) on ids 1-4 + 2 (T_1* - T_0*) on ids 1-6 + (T_0* - psi).
+        #   ids 1-3: 5(0.25) + 2(0.125) = 1.5      id 4: 5(-0.75) + 2(0.125) = -3.5
+        #   id 5: 2(0.5 - 0.625) = -0.25           id 6: 2(0.25 - 0.625) = -0.75
+        #   ids 7-8: 0
+        D = np.array([1.5, 1.5, 1.5, -3.5, -.25, -.75, 0, 0])
+        np.testing.assert_allclose(out['influence'][:, 0], D, atol=1e-6)
+        # Mean 0, sum of squares 19.625 = 157/8, se^2 = (157/8)/7/8 = 157/448.
+        np.testing.assert_allclose(out['se'], [np.sqrt(157 / 448)], atol=1e-7)
+
+    def test_tmle_b_worked_example_by_hand(self):
+        #            id:  1  2  3  4  5    6    7    8
+        Y = np.array([1, 1, 1, 0, 0, 1, 1, 0], dtype=float)
+        A = np.array([1, 1, 1, 1, 0, NAN, 1, 0])
+        L_M = np.array([[0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, NAN], [NAN, NAN]])
+        # C_1 = ids 1-7, C_2 = ids 1-6; complete cases = ids 1-5; targeting rows = ids 1-4.
+        suite = dict(LOGISTIC_LINK_FUNCTION_SUITE,
+                     # eta_1 sees X = [1, A, L_O, L_M1, L_M2]; the id is column 2.
+                     estimate_eta_1=LookUp({1: .5, 2: .5, 3: .5, 4: .5, 5: .25, 6: .1}, column=2),
+                     # Stage 1 regression sees [1, L_O]; stage 2 sees [1, L_O, L_M1].
+                     estimate_eta_0=[Constant(.5),
+                                     LookUp({1: .75, 2: .75, 3: .5, 4: .5, 5: .75, 6: .5, 7: .25},
+                                            column=1)])
+        estimators = {'pi_A': ConstantProbability(.5), 'pi_RA': ConstantProbability(.5),
+                      'pi_RL': [ConstantProbability(.8), ConstantProbability(.5)]}
+        out = TMLEB(Y, A, IDS, L_M, [1], estimators=estimators,
+                    link_function_suite=suite, return_intermediates=True)
+
+        # Step 3: weight 1/(0.5*0.5*0.8*0.5) = 10 on ids 1-4, all with T_2 = 0.5 and
+        # Y mean 3/4, so epsilon = log 3 and T_2* = (0.75, 0.75, 0.75, 0.75, 0.5, 0.25)
+        # on ids 1-6, exactly as in TMLE-A.
+        np.testing.assert_allclose(out['epsilon_q'], [np.log(3)], atol=1e-7)
+        np.testing.assert_allclose(out['T_updated'][2][:, 0],
+                                   [.75, .75, .75, .75, .5, .25, NAN, NAN], atol=1e-7)
+
+        # Stage 2 -> 1: on ids 1-6 the initial T_1 (.75, .75, .5, .5, .75, .5) already
+        # has the same mean as T_2* (3.75/6) under the equal weight 1/(0.8*0.5), so
+        # nu_1 = 0 and T_1* is the initial T_1, also on id 7 (0.25).
+        np.testing.assert_allclose(out['nu_backward'][1], [0], atol=1e-7)
+        np.testing.assert_allclose(out['T_updated'][1][:, 0],
+                                   [.75, .75, .5, .5, .75, .5, .25, NAN], atol=1e-7)
+
+        # Stage 1 -> 0: T_0 = 0.5 on ids 1-7 with equal weight 1/0.8; the mean of T_1*
+        # there is 4/7, so nu_0 = logit(4/7) = log(4/3) and T_0* = psi = 4/7 for everyone.
+        np.testing.assert_allclose(out['nu_backward'][0], [np.log(4 / 3)], atol=1e-7)
+        np.testing.assert_allclose(out['T_updated'][0][:, 0], np.full(8, 4 / 7), atol=1e-7)
+        np.testing.assert_allclose(out['estimates'], [4 / 7], atol=1e-7)
+
+        # Eq. 5: D = (T_0* - psi) + 1.25 (T_1* - T_0*) on C_1 + 2.5 (T_2* - T_1*) on C_2
+        #          + 10 (Y - T_2*) on ids 1-4. In units of 1/112:
+        #   ids 1-2: 1.25(0.75 - 4/7) = 25/112, + 0, + 2.5 = 280/112 -> 305
+        #   id 3:    1.25(0.5 - 4/7) = -10/112, + 2.5(0.25), + 2.5 -> -10 + 70 + 280 = 340
+        #   id 4:    -10/112, + 2.5(0.25), + 10(-0.75) -> -10 + 70 - 840 = -780
+        #   id 5:    25/112, + 2.5(-0.25) -> 25 - 70 = -45
+        #   id 6:    -10/112, + 2.5(-0.25) -> -10 - 70 = -80
+        #   id 7:    1.25(0.25 - 4/7) = -45/112        id 8: 0
+        D = np.array([305, 305, 340, -780, -45, -80, -45, 0]) / 112
+        np.testing.assert_allclose(out['influence'][:, 0], D, atol=1e-6)
+        # Mean 0, sum of squares 920500/112^2, se^2 = 920500/(12544*7*8) = 230125/175616.
+        np.testing.assert_allclose(out['se'], [np.sqrt(230125 / 175616)], atol=1e-7)
 
     @unittest.skipUnless(os.environ.get('RUN_SLOW'), 'set RUN_SLOW=1 for Monte Carlo checks')
     def test_se_matches_monte_carlo_sd(self):
