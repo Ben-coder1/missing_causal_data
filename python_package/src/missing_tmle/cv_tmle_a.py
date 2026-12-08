@@ -17,30 +17,59 @@ def CVTMLEA(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
             groups=None):
     """Estimate E(Y^a) for each requested exposure with cross-fitted TMLE-A.
 
-    Inputs, estimators, link_function_suite, tolerances and the return
-    options follow TMLEA; see its docstring. The differences are:
+    Inputs and options follow TMLEA. Each nuisance (pi_A, pi_RA, pi_RL, eta_1
+    and one eta_0 per target) is fitted once per training set, K times in all
+    (pi_RA and pi_RL may be AlwaysObserved in a fold), and enters targeting and
+    inference through held-out predictions. eta_0 for fold v is fitted to fold
+    v's own targeted outcome predictions on its training rows. Steps 3 and 5
+    each solve one pooled epsilon per target over the eligible rows of all
+    folds, and the estimate is the mean of the held-out T_0 predictions. The
+    influence function and SE use each row's fold-specific nuisances
+    (influence_functions.influence_cross_fitted).
 
-    folds: the number of folds K (default 5), an array of n fold labels, or
-        a scikit-learn splitter. With an integer, folds are stratified on
-        observed A and on the observation pattern (R_A, R_L), using random_state.
-        A scikit-learn splitter also works, e.g. StratifiedKFold(5,
-        shuffle=True, random_state=0), which stratifies on the same strata,
-        or GroupKFold(5) with groups (one cluster label per row) to keep
-        clusters together. The standard errors still treat rows as independent.
-    groups: cluster labels passed to a splitter's split, as GroupKFold needs.
-    Every nuisance (pi_A, pi_RA, pi_RL, eta_1 and eta_0) is fitted K times,
-    once per training set, and enters targeting and inference through held-out
-    predictions. eta_0
-    for fold v is fitted to fold v's own targeted outcome predictions on its
-    training rows. Steps 3 and 5 each solve one pooled epsilon per target
-    over the eligible rows of all folds, and the estimate is the mean of the held-out
-    T_0 predictions. The influence function and SE use each row's
-    fold-specific nuisances (influence_functions.influence_cross_fitted).
+    Keyword arguments:
+    Y -- (n,) outcome, fully observed and finite.
+    A -- (n,) exposure, np.nan where missing.
+    L_O -- (n, p) fully observed confounders; one confounder may be (n,).
+    L_M -- (n, q) partially missing confounders, np.nan where missing; one
+        confounder may be (n,).
+    a -- (J,) distinct target exposure values. Results follow this order.
+    folds -- the number of folds K; an array of n fold labels; or a
+        scikit-learn splitter, whose test sets must cover every row exactly once
+        with each training set the rest of the rows. With an integer, folds are
+        stratified on observed A and on the observation pattern (R_A, R_L), using
+        random_state. A splitter such as StratifiedKFold(5, shuffle=True,
+        random_state=0) stratifies on the same strata; GroupKFold(5) with
+        groups keeps clusters together, though the standard errors still treat
+        rows as independent. Every training set needs complete cases with each
+        target in a (default 5).
+    random_state -- seed or numpy Generator for the stratified fold assignment,
+        used only when folds is an integer (default None).
+    estimators -- as in TMLEA; each fold fits its own copies (default None).
+    link_function_suite -- as in TMLEA (default None).
+    tolerance -- as in TMLEA (default None).
+    return_intermediates -- as in TMLEA (default False).
+    residual_tolerance -- as in TMLEA (default 1e-8).
+    return_inference -- as in TMLEA (default False).
+    ci_level -- as in TMLEA (default 0.95).
+    groups -- (n,) cluster labels passed to a splitter's split, as GroupKFold
+        needs; allowed only when folds is a splitter (default None).
 
-    With return_intermediates=True, models and eta_1 are lists of K per-fold
-    fits, eta_0 is a list of K lists (one model per target), and folds holds
-    the fold labels. Prediction arrays are held-out predictions; T_0_initial
-    and T_0_updated are filled for every subject.
+    Returns:
+    estimates -- by default, a (J,) array in the order of a, the mean of the
+        held-out targeted T_0 predictions.
+    With return_inference=True, a dictionary with estimates, se, ci_lower,
+        ci_upper, ci_level, influence and a, as in TMLEA.
+    With return_intermediates=True, a dictionary with TMLEA's keys plus folds,
+        the (n,) fold labels. The values that differ from TMLEA are
+        models: list of K per-fold dictionaries of fitted pi models;
+        eta_1: list of K per-fold outcome models;
+        eta_0: list of K lists, each with one model per target;
+        T_1_initial, T_1_updated: (n, J) held-out predictions, filled on R_L
+            and NaN elsewhere;
+        T_0_initial, T_0_updated: (n, J) held-out predictions, filled for every
+            subject;
+        epsilon_1, epsilon_0: (J,) pooled fluctuations.
     """
     Y = np.asarray(Y, dtype=float)
     A = np.asarray(A, dtype=float)
