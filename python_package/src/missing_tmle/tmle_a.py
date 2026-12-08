@@ -15,14 +15,44 @@ from .influence_functions import influence_tmle_a, wald_inference
 
 
 def fit_pi_RL(R_L, L_O, estimator):
-    """Fit P(R_L = 1 | L_O) on all subjects."""
+    """Fit the confounder-observation model pi_RL, P(R_L = 1 | L_O), on all subjects.
+
+    If every subject is observed, AlwaysObserved is returned instead and no
+    model is fitted. CVTMLEB reuses this function for each of its stages, with
+    other indicators and predictors.
+
+    Keyword arguments:
+    R_L -- (n,) boolean mask of rows with every L_M column observed (the
+        response).
+    L_O -- (n, p) fully observed confounders (the predictors).
+    estimator -- registered name or model object with fit and predict_proba.
+
+    Returns:
+    pi_RL -- model fitted to boolean observation labels (or AlwaysObserved),
+        predicting from L_O; predict_class_probability finds class True by
+        label.
+    """
     if R_L.all():
         return AlwaysObserved()
     return fit_probability_model(make_estimator(estimator), L_O, R_L, 'pi_RL')
 
 
 def fit_eta_0(T_1_updated, L_O, R_L, a, link_function_suite):
-    """Regress updated T_1 on [1, L_O] among R_L == 1, once per target."""
+    """Step 4: regress the updated T_1 on [1, L_O] among rows with R_L = 1, once per target.
+
+    Keyword arguments:
+    T_1_updated -- (n, J) targeted step 3 predictions, filled where R_L is True.
+    L_O -- (n, p) fully observed confounders.
+    R_L -- (n,) boolean mask of rows with every L_M column observed; the
+        fitting sample.
+    a -- (J,) target exposure values; only their number is used.
+    link_function_suite -- resolved link function suite; its estimate_eta_0
+        fitting function (X, y) is called.
+
+    Returns:
+    eta_0 -- list of J fitted models, one per target in the order of a, each
+        predicting E(T_1_updated | L_O, R_L = 1) from [1, L_O].
+    """
     X = np.column_stack((np.ones(R_L.sum()), L_O[R_L]))
     eta_0 = []
     for j, a_value in enumerate(a):
@@ -32,7 +62,17 @@ def fit_eta_0(T_1_updated, L_O, R_L, a, link_function_suite):
 
 
 def predict_T_0_initial(eta_0, L_O, R_L):
-    """Step 4 predictions on its fitting sample; columns follow target order."""
+    """Step 4: predict from each eta_0 model on its fitting sample.
+
+    Keyword arguments:
+    eta_0 -- list of J fitted models from fit_eta_0.
+    L_O -- (n, p) fully observed confounders.
+    R_L -- (n,) boolean mask of rows with every L_M column observed.
+
+    Returns:
+    T_0_initial -- (n, J) initial stage 0 predictions; column j comes from
+        eta_0[j], filled on the R_L rows and NaN elsewhere.
+    """
     X = np.column_stack((np.ones(R_L.sum()), L_O[R_L]))
     T_0_initial = np.full((len(L_O), len(eta_0)), np.nan)
     for j, model in enumerate(eta_0):
@@ -42,7 +82,36 @@ def predict_T_0_initial(eta_0, L_O, R_L):
 
 def target_T_1(Y, A, L, L_O, R, R_L, a, models, T_1_initial,
                link_function_suite, tolerance=None, residual_tolerance=1e-8):
-    """Estimate one epsilon per target and update predictions where R_L == 1."""
+    """Step 3: solve one fluctuation per target and update T_1 where R_L = 1.
+
+    For target a_j the fluctuation is fitted on complete cases with A = a_j,
+    with offset g(T_1_initial) and weight 1 / (pi_A pi_RA pi_RL). It then
+    updates every row with observed confounders, even if A is missing or
+    differs from a_j; rows with missing confounders remain NaN.
+
+    Keyword arguments:
+    Y -- (n,) outcome.
+    A -- (n,) exposure, np.nan where missing.
+    L -- (n, p+q) all confounders [L_O, L_M].
+    L_O -- (n, p) fully observed confounders, the predictors of pi_RL.
+    R -- (n,) boolean complete-case mask: A and every confounder observed.
+    R_L -- (n,) boolean mask of rows with every L_M column observed.
+    a -- (J,) target exposure values.
+    models -- fitted pi models with keys pi_A, pi_RA and pi_RL.
+    T_1_initial -- (n, J) initial predictions from predict_T_1_initial,
+        filled on R_L.
+    link_function_suite -- resolved link function suite; uses g, g_inverse and
+        estimate_epsilon.
+    tolerance -- absolute tolerance on each epsilon, passed to the solver;
+        None lets the built-in solvers use 1e-8 (default None).
+    residual_tolerance -- bound on each weighted-mean equation error
+        (default 1e-8).
+
+    Returns:
+    epsilon_1 -- (J,) fluctuation for each target, in the order of a.
+    T_1_updated -- (n, J) targeted predictions, filled on R_L and NaN elsewhere.
+    diagnostics -- list of J dictionaries from check_epsilon_solution.
+    """
     epsilon_1 = np.empty(len(a))
     T_1_updated = np.full_like(T_1_initial, np.nan)
     diagnostics = []
@@ -92,7 +161,32 @@ def target_T_1(Y, A, L, L_O, R, R_L, a, models, T_1_initial,
 
 def target_T_0(T_1_updated, T_0_initial, eta_0, L_O, R_L, models,
                link_function_suite, tolerance=None, residual_tolerance=1e-8):
-    """Fit epsilon_0 on R_L == 1, then update T_0 for all subjects."""
+    """Step 5: solve one fluctuation per target on R_L = 1, then update T_0 for all subjects.
+
+    The fluctuation is fitted on rows with observed confounders, with the
+    updated T_1 as the response, offset g(T_0_initial) and weight 1 / pi_RL.
+    Because L_O is fully observed, eta_0 is then evaluated and updated for every
+    subject, including those whose L_M is missing.
+
+    Keyword arguments:
+    T_1_updated -- (n, J) targeted step 3 predictions, filled on R_L.
+    T_0_initial -- (n, J) initial stage 0 predictions, filled on R_L.
+    eta_0 -- list of J fitted step 4 models, one per target.
+    L_O -- (n, p) fully observed confounders.
+    R_L -- (n,) boolean mask of rows with every L_M column observed.
+    models -- fitted pi models; pi_RL is used.
+    link_function_suite -- resolved link function suite; uses g, g_inverse and
+        estimate_epsilon.
+    tolerance -- absolute tolerance on each epsilon, passed to the solver;
+        None lets the built-in solvers use 1e-8 (default None).
+    residual_tolerance -- bound on each weighted-mean equation error
+        (default 1e-8).
+
+    Returns:
+    epsilon_0 -- (J,) fluctuation for each target column.
+    T_0_updated -- (n, J) targeted final predictions for every subject.
+    diagnostics -- list of J dictionaries from check_epsilon_solution.
+    """
     weights = 1 / predict_class_probability(models['pi_RL'], L_O[R_L], True)
     X_all = np.column_stack((np.ones(len(L_O)), L_O))
     epsilon_0 = np.empty(len(eta_0))
@@ -132,70 +226,93 @@ def target_T_0(T_1_updated, T_0_initial, eta_0, L_O, R_L, models,
 def TMLEA(Y, A, L_O, L_M, a, estimators=None, link_function_suite=None,
           tolerance=None, return_intermediates=False, residual_tolerance=1e-8,
           return_inference=False, ci_level=0.95):
-    """Estimate E(Y^a) for each requested exposure using Algorithm 1.
+    """Estimate E(Y^a) for each requested exposure with TMLE-A (Algorithm 1).
 
-    Y and A: arrays of shape (n,). L_O and L_M: numeric arrays of shape
-    (n, p) and (n, q); single confounders may also be one-dimensional.
-    Y and L_O must be fully observed. Missing A or L_M entries are np.nan.
-    Categorical confounders must be encoded before calling this function.
+    TMLE-A uses one observation indicator R_L for L_M, True when every L_M
+    column is observed. A may have multiple discrete levels; the exposure model
+    is fitted once across the classes present among complete cases. Missing A or L_M entries are
+    np.nan; categorical confounders must be encoded first. Probabilities are
+    used without clipping: a pi model prediction of 0 (or outside (0, 1]),
+    nonfinite link values, or the absence of a finite targeting solution raise
+    explicit errors, and updated predictions that round to the boundary of the
+    inverse link (expit to 0 or 1, exp to 0) give a warning. Estimator errors, such as a
+    single training class, propagate directly.
 
-    A may have multiple discrete levels. a is an array of requested targets,
-    e.g. np.array([0, 2, 3]); it is preserved for later prediction steps.
-    The exposure distribution is fitted once across all observed classes.
+    The default suite fits a logistic GLM for binary Y and treats numeric A as
+    a linear predictor; nominal exposure encoding or interactions can be
+    supplied through a custom estimator that transforms X consistently. The
+    regressions see X with columns [1, A, L_O, L_M] for eta_1 and [1, L_O] for
+    eta_0, and must handle their columns consistently in fit and predict.
 
-    estimators selects names OR model objects by pi_A, pi_RA, and pi_RL.
-    Objects provide fit/predict_proba and expose classes_ after fitting.
-    Supplied models are copied before fitting; omitted keys use defaults.
-    Models use supplied features without added interactions.
-    link_function_suite is a dictionary containing:
-        g: the link function, mapping outcome means to the link scale.
-        g_inverse: its inverse, mapping back to outcome means.
-        regression: shared fitting function (X, Y), the name 'logistic', or
-            a model object providing fit(X, Y) and predict(X).
-            Returns a fitted model whose predict(X) returns conditional
-            outcome MEANS, not link values. Must support fractional responses
-            for step 4; ordinary classification APIs generally do not.
+    Keyword arguments:
+    Y -- (n,) outcome, fully observed and finite.
+    A -- (n,) exposure, np.nan where missing.
+    L_O -- (n, p) fully observed confounders; one confounder may be (n,).
+    L_M -- (n, q) partially missing confounders, np.nan where missing; one
+        confounder may be (n,).
+    a -- (J,) distinct target exposure values, e.g. np.array([0, 2, 3]); each
+        must occur among complete cases. Results follow this order.
+    estimators -- dictionary with any of the keys pi_A, pi_RA and pi_RL, each a
+        registered name ('logistic', 'multinomial_logistic') or a model object
+        with fit and predict_proba that exposes classes_ after fitting. Models
+        are copied before fitting and use the supplied features without added
+        interactions. Omitted keys use logistic models; None uses all the
+        defaults (default None).
+    link_function_suite -- dictionary with
+        g: the link function, mapping outcome means to the link scale;
+        g_inverse: its inverse, mapping back to outcome means;
+        regression: the shared fitting function (X, y), the name 'logistic', or
+            a model object with fit(X, y) and predict(X). The fitted model's
+            predict(X) must return conditional outcome MEANS, not link values,
+            and it must accept fractional responses for step 4 (ordinary
+            classifiers generally do not);
         estimate_eta_1, estimate_eta_0: optional stage-specific overrides
-            (names, fitting functions, or models) taking precedence over regression.
-        estimate_epsilon: optional numerical function (k, offset, weights,
-            g_inverse, tolerance=None) solving sum(w * g_inverse(offset +
-            epsilon)) = k. The targeting steps construct k internally.
-            Returns a scalar intercept. Defaults
-            to Brent's method for a continuous increasing inverse link.
-    X has columns [intercept, A, L_O, L_M] for eta_1 and [intercept, L_O]
-    for eta_0. Custom estimators must handle their stage's columns consistently
-    during fit and predict, including any transformations.
-    The default suite fits a logistic GLM for binary Y. It treats numeric A
-    as a linear predictor; nominal exposure encoding or interactions can be
-    supplied through a custom estimator that transforms X consistently.
-    Both the default logistic suite and the fallback for a supplied suite
-    without estimate_epsilon use Brent's method. A supplied solver takes
-    precedence; bisection remains available as an explicit choice.
-    tolerance controls the absolute root error in epsilon for the built-in
-    solvers; None uses 1e-8.
-    residual_tolerance (default 1e-8) independently bounds the absolute
-    weighted-mean equation error after every solve, including custom solvers.
-    Failed checks raise an error. With return_intermediates=True,
-    targeting_diagnostics reports the achieved error and both tolerances
-    for each stage and each target (in a order).
-    Probabilities are used internally without clipping. Boundary predictions
-    or the absence of a finite targeting solution raise explicit errors.
+            (names, fitting functions or models) taking precedence over
+            regression;
+        estimate_epsilon: optional solver (k, offset, weights, g_inverse,
+            tolerance=None) returning the scalar epsilon that solves
+            sum(weights * g_inverse(offset + epsilon)) = k; the targeting steps
+            build k. Defaults to Brent's method, which needs a continuous,
+            increasing inverse link; bisection is available as
+            estimate_epsilon_bisection.
+        None uses LOGISTIC_LINK_FUNCTION_SUITE (default None).
+    tolerance -- absolute tolerance on each epsilon, passed to the solver;
+        None lets the built-in solvers use 1e-8 (default None).
+    return_intermediates -- return a dictionary with the fitting state as well
+        as the estimates (default False).
+    residual_tolerance -- bound on the weighted-mean equation error checked
+        after every solve, including custom solvers; failed checks raise an
+        error (default 1e-8).
+    return_inference -- return a dictionary with Wald inference (default
+        False).
+    ci_level -- confidence level of the Wald intervals (default 0.95).
 
-    Returns a one-dimensional array of estimates in the supplied order of a:
-    estimates[j] = mean(T_0_updated[:, j]), averaging over ALL subjects.
-    No probability predictions or fitted models are returned by default.
-    Set return_intermediates=True to inspect the fitting state and estimates.
-    Set return_inference=True to return a dictionary with estimates, se,
-    ci_lower, ci_upper (Wald, at ci_level), ci_level and influence: the
-    (n, len(a)) efficient influence function at the targeted fit (see
-    influence_functions.py), with se = sd(influence) / sqrt(n). Pass it to
-    influence_functions.contrast for differences such as E(Y^1) - E(Y^0).
-    With return_intermediates=True these keys are included as well.
-    T_1_initial has shape (n, len(a)); columns follow a and rows with missing
-    confounders are NaN. T_1_updated has the same shape.
-    T_0_initial also has shape (n, len(a)), with NaN outside R_L == 1.
-    T_0_updated has shape (n, len(a)) and contains predictions for everyone.
-    Estimator errors, such as a single training class, propagate directly.
+    Returns:
+    estimates -- by default, a (J,) array in the order of a, where
+        estimates[j] = mean(T_0_updated[:, j]) over ALL subjects.
+    With return_inference=True, a dictionary instead, with
+        estimates: the (J,) estimates;
+        se: (J,) standard errors, sd(influence) / sqrt(n);
+        ci_lower, ci_upper: (J,) Wald interval limits at ci_level;
+        ci_level: the level used;
+        influence: the (n, J) efficient influence function at the targeted fit
+            (see influence_functions.py); pass the dictionary to contrast for
+            differences such as E(Y^1) - E(Y^0);
+        a: a copy of the targets.
+    With return_intermediates=True, a dictionary with all of those keys and
+        targeting_diagnostics: {'step_3': ..., 'step_5': ...}, each a list of
+            one solver diagnostic per target in the order of a (achieved error
+            and tolerances);
+        models: the fitted pi models pi_A, pi_RA and pi_RL;
+        eta_1: the fitted outcome model;
+        T_1_initial, T_1_updated: (n, J) step 2 and step 3 predictions, NaN on
+            rows with missing confounders;
+        epsilon_1: (J,) step 3 fluctuations;
+        eta_0: list of J step 4 models;
+        T_0_initial: (n, J) step 4 predictions, NaN outside R_L = 1;
+        epsilon_0: (J,) step 5 fluctuations;
+        T_0_updated: (n, J) final predictions for every subject;
+        link_function_suite: a copy of the resolved suite.
     """
     Y = np.asarray(Y, dtype=float)
     A = np.asarray(A, dtype=float)
