@@ -170,7 +170,7 @@ class FamilySpecTests(unittest.TestCase):
         custom = make_learner('spline', params={'n_knots': 8, 'C': .5})
         self.assertEqual((custom.n_knots, custom.degree, custom.C), (8, 3, .5))
 
-    def test_learner_settings_and_old_names(self):
+    def test_learner_settings(self):
         from nuisance import choose_models
         from nuisance.learners import make_learner
         d = SCENARIOS['I'](np.random.default_rng(0), 300)
@@ -179,9 +179,8 @@ class FamilySpecTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             make_learner('logistic_main', params={'C': 1})
         spec_models = choose_models('correct', d.meta)
-        for old in ('parametric', 'spec'):
-            same = choose_models('correct', d.meta, old, 'TMLE')
-            self.assertEqual({k: type(v) for k, v in same.items()}, {k: type(v) for k, v in spec_models.items()})
+        same = choose_models('correct', d.meta, 'spec', 'TMLE')
+        self.assertEqual({k: type(v) for k, v in same.items()}, {k: type(v) for k, v in spec_models.items()})
         spline = choose_models('correct', d.meta, 'spline', 'TMLE', {'spline': {'n_knots': 6}})
         self.assertEqual(spline['pi_A'].n_knots, 6)
         self.assertEqual(spline['probability_bound'], 1e-3)          # ML learners are bounded
@@ -236,34 +235,9 @@ class FamilySpecTests(unittest.TestCase):
         self.assertTrue(np.allclose(make_learner(Plain()).fit(X, y).predict_proba(X)[:, 1], .5))
         pipe = make_learner(make_pipeline(StandardScaler(), LogisticRegression()), seed=7)
         self.assertEqual(pipe.get_params()['logisticregression__random_state'], 7)
-        for reserved in ('spec', 'parametric', 'spline'):
+        for reserved in ('spec', 'spline'):
             with self.assertRaises(ValueError):
                 learner_name((reserved, Plain()))
-
-    def test_old_settings_and_rows_still_resume(self):
-        import csv
-        import json
-        import tempfile
-        import run_study
-        MLP_PARAMS = {'hidden_layer_sizes': [32, 16], 'alpha': 1e-3}     # as in earlier results
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp)
-            old = {'learners': ['parametric', 'mlp'], 'mlp_params': dict(MLP_PARAMS, hidden_layer_sizes=[8])}
-            (out / 'settings.json').write_text(json.dumps(old))
-            (out / 'raw.csv').write_text('x\n')
-            run_study.check_settings(out, {'learners': ['spec', 'mlp'], 'learner_settings': {
-                'spec': None, 'mlp': dict(MLP_PARAMS, hidden_layer_sizes=[8])}})
-            with self.assertRaises(SystemExit):
-                run_study.check_settings(out, {'learners': ['spec', 'mlp'], 'learner_settings': {
-                    'spec': None, 'mlp': MLP_PARAMS}})
-            row = dict.fromkeys(run_study.FIELDS, '')
-            row.update(scenario='I', rep=0, spec='correct', method='IPW', learner='parametric')
-            with open(out / 'raw.csv', 'w', newline='') as handle:
-                writer = csv.DictWriter(handle, fieldnames=run_study.FIELDS)
-                writer.writeheader()
-                writer.writerow(row)
-            self.assertEqual(run_study.completed_datasets(out / 'raw.csv', [('correct', 'IPW', 'spec')]),
-                             {('I', 0)})
 
     def test_row_cut_inside_the_error_field_is_rerun(self):
         import csv

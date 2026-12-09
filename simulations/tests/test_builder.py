@@ -11,12 +11,10 @@ from scipy.special import expit
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE / 'tests'))
 
-from dgp import PAPER_SCENARIOS, SCENARIOS, TRUTH  # noqa: E402
+from dgp import PAPER_SCENARIOS, SCENARIOS  # noqa: E402
 from dgp.builder import (Bernoulli, Custom, IdentificationError, Normal,  # noqa: E402
                          Scenario, ScenarioError, UndeclaredDependency, Var)
-from legacy_scenarios import LEGACY  # noqa: E402
 
 
 def small_scenario(structure='joint', missingness=None, outcome=None, check=True):
@@ -41,29 +39,23 @@ def small_scenario(structure='joint', missingness=None, outcome=None, check=True
 
 
 class PaperScenarioTests(unittest.TestCase):
-    def test_builder_reproduces_the_hand_written_scenarios(self):
-        for name, legacy in LEGACY.items():
-            for seed in (0, 1, 2):
-                new = SCENARIOS[name](np.random.default_rng(seed), 3000)
-                old = legacy(np.random.default_rng(seed), 3000)
-                with self.subTest(scenario=name, seed=seed):
-                    for field in ('Y', 'A', 'L_O', 'L_M'):
-                        np.testing.assert_array_equal(getattr(new, field), getattr(old, field))
-                    for key in ('identification', 'lm1_col', 'lm2_col'):
-                        self.assertEqual(new.meta[key], old.meta[key])
-
-    def test_exact_truth_matches_hand_computed_truth(self):
-        for name, scenario in PAPER_SCENARIOS.items():
-            for a in (0, 1):
+    def test_exact_truth_is_shared_and_matches_the_paper(self):
+        # The paper's scenarios share the covariate and outcome models, so
+        # E(Y^a) is the same in all of them; E(Y^1) is 0.288 in the paper.
+        for a in (0, 1):
+            first = SCENARIOS['I'].truth_details(a)['value']
+            for name, scenario in PAPER_SCENARIOS.items():
                 details = scenario.truth_details(a)
-                self.assertEqual(details['method'], 'exact')
-                self.assertAlmostEqual(details['value'], TRUTH[a], places=12)
+                with self.subTest(scenario=name, a=a):
+                    self.assertEqual(details['method'], 'exact')
+                    self.assertAlmostEqual(details['value'], first, places=12)
+        self.assertAlmostEqual(SCENARIOS['I'].truth(1), .288, delta=.0005)
 
     def test_monte_carlo_truth_agrees_with_exact(self):
         scenario = SCENARIOS['I']
         variables = scenario._truth_variables()
         mc = scenario._monte_carlo_truth(1, variables, 2_000_000, 0, 500_000)
-        self.assertLess(abs(mc['value'] - TRUTH[1]), 4 * mc['mc_se'])
+        self.assertLess(abs(mc['value'] - scenario.truth(1)), 4 * mc['mc_se'])
         self.assertLess(mc['mc_se'], 5e-4)
 
     def test_truth_ignores_unmeasured_variables_outside_the_outcome(self):

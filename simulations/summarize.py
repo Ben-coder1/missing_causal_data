@@ -24,7 +24,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from config import ESTIMAND_A  # noqa: E402
-from dgp import SCENARIOS, TRUTH  # noqa: E402
+from dgp import SCENARIOS  # noqa: E402
 from paper_values import PAPER_TABLE3  # noqa: E402
 
 SPEC_ORDER = ['correct', 'misspecified_outcome', 'misspecified_exposure']
@@ -61,10 +61,6 @@ def summarize_frame(raw, truth=None):
         raw[column] = _num(raw, column)
 
     raw = raw.replace([np.inf, -np.inf], np.nan)
-    if 'learner' in raw:      # results from before 'parametric' was renamed 'spec'
-        raw['learner'] = raw['learner'].replace({'parametric': 'spec'})
-        if 'label' in raw:
-            raw['label'] = raw['label'].astype(str).str.replace(' (parametric)', ' (spec)', regex=False)
     key = [c for c in ('scenario', 'spec', 'label', 'rep') if c in raw]
     if 'rep' in raw and raw.duplicated(key).any():
         raise ValueError(f'{int(raw.duplicated(key).sum())} duplicate rows (same {", ".join(key)}).')
@@ -193,7 +189,7 @@ def comparison_markdown(summary):
              f'{reps} datasets per scenario. Each cell is **ours / paper**. Bias and SE x 100; '
              'our SE is the empirical SE (SD of the estimates across datasets). '
              f'{cp_note} The paper\'s CP is from a 1,000-resample bootstrap. '
-             f'Truth E(Y^1) = {TRUTH[ESTIMAND_A]:.4f}.', '']
+             f'Truth E(Y^1) = {scenario_truth('I'):.4f}.', '']
     header = ['Scenario', 'Method']
     for k, _ in enumerate(specs, 1):
         tag = ['i', 'ii', 'iii'][k - 1]

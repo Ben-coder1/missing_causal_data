@@ -46,8 +46,7 @@ from dgp import PAPER_SCENARIOS, SCENARIOS  # noqa: E402
 from methods import MethodNotAvailable, label, run_method  # noqa: E402
 from nuisance import choose_models  # noqa: E402
 from methods.mi import M_IMPUTATIONS, MAX_ITERATIONS  # noqa: E402
-from nuisance.learners import (LEARNERS, OLD_NAMES as OLD_LEARNER_NAMES,  # noqa: E402
-                               learner_name, learner_settings, uses_pi)
+from nuisance.learners import LEARNERS, learner_name, learner_settings, uses_pi  # noqa: E402
 
 FIELDS = ['study', 'scenario', 'spec', 'learner', 'method', 'label',
           'rep', 'n', 'estimate', 'boot_se', 'boot_lo', 'boot_hi', 'boot_ok',
@@ -172,7 +171,7 @@ def check_settings(out_dir, settings):
         sys.exit(f'{raw} has no settings.json (an older run), so it cannot be resumed safely. '
                  'Move it or pass another --out.')
     if raw.exists():
-        old = _upgrade_settings(json.loads(path.read_text()))
+        old = json.loads(path.read_text())
         changed = [k for k in sorted(settings.keys() | old.keys()) if settings.get(k) != old.get(k)]
         if changed:
             sys.exit(f'{out_dir} was run with different settings: '
@@ -182,27 +181,12 @@ def check_settings(out_dir, settings):
         path.write_text(json.dumps(settings, indent=2) + '\n')
 
 
-def _upgrade_settings(old):
-    """Read settings.json files written before the learner renames."""
-    old = dict(old)
-    if 'learners' in old:
-        old['learners'] = [learner_name(name) for name in old['learners']]
-    if 'mlp_params' in old:
-        mlp = old.pop('mlp_params')
-        old['learner_settings'] = ({name: learner_settings(name) for name in old['learners']}
-                                   | ({'mlp': mlp} if mlp is not None else {}))
-    return old
-
-
 def completed_datasets(raw, expected):
     """The (scenario, rep) pairs with exactly the expected rows. Rows of any
     other dataset (a run stopped mid-write) are removed, so it is rerun."""
     with open(raw, newline='', errors='replace') as handle:   # a cut can split a character
         text = handle.read()
     rows = list(csv.DictReader(io.StringIO(text, newline='')))
-    for r in rows:
-        if r.get('learner') is not None:
-            r['learner'] = learner_name(r['learner'])
     # A last row cut mid-write has no line end, or an unclosed quote. It can
     # still parse (a cut inside `error`, the last field), so drop it here.
     total = len(rows)
@@ -237,7 +221,7 @@ def main(argv=None, summarize=True):
     parser.add_argument('--reps', type=int)
     parser.add_argument('--boot', type=int)
     parser.add_argument('--jobs', type=int, default=os.cpu_count())
-    parser.add_argument('--learner', choices=LEARNERS + tuple(OLD_LEARNER_NAMES), default='spec',
+    parser.add_argument('--learner', choices=LEARNERS, default='spec',
                         help="TMLE's pi models: 'spec' (the spec's own) or an ML learner; "
                              "a study's 'learners' list takes precedence.")
     parser.add_argument('--methods', default=None,

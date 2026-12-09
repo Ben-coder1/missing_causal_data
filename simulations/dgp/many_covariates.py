@@ -36,8 +36,8 @@ Heavy-tailed variant (tails='t5'): the continuous covariates' noise is t
 with 5 degrees of freedom, scaled to the same variance, so a few rows have
 noticeable outliers; everything else is unchanged.
 
-Names: 'K10-linear', 'K10-additive', 'K10-interactions'; heavy-tailed
-'K10t-linear', 'K10t-additive', 'K10t-interactions'.
+Names: 'K10-linear', 'K10-additive', 'K10-interactions', 'K10-smooth',
+'K10-riskscore'; heavy-tailed 'K10t-linear', 'K10t-additive', 'K10t-interactions'.
 """
 
 import numpy as np

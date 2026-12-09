@@ -6,7 +6,7 @@ learner tests whether flexible pi models rescue TMLE. Only TMLE gets the
 learner; CC, MI, ICE and IPW always use the spec's own models.
 
 Learners:
-    spec           the spec's own pi models (no change; formerly 'parametric')
+    spec           the spec's own pi models (no change)
     logistic_main  main-effects logistic regression (no interactions)
     spline         spline logistic regression (additive cubic splines on
                    continuous columns, binary columns as they are, L2 penalty)
@@ -45,7 +45,6 @@ from .working_models import DesignLogisticClassifier
 
 PI_KEYS = ('pi_A', 'pi_RA', 'pi_RL')
 LEARNERS = ('spec', 'logistic_main', 'spline', 'spline_int2', 'spline_int3')
-OLD_NAMES = {'parametric': 'spec'}      # learner names in earlier results
 PROBABILITY_BOUND = 1e-3
 
 DEFAULT_PARAMS = {
@@ -108,12 +107,12 @@ def _fresh(model):
 
 
 def learner_name(learner):
-    """The name of a learner: a built-in name (accepting names from earlier
-    results), the name given with a (name, model) pair, or the model's class."""
+    """The name of a learner: a built-in name, the name given with a
+    (name, model) pair, or the model's class."""
     if isinstance(learner, str):
-        return OLD_NAMES.get(learner, learner)
+        return learner
     if isinstance(learner, tuple) and len(learner) == 2 and isinstance(learner[0], str):
-        if learner[0] in LEARNERS or learner[0] in OLD_NAMES:
+        if learner[0] in LEARNERS:
             raise ValueError(f'{learner[0]!r} is a built-in learner name; give the model another name.')
         return learner[0]
     return type(learner).__name__

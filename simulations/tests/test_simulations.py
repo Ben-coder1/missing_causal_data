@@ -18,14 +18,13 @@ from scipy.special import expit
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 
-from dgp import PAPER_SCENARIOS, SCENARIOS, TRUTH  # noqa: E402
-from dgp.common import generate_covariates, outcome_probability  # noqa: E402
+from dgp import PAPER_SCENARIOS, SCENARIOS  # noqa: E402
 from methods import label, run_method  # noqa: E402
 from nuisance import choose_models  # noqa: E402
 from nuisance.learners import LEARNERS  # noqa: E402
 from nuisance.working_models import DesignLogisticClassifier, Saturated  # noqa: E402
 
-PSI = TRUTH[1]
+PSI = SCENARIOS['I'].truth(1)
 LARGE_N = 200_000
 
 
@@ -33,16 +32,6 @@ def estimate(name, data, specs_name, rng=None):
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
         return run_method(name, data, choose_models(specs_name, data.meta), 1, rng)
-
-
-class TruthTests(unittest.TestCase):
-    def test_truth_matches_paper_and_monte_carlo(self):
-        self.assertAlmostEqual(PSI, .288, delta=.0005)
-        rng = np.random.default_rng(0)
-        cov = generate_covariates(rng, 2_000_000)
-        p = outcome_probability(1, cov['L_M1'], cov['L_M2'], cov['L_O'])
-        y1 = rng.random(p.shape) < p
-        self.assertAlmostEqual(y1.mean(), PSI, delta=.002)
 
 
 class ScenarioTests(unittest.TestCase):
@@ -273,15 +262,6 @@ class RunnerTests(unittest.TestCase):
 
 
 class SummaryTests(unittest.TestCase):
-    def test_old_learner_name_merges_with_new(self):
-        from summarize import summarize_frame
-        old = self.frame(label='TMLE-A (parametric)', learner='parametric')
-        new = self.frame(label='TMLE-A (spec)', learner='spec', rep=[2, 3])
-        import pandas as pd
-        out = summarize_frame(pd.concat([old, new]), truth=.3)
-        self.assertEqual(len(out), 1)
-        self.assertEqual(int(out['n_reps'].iloc[0]), 4)
-
     def frame(self, **extra):
         import pandas as pd
         return pd.DataFrame(dict({'scenario': 'I', 'spec': 'correct', 'label': 'IPW-A',
