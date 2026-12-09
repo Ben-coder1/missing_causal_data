@@ -9,7 +9,7 @@ LEARNER ?= spline
 # CONFIG holds every study choice (studies, scales, MI, CV folds, learner
 # defaults, ...): it is a prerequisite of every run, summary and plot.
 CONFIG     := simulations/config.py
-PACKAGE    := $(wildcard python_package/src/missing_tmle/*.py)
+PACKAGE    := $(wildcard missing_tmle/src/missing_tmle/*.py)
 SIMULATION := $(CONFIG) $(PACKAGE) simulations/run_study.py simulations/_package.py $(wildcard simulations/dgp/*.py simulations/methods/*.py simulations/nuisance/*.py)
 SUMMARIZE  := $(CONFIG) simulations/summarize.py simulations/paper_values.py
 RUN        := cd simulations && $(PY) run_study.py --jobs $(JOBS) --out results --no-summarize --restart-finished
@@ -30,10 +30,10 @@ test:
 
 # Fast: the Monte Carlo tests are skipped (RUN_SLOW is cleared even if the shell sets it)
 test-package:
-	cd python_package && env -u RUN_SLOW $(PY) -m pytest
+	cd missing_tmle && env -u RUN_SLOW $(PY) -m pytest
 
 test-package-slow:
-	cd python_package && RUN_SLOW=1 $(PY) -m pytest
+	cd missing_tmle && RUN_SLOW=1 $(PY) -m pytest
 
 #Always run when called: a quick end-to-end check (4 datasets x 10 bootstraps of STUDY)
 smoke:

@@ -3,7 +3,7 @@
 A Python recreation of the simulation study in Wen and McGee, "Estimating
 average causal effects with incomplete exposure and confounders" (JCI,
 2023), built on the TMLE-A and TMLE-B implementations in
-`../python_package`. On top of the replication it adds machine-learning
+`../missing_tmle`. On top of the replication it adds machine-learning
 learners for the exposure and missingness models (the pi models).
 
 The package is used as is. Everything in this folder calls it from outside.

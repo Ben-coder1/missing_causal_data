@@ -4,7 +4,7 @@ TMLE-A and TMLE-B, and their cross-fitted versions CV-TMLE-A and CV-TMLE-B, for
 E(Y^a) when the exposure A and some confounders (L_M) can be missing.
 
 ```bash
-pip install -e python_package
+pip install -e missing_tmle
 ```
 
 ```python
@@ -127,5 +127,5 @@ treat rows as independent.
 ## Tests
 
 ```bash
-cd python_package/tests && python -m unittest
+cd missing_tmle/tests && python -m unittest
 ```

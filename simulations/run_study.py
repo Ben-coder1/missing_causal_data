@@ -54,7 +54,7 @@ def code_files():
     file in dgp/, methods/ and nuisance/, and the missing_tmle package's .py
     files.
     """
-    package = HERE.parent / 'python_package' / 'src' / 'missing_tmle'
+    package = HERE.parent / 'missing_tmle' / 'src' / 'missing_tmle'
     files = [HERE / 'config.py', HERE / 'run_study.py', HERE / '_package.py']
     for folder in (HERE / 'dgp', HERE / 'methods', HERE / 'nuisance', package):
         files += folder.glob('*.py')

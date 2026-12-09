@@ -2,7 +2,7 @@
 
 This repository has two parts:
 
-- **`python_package/`**: `missing_tmle`, a Python package (Python 3.10 or
+- **`missing_tmle/`**: `missing_tmle`, a Python package (Python 3.10 or
   later) that estimates E(Y^a) when the exposure A and some confounders can be
   missing. It implements the TMLE-A and TMLE-B estimators of Wen and McGee,
   "Estimating average causal effects with incomplete exposure and
@@ -15,7 +15,7 @@ This repository has two parts:
 ## The package
 
 ```bash
-pip install -e python_package
+pip install -e missing_tmle
 ```
 
 ```python
@@ -42,7 +42,7 @@ be missing (`np.nan`). The package provides:
   outcome and backward regressions, with `FractionalClassifierRegressor` for
   the backward regressions' fractional responses.
 
-[`python_package/README.md`](python_package/README.md) documents the
+[`missing_tmle/README.md`](missing_tmle/README.md) documents the
 interface: the requirements on each model, which columns and rows each
 nuisance model receives, cross-fitting folds, and how to run the package's
 tests. [`examples/`](examples/README.md) shows neural-network nuisance models.

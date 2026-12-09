@@ -20,7 +20,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'python_package' / 'src'))
+sys.path.insert(0, str(ROOT / 'missing_tmle' / 'src'))
 from missing_tmle import LOGISTIC_LINK_FUNCTION_SUITE, TMLEA
 from neural_regression import FractionalResponseNeuralNet
 

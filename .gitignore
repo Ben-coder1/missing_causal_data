@@ -1,5 +1,5 @@
 __pycache__/
 *.egg-info/
-python_package/build/
+missing_tmle/build/
 # make's record of finished steps
 .*_complete
