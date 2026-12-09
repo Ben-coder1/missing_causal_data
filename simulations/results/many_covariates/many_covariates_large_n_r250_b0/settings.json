@@ -1,0 +1,57 @@
+{
+  "study": "many_covariates_large_n",
+  "scenarios": [
+    "K10-interactions",
+    "K10-smooth",
+    "K10-riskscore"
+  ],
+  "specs": [
+    "main_effects",
+    "true_outcome"
+  ],
+  "methods": [
+    "TMLE",
+    "CVTMLE"
+  ],
+  "learners": [
+    "logistic_main",
+    "spline",
+    "spline_int2",
+    "spline_int3",
+    "mlp"
+  ],
+  "n": [
+    5000,
+    10000
+  ],
+  "reps": 250,
+  "boot": 0,
+  "learner_settings": {
+    "logistic_main": null,
+    "spline": {
+      "n_knots": 5,
+      "degree": 3,
+      "C": 1.0
+    },
+    "spline_int2": {
+      "n_knots": 5,
+      "degree": 3,
+      "C": 1.0,
+      "interactions": 2
+    },
+    "spline_int3": {
+      "n_knots": 5,
+      "degree": 3,
+      "C": 1.0,
+      "interactions": 3
+    },
+    "mlp": "CalibratedClassifierCV(cv=3,\n                       estimator=Pipeline(steps=[('standardscaler',\n                                                  StandardScaler()),\n                                                 ('mlpclassifier',\n                                                  MLPClassifier(alpha=0.001,\n                                                                early_stopping=True,\n                                                                hidden_layer_sizes=(64,\n                                                                                    32),\n                                                                max_iter=500))]))"
+  },
+  "mi": {
+    "m": 50,
+    "iterations": 5
+  },
+  "min_boot_success": 0.95,
+  "base_seed": 20231201,
+  "estimand_a": 1
+}
