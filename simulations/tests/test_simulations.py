@@ -156,7 +156,7 @@ class InfluenceFunctionTests(unittest.TestCase):
 
 
 class LearnerTests(unittest.TestCase):
-    """Step 3: every learner on TMLE-A/B."""
+    """Every ML learner on TMLE-A/B."""
 
     def test_learners_run_including_bootstrap_duplicates(self):
         for s in ('II', 'III'):

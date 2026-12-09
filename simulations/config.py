@@ -18,10 +18,11 @@ STUDIES = {
 # Table 3 without MI, which takes most of the run time (50 imputations per fit).
 STUDIES['table3_no_mi'] = dict(STUDIES['table3'], methods=['CC', 'ICE', 'IPW', 'TMLE'])
 
-# The D1-D4 families (dgp/families.py): TMLE only, logistic_main vs MLP pi models.
+# The D1-D4 families (dgp/families.py): TMLE only; logistic_main, spline logistic (main
+# effects, two-way and three-way interactions) pi models.
 _FAMILY_CELLS = [f'{f}-{s}' for f in ('D1', 'D2', 'D3', 'D4') for s in ('I', 'IA', 'IB')]
 _FAMILY_STUDY = {'specs': ['main_effects', 'true_outcome'], 'methods': ['TMLE'],
-                 'learners': ['logistic_main', 'mlp']}
+                 'learners': ['logistic_main', 'spline', 'spline_int2', 'spline_int3']}
 STUDIES.update({
     'families': dict(_FAMILY_STUDY, scenarios=_FAMILY_CELLS),
     'families_positivity': dict(_FAMILY_STUDY, scenarios=['D2-I', 'D2-I-pos2', 'D2-I-pos3']),

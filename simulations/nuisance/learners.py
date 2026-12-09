@@ -8,52 +8,89 @@ learner; CC, MI, ICE and IPW always use the spec's own models.
 Learners:
     spec           the spec's own pi models (no change; formerly 'parametric')
     logistic_main  main-effects logistic regression (no interactions)
-    rf             random forest
-    gbm            histogram gradient boosting
-    mlp            neural network
+    spline         spline logistic regression (additive cubic splines on
+                   continuous columns, binary columns as they are, L2 penalty)
+    spline_int2    spline plus all two-way interactions (products of the
+                   covariates' bases)
+    spline_int3    spline_int2 plus all three-way interactions
 
     any model     any classifier object with fit and predict_proba (for
                   example a scikit-learn pipeline). Give it as the model
                   itself, or as (name, model) to choose the name used in
                   results. It is copied (sklearn.base.clone) for every fit.
 
-rf, gbm and mlp start from DEFAULT_PARAMS; any of their scikit-learn
-arguments can be overridden from Python with learner_params, a dict keyed by
-learner name, e.g. {'mlp': {'hidden_layer_sizes': [64]}} (make_learner(...,
+The spline learners start from DEFAULT_PARAMS; their arguments can be overridden from
+Python with learner_params, a dict keyed by learner name, e.g.
+{'spline': {'n_knots': 8}} (make_learner(...,
 params=...), choose_models(..., learner_params=...), or a study's
 'learner_params' in config.py).
 
-ML probabilities are bounded to [0.001, 0.999]: the package does not clip,
-and a tree that predicts exactly 0 would otherwise stop the run.
+ML probabilities are bounded to [0.001, 0.999] through the package's
+probability_bound option: apply_learner stores PROBABILITY_BOUND under
+models['probability_bound'] and methods/tmle.py passes it on. A probability
+of exactly 0 would otherwise stop the run.
 
 """
 
 import copy
+from itertools import combinations
 
 import numpy as np
-from sklearn.base import clone
-from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
-from sklearn.neural_network import MLPClassifier
+from sklearn.base import BaseEstimator, ClassifierMixin, clone
+from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import SplineTransformer, StandardScaler
 
 from .working_models import DesignLogisticClassifier
 
 PI_KEYS = ('pi_A', 'pi_RA', 'pi_RL')
-LEARNERS = ('spec', 'logistic_main', 'rf', 'gbm', 'mlp')
+LEARNERS = ('spec', 'logistic_main', 'spline', 'spline_int2', 'spline_int3')
 OLD_NAMES = {'parametric': 'spec'}      # learner names in earlier results
 PROBABILITY_BOUND = 1e-3
 
-# The fixed MLP used in the family studies. Any MLPClassifier argument can be overridden.
-# (Step 3's results used hidden_layer_sizes=(16,), alpha=0.1.)
-MLP_PARAMS = {'hidden_layer_sizes': (32, 16), 'alpha': 1e-3, 'max_iter': 500,
-              'early_stopping': True}
 DEFAULT_PARAMS = {
-    'rf': {'n_estimators': 200, 'min_samples_leaf': 20},
-    'gbm': {'max_iter': 100, 'learning_rate': .1},
-    'mlp': MLP_PARAMS,
+    'spline': {'n_knots': 5, 'degree': 3, 'C': 1.0},
+    'spline_int2': {'n_knots': 5, 'degree': 3, 'C': 1.0, 'interactions': 2},
+    'spline_int3': {'n_knots': 5, 'degree': 3, 'C': 1.0, 'interactions': 3},
 }
 
+
+
+class SplineLogistic(ClassifierMixin, BaseEstimator):
+    """L2-penalized logistic regression on cubic-spline bases of the
+    continuous columns (more than two distinct values) and the other columns
+    as they are. With interactions = 2 or 3, products of the columns' bases
+    for every pair (and triple) of covariates are added (tensor products)."""
+
+    def __init__(self, n_knots=5, degree=3, C=1.0, interactions=1):
+        self.n_knots, self.degree, self.C, self.interactions = n_knots, degree, C, interactions
+
+    def _blocks(self, X):
+        return [self.splines_[j].transform(X[:, [j]]) if j in self.splines_ else X[:, [j]]
+                for j in range(X.shape[1])]
+
+    def _design(self, X):
+        blocks = self._blocks(np.asarray(X, dtype=float))
+        columns = list(blocks)
+        for d in range(2, self.interactions + 1):
+            for S in combinations(range(len(blocks)), d):
+                product = blocks[S[0]]
+                for j in S[1:]:
+                    product = (product[:, :, None] * blocks[j][:, None, :]).reshape(len(product), -1)
+                columns.append(product)
+        return np.column_stack(columns)
+
+    def fit(self, X, y):
+        X = np.asarray(X, dtype=float)
+        self.splines_ = {j: make_pipeline(StandardScaler(), SplineTransformer(
+            n_knots=self.n_knots, degree=self.degree)).fit(X[:, [j]])
+            for j in range(X.shape[1]) if len(np.unique(X[:, j])) > 2}
+        self.model_ = LogisticRegression(C=self.C, max_iter=1000).fit(self._design(X), y)
+        self.classes_ = self.model_.classes_
+        return self
+
+    def predict_proba(self, X):
+        return self.model_.predict_proba(self._design(X))
 
 def _model_of(learner):
     """The model object of a learner given as a model or (name, model); else None."""
@@ -101,8 +138,7 @@ def learner_settings(learner, params=None):
 def make_learner(learner, seed=0, params=None):
     """A fresh pi-model learner: a built-in name (params override its
     DEFAULT_PARAMS), a model object, or (name, model). Model objects are
-    cloned, given random_state=seed if they have one left unset, and their
-    probabilities are bounded like the built-in ML learners'."""
+    cloned and given random_state=seed if they have one left unset."""
     model = _model_of(learner)
     if model is not None:
         if params:
@@ -115,50 +151,30 @@ def make_learner(learner, seed=0, params=None):
                      if key.split('__')[-1] == 'random_state' and value is None}
             if unset:
                 model.set_params(**unset)
-        return BoundedClassifier(model)
+        return model
     name = learner_name(learner)
     if name not in LEARNERS or name == 'spec':
         raise ValueError(f'Unknown learner {name!r}; choose from {LEARNERS[1:]}.')
     settings = learner_settings(name, params)
     if name == 'logistic_main':
         return DesignLogisticClassifier(None)
-    settings.setdefault('random_state', seed)
-    if name == 'rf':
-        return BoundedClassifier(RandomForestClassifier(**settings))
-    if name == 'gbm':
-        return BoundedClassifier(HistGradientBoostingClassifier(**settings))
-    if 'hidden_layer_sizes' in settings:
-        sizes = settings['hidden_layer_sizes']
-        settings['hidden_layer_sizes'] = (sizes,) if np.isscalar(sizes) else tuple(sizes)
-    return BoundedClassifier(make_pipeline(StandardScaler(), MLPClassifier(**settings)))
+    return SplineLogistic(**settings)
 
 
 def uses_pi(method_name):
     return method_name.split('-')[0] == 'TMLE'
 
 
-class BoundedClassifier:
-    """Bound predicted probabilities to [b, 1 - b] (binary classifiers)."""
-
-    def __init__(self, base, bound=PROBABILITY_BOUND):
-        self.base, self.bound = base, bound
-
-    def fit(self, X, y):
-        self.model_ = _fresh(self.base).fit(X, y)
-        self.classes_ = self.model_.classes_
-        return self
-
-    def predict_proba(self, X):
-        p = np.clip(self.model_.predict_proba(X)[:, 1], self.bound, 1 - self.bound)
-        return np.column_stack((1 - p, p))
-
-
 def apply_learner(models, learner, seed=0, params=None):
     """Return a copy of models with the pi models swapped for a learner.
-    With learner 'spec' the models are returned unchanged. Use
+    With learner 'spec' the models are returned unchanged. Every learner but
+    'spec' and 'logistic_main' also sets models['probability_bound']. Use
     choose_models(..., learner=...) rather than calling this directly."""
     models = dict(models)
-    if learner_name(learner) != 'spec':
+    name = learner_name(learner)
+    if name != 'spec':
         for key in PI_KEYS:
             models[key] = make_learner(learner, seed, params)
+        if name != 'logistic_main':
+            models['probability_bound'] = PROBABILITY_BOUND
     return models

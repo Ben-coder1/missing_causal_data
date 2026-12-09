@@ -129,10 +129,10 @@ def choose_models(specs_name, meta, learner='spec', method=None, learner_params=
     pi_RL); only TMLE takes a learner, so with another method it must be
     'spec', and method is required whenever learner is not 'spec'.
 
-    learner is 'spec', a built-in name ('logistic_main', 'rf', 'gbm',
-    'mlp'), any classifier object with fit and predict_proba, or a
+    learner is 'spec', a built-in name ('logistic_main',
+    'spline'), any classifier object with fit and predict_proba, or a
     (name, model) pair. learner_params maps a built-in learner's name to
-    settings overriding its defaults, e.g. {'mlp': {'hidden_layer_sizes': [64]}}.
+    settings overriding its defaults, e.g. {'spline': {'n_knots': 8}}.
 
     Returns a dict with keys outcome, backward, pi_A, pi_RA, pi_RL. Objects
     are unfitted templates; the package and the methods copy them per fit.
@@ -220,7 +220,7 @@ def build_family_models(specs_name, meta):
                    independent of Y given A and L).
     Backward regressions have binary inputs only (L_O, and L_M2 first in
     TMLE-B), so they are saturated, i.e. exact. The family studies compare TMLE's pi
-    learners (logistic_main vs mlp) on top of these.
+    learners (logistic_main vs spline) on top of these.
     """
     if specs_name not in FAMILY_SPECS:
         raise ValueError(f'Unknown spec {specs_name!r} for a D1-D4 family; choose from {FAMILY_SPECS}.')

@@ -143,42 +143,64 @@ class FamilySpecTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             choose_models('correct', d.meta)
 
-    def test_mlp_is_configurable(self):
-        from nuisance.learners import MLP_PARAMS, make_learner
-        default = make_learner('mlp').base.steps[-1][1]
-        self.assertEqual(default.hidden_layer_sizes, MLP_PARAMS['hidden_layer_sizes'])
-        custom = make_learner('mlp', params={'hidden_layer_sizes': [8], 'alpha': .5})
-        self.assertEqual(custom.base.steps[-1][1].hidden_layer_sizes, (8,))
-        self.assertEqual(custom.base.steps[-1][1].alpha, .5)
-        scalar = make_learner('mlp', params={'hidden_layer_sizes': 64, 'random_state': 3})
-        self.assertEqual(scalar.base.steps[-1][1].hidden_layer_sizes, (64,))
-        self.assertEqual(scalar.base.steps[-1][1].random_state, 3)
+    def test_spline_splines_only_continuous_columns(self):
+        from nuisance.learners import make_learner
+        rng = np.random.default_rng(0)
+        X = np.column_stack((rng.integers(0, 2, 500), rng.normal(size=500)))
+        y = rng.random(500) < 1 / (1 + np.exp(-(X[:, 0] + X[:, 1] ** 2 - 1)))
+        model = make_learner('spline').fit(X, y)
+        self.assertEqual(list(model.splines_), [1])             # only the continuous column
+        self.assertEqual(model._design(X).shape[1], 1 + 7)
+
+    def test_spline_interactions(self):
+        from nuisance.learners import make_learner
+        rng = np.random.default_rng(1)
+        X = np.column_stack((rng.integers(0, 2, 800), rng.integers(0, 2, 800), rng.normal(size=800)))
+        y = rng.random(800) < 1 / (1 + np.exp(-(2 * X[:, 0] * X[:, 1] * (X[:, 2] > 0) - .5)))
+        widths = {}
+        for name in ('spline', 'spline_int2', 'spline_int3'):
+            model = make_learner(name).fit(X, y)
+            widths[name] = model._design(X).shape[1]
+        # main: 1 + 1 + 7; pairs: 1 + 7 + 7; triple: 7
+        self.assertEqual(widths, {'spline': 9, 'spline_int2': 24, 'spline_int3': 31})
+        loss = {name: -np.mean(np.log(np.where(y, *make_learner(name).fit(X, y).predict_proba(X)[:, ::-1].T)))
+                for name in ('spline', 'spline_int3')}
+        self.assertLess(loss['spline_int3'], loss['spline'])           # the three-way signal is picked up
+
+    def test_spline_is_configurable(self):
+        from nuisance.learners import DEFAULT_PARAMS, make_learner
+        default = make_learner('spline')
+        self.assertEqual((default.n_knots, default.C), (DEFAULT_PARAMS['spline']['n_knots'], 1.0))
+        custom = make_learner('spline', params={'n_knots': 8, 'C': .5})
+        self.assertEqual((custom.n_knots, custom.degree, custom.C), (8, 3, .5))
 
     def test_learner_settings_and_old_names(self):
         from nuisance import choose_models
         from nuisance.learners import make_learner
         d = SCENARIOS['I'](np.random.default_rng(0), 300)
-        forest = make_learner('rf', params={'n_estimators': 7}).base
-        self.assertEqual((forest.n_estimators, forest.min_samples_leaf), (7, 20))
+        spline = make_learner('spline', params={'n_knots': 7})
+        self.assertEqual((spline.n_knots, spline.degree), (7, 3))
         with self.assertRaises(ValueError):
             make_learner('logistic_main', params={'C': 1})
         spec_models = choose_models('correct', d.meta)
         for old in ('parametric', 'spec'):
             same = choose_models('correct', d.meta, old, 'TMLE')
             self.assertEqual({k: type(v) for k, v in same.items()}, {k: type(v) for k, v in spec_models.items()})
-        mlp = choose_models('correct', d.meta, 'mlp', 'TMLE', {'mlp': {'hidden_layer_sizes': [5]}})
-        self.assertEqual(mlp['pi_A'].base.steps[-1][1].hidden_layer_sizes, (5,))
+        spline = choose_models('correct', d.meta, 'spline', 'TMLE', {'spline': {'n_knots': 6}})
+        self.assertEqual(spline['pi_A'].n_knots, 6)
+        self.assertEqual(spline['probability_bound'], 1e-3)          # ML learners are bounded
+        self.assertNotIn('probability_bound', choose_models('correct', d.meta, 'logistic_main', 'TMLE'))
+        self.assertNotIn('probability_bound', spec_models)
         for key in ('outcome', 'backward'):          # only the pi models change
-            self.assertEqual(type(mlp[key].design), type(spec_models[key].design))
-            self.assertEqual(vars(mlp[key].design), vars(spec_models[key].design))
+            self.assertEqual(type(spline[key].design), type(spec_models[key].design))
+            self.assertEqual(vars(spline[key].design), vars(spec_models[key].design))
         for method in ('IPW', None):
             with self.assertRaises(ValueError):
-                choose_models('correct', d.meta, 'mlp', method)
+                choose_models('correct', d.meta, 'spline', method)
 
     def test_any_model_object_is_a_learner(self):
         import run_study
         from sklearn.linear_model import LogisticRegression
-        from sklearn.ensemble import RandomForestClassifier
         from nuisance import choose_models
         from nuisance.learners import learner_name
         d = SCENARIOS['I'](np.random.default_rng(0), 300)
@@ -186,21 +208,21 @@ class FamilySpecTests(unittest.TestCase):
         for learner, name in ((model, 'LogisticRegression'), (('lr_half', model), 'lr_half')):
             self.assertEqual(learner_name(learner), name)
             models = choose_models('correct', d.meta, learner, 'TMLE')
-            self.assertIsNot(models['pi_A'].base, model)            # a copy for each fit
-            self.assertEqual(models['pi_A'].base.C, .5)
-        forest = choose_models('correct', d.meta, RandomForestClassifier(), 'TMLE')['pi_A'].base
-        self.assertEqual(forest.random_state, 0)                    # seeded when left unset
+            self.assertIsNot(models['pi_A'], model)            # a copy for each fit
+            self.assertEqual(models['pi_A'].C, .5)
+        seeded = choose_models('correct', d.meta, LogisticRegression(), 'TMLE')['pi_A']
+        self.assertEqual(seeded.random_state, 0)                    # seeded when left unset
         with self.assertRaises(TypeError):
             choose_models('correct', d.meta, object(), 'TMLE')
         with self.assertRaises(ValueError):
             choose_models('correct', d.meta, ('lr', model), 'TMLE', {'lr': {'C': 1}})
         rows = run_study.run_task(('D2-IB', 0, 400, 0, ['main_effects'], ['TMLE'],
-                                   ['mlp', ('lr_half', model)], 'test', {}))
-        self.assertEqual([r['learner'] for r in rows], ['mlp', 'lr_half'])
+                                   ['spline', ('lr_half', model)], 'test', {}))
+        self.assertEqual([r['learner'] for r in rows], ['spline', 'lr_half'])
         self.assertFalse([r['error'] for r in rows if r['error']])
 
     def test_model_object_edge_cases(self):
-        from sklearn.ensemble import RandomForestClassifier
+        from sklearn.linear_model import LogisticRegression
         from sklearn.pipeline import make_pipeline
         from sklearn.preprocessing import StandardScaler
         from nuisance.learners import learner_name, make_learner
@@ -216,9 +238,9 @@ class FamilySpecTests(unittest.TestCase):
 
         X, y = np.random.default_rng(0).normal(size=(50, 2)), np.r_[np.zeros(25), np.ones(25)]
         self.assertTrue(np.allclose(make_learner(Plain()).fit(X, y).predict_proba(X)[:, 1], .5))
-        pipe = make_learner(make_pipeline(StandardScaler(), RandomForestClassifier()), seed=7)
-        self.assertEqual(pipe.base.get_params()['randomforestclassifier__random_state'], 7)
-        for reserved in ('spec', 'parametric', 'mlp'):
+        pipe = make_learner(make_pipeline(StandardScaler(), LogisticRegression()), seed=7)
+        self.assertEqual(pipe.get_params()['logisticregression__random_state'], 7)
+        for reserved in ('spec', 'parametric', 'spline'):
             with self.assertRaises(ValueError):
                 learner_name((reserved, Plain()))
 
@@ -227,7 +249,7 @@ class FamilySpecTests(unittest.TestCase):
         import json
         import tempfile
         import run_study
-        from nuisance.learners import MLP_PARAMS
+        MLP_PARAMS = {'hidden_layer_sizes': [32, 16], 'alpha': 1e-3}     # as in earlier results
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             old = {'learners': ['parametric', 'mlp'], 'mlp_params': dict(MLP_PARAMS, hidden_layer_sizes=[8])}
@@ -278,8 +300,8 @@ class FamilySpecTests(unittest.TestCase):
     def test_family_task_runs_both_learners(self):
         import run_study
         rows = run_study.run_task(('D2-IB', 0, 600, 0, ['main_effects'], ['TMLE'],
-                                   ['logistic_main', 'mlp'], 'test', None))
-        self.assertEqual([r['label'] for r in rows], ['TMLE-B (logistic_main)', 'TMLE-B (mlp)'])
+                                   ['logistic_main', 'spline'], 'test', None))
+        self.assertEqual([r['label'] for r in rows], ['TMLE-B (logistic_main)', 'TMLE-B (spline)'])
         for r in rows:
             self.assertEqual(r['error'], '')
             self.assertTrue(np.isfinite(r['estimate']))

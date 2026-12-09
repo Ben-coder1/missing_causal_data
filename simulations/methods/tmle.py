@@ -13,11 +13,17 @@ def _estimators(models):
                 eta_1=models['outcome'], eta_0=models['backward'])
 
 
+def _bound(models):
+    """The probability bound set by apply_learner for ML learners, else None."""
+    return models.get('probability_bound')
+
+
 def complete_data_tmle(Y, A, L_O, L_M, models, a=1):
     """Complete-data TMLE (used by CC and MI): TMLEA with nothing missing."""
     return float(TMLEA(Y, A, L_O, L_M, a,
                        estimators={'pi_A': models['pi_A'], 'eta_1': models['outcome'],
-                                   'eta_0': models['backward']})[0])
+                                   'eta_0': models['backward']},
+                       probability_bound=_bound(models))[0])
 
 
 def tmle(data, models, a=1, rng=None):
@@ -26,6 +32,6 @@ def tmle(data, models, a=1, rng=None):
         raise MethodNotAvailable(f'No TMLE variant for identification {ident!r}.')
     fit = TMLEA if ident in ('joint', 'A') else TMLEB
     out = fit(data.Y, data.A, data.L_O, data.L_M, a, estimators=_estimators(models),
-              return_inference=True)
+              probability_bound=_bound(models), return_inference=True)
     # if_se is the package's influence-function SE (influence_functions.py).
     return {'estimate': float(out['estimates'][0]), 'if_se': float(out['se'][0])}
