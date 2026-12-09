@@ -213,8 +213,11 @@ Every study choice is in `config.py`, and the Makefile lists it as a
 prerequisite of every run, so editing it reruns the studies, then the
 summaries and plots. Each run folder has a `settings.json` recording what it
 used (including MI's m and iterations, the CV folds, the probability bound
-and the ten-covariate outcome ridge); resuming with different settings is
-refused. Datasets with missing rows are rerun. A bootstrap interval needs at
+and the ten-covariate outcome ridge) and a fingerprint of the simulation
+code (`code_hash`: config.py, run_study.py, dgp/, methods/, nuisance/ and the
+package). An interrupted run resumes only when both are unchanged; if either
+differs, `run_study.py` deletes the run folder and starts it over. Datasets
+with missing rows are rerun. A bootstrap interval needs at
 least 95% of its resamples to succeed (`MIN_BOOT_SUCCESS` in `config.py`);
 the summary reports the failure rate and the number of intervals.
 

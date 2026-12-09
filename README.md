@@ -95,7 +95,10 @@ keeps them in one folder.
 Like a build, make only reruns what is out of date. A finished step leaves an
 empty `.<step>_complete` file in the repository root. A change to the
 simulation or package code reruns a finished study from scratch; a study
-that was interrupted (no `_complete` file yet) resumes from its `raw.csv`.
+that was interrupted (no `_complete` file yet) resumes from its `raw.csv`,
+unless its settings or code changed since; then it starts over. A step
+whose `_complete` file is missing (after `make clean`, say) but whose folder
+holds a finished run redoes it from scratch.
 Any run makes `summarize` and `visualize` out of date, and a change to
 `summarize.py` or `visualize.py` redoes only those. `make clean` deletes the
 `_complete` files (results are kept); `make full_clean` also deletes every

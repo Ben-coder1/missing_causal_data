@@ -10,8 +10,9 @@ Each (scenario, rep) is one task: the dataset and its bootstrap resamples
 are shared by every spec and method (common random numbers). Rows are
 appended to results/<group>/<run>/raw.csv as tasks finish (see run_name for
 the folder names), so an interrupted run resumes where it stopped when
-started again with the same arguments (settings.json records them; a
-mismatch is refused).
+started again with the same arguments and unchanged code. settings.json
+records the settings and a fingerprint of the simulation code (code_hash);
+if either differs, the run folder is deleted and the run starts over.
 
 CIs: with a bootstrap (boot > 0), Wald intervals from the bootstrap SE
 (estimate +/- 1.96 SE_boot) and percentile intervals are stored for every
@@ -22,10 +23,12 @@ default). summarize.py reports coverage for each available interval.
 
 import argparse
 import csv
+import hashlib
 import io
 import json
 import os
 import pickle
+import shutil
 import sys
 import time
 import warnings
@@ -42,11 +45,43 @@ from tqdm import tqdm
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+
+def code_files():
+    """The source files a run's results depend on (the Makefile's SIMULATION list).
+
+    Returns:
+    sorted list of Paths: config.py, run_study.py and _package.py, every .py
+    file in dgp/, methods/ and nuisance/, and the missing_tmle package's .py
+    files.
+    """
+    package = HERE.parent / 'python_package' / 'src' / 'missing_tmle'
+    files = [HERE / 'config.py', HERE / 'run_study.py', HERE / '_package.py']
+    for folder in (HERE / 'dgp', HERE / 'methods', HERE / 'nuisance', package):
+        files += folder.glob('*.py')
+    return sorted(files)
+
+
+def code_hash():
+    """A fingerprint of the simulation code: the first 16 hex digits of the
+    SHA-256 of every code_files() path (relative to the repository) and its
+    bytes. Any edit, docstrings and comments included, changes it."""
+    digest = hashlib.sha256()
+    for path in code_files():
+        digest.update(str(path.relative_to(HERE.parent)).encode() + b'\0')
+        digest.update(path.read_bytes() + b'\0')
+    return digest.hexdigest()[:16]
+
+
+# Fingerprint taken before the study code is imported, so it describes the code
+# this process runs (an edit made later in a long run does not change it).
+CODE_HASH = code_hash()
+
+
 from config import (BASE_SEED, CV_FOLDS, DEFAULT_N, DEFAULT_SCALE, ESTIMAND_A,  # noqa: E402
                     MANY_COVARIATES_OUTCOME_RIDGE, MI_IMPUTATIONS, MI_ITERATIONS,
                     MIN_BOOT_SUCCESS, PROBABILITY_BOUND, SCALES, STUDIES, STUDY_GROUPS)
 from dgp import PAPER_SCENARIOS, SCENARIOS  # noqa: E402
-from methods import MethodNotAvailable, label, run_method  # noqa: E402
+from methods import MethodNotAvailable, label, parse, run_method  # noqa: E402
 from nuisance import choose_models  # noqa: E402
 from nuisance.learners import LEARNERS, learner_name, learner_settings, uses_pi  # noqa: E402
 
@@ -234,13 +269,8 @@ def run_name(study, scale, learner, reps, boot, n=DEFAULT_N, sizes=None, methods
     return Path(group, '_'.join(parts)) if group else Path('_'.join(parts))
 
 
-# Settings added to settings.json after some runs were made, with the values
-# those runs used: an older settings.json without the key counts as this value.
-ADDED_SETTINGS = {'cv_folds': 5, 'probability_bound': 1e-3, 'many_covariates_outcome_ridge': 1.}
-
-
 def check_settings(out_dir, settings):
-    """Write settings.json for a new run; refuse to resume a different one.
+    """Write settings.json for a new run; start a changed run over.
 
     Keyword arguments:
     out_dir -- the run folder (Path).
@@ -248,27 +278,34 @@ def check_settings(out_dir, settings):
         model object) are stored as their repr.
 
     Returns:
-    None. Keys of ADDED_SETTINGS missing from an older settings.json count
-    as the values those runs used. Writes out_dir/settings.json when there
-    is no raw.csv yet; exits
-    (sys.exit with a message) when raw.csv exists without settings.json or
-    with different settings.
+    None. When raw.csv exists and settings.json matches the settings
+    exactly, nothing changes and the run resumes. When raw.csv exists and
+    settings.json is missing, unreadable or differs in any key (a key
+    present on one side only counts as a difference; code_hash included),
+    everything in out_dir is deleted (raw.csv, summaries, plots) and the run
+    starts from scratch, with a line saying why. Writes out_dir/settings.json
+    whenever the run starts fresh.
     """
     path, raw = out_dir / 'settings.json', out_dir / 'raw.csv'
     settings = json.loads(json.dumps(settings, default=repr))   # e.g. a RandomState in learner_params
-    if raw.exists() and not path.exists():
-        sys.exit(f'{raw} has no settings.json (an older run), so it cannot be resumed safely. '
-                 'Move it or pass another --out.')
     if raw.exists():
-        old = json.loads(path.read_text())
-        old = dict({k: v for k, v in ADDED_SETTINGS.items() if k in settings}, **old)
-        changed = [k for k in sorted(settings.keys() | old.keys()) if settings.get(k) != old.get(k)]
-        if changed:
-            sys.exit(f'{out_dir} was run with different settings: '
-                     + ', '.join(f'{k} ({old.get(k)} vs {settings.get(k)})' for k in changed)
-                     + '. Move it or pass another --out.')
-    else:
-        path.write_text(json.dumps(settings, indent=2) + '\n')
+        try:
+            old = json.loads(path.read_text())
+        except (OSError, ValueError):
+            old = None
+        if old is None:
+            reason = 'its settings.json is missing or unreadable'
+        else:
+            changed = [k for k in sorted(settings.keys() | old.keys())
+                       if k not in settings or k not in old or settings[k] != old[k]]
+            reason = 'changed: ' + ', '.join(
+                f'{k} ({old.get(k)} -> {settings.get(k)})' for k in changed) if changed else ''
+        if not reason:
+            return
+        print(f'{out_dir}: starting over, {reason}')
+        shutil.rmtree(out_dir)
+        out_dir.mkdir(parents=True)
+    path.write_text(json.dumps(settings, indent=2) + '\n')
 
 
 def completed_datasets(raw, expected):
@@ -317,7 +354,10 @@ def main(argv=None, summarize=True):
     Options (python run_study.py --help): --study, --scale (or --reps and
     --boot, which override the scale's and drop its name from the folder),
     --jobs, --learner, --methods (comma-separated), --out (the results
-    folder) and --no-summarize. Bad learner settings in the study exit with
+    folder), --no-summarize and --restart-finished (start a run folder over
+    when it already holds every dataset; the Makefile passes it, so a step
+    whose completion stamp is missing redoes a finished run instead of
+    finding nothing to do). Bad learner settings in the study exit with
     a message.
 
     Keyword arguments:
@@ -344,6 +384,9 @@ def main(argv=None, summarize=True):
     parser.add_argument('--out', type=Path, default=HERE / 'results')
     parser.add_argument('--no-summarize', action='store_true',
                         help='skip summarizing (the Makefile does it as its own step).')
+    parser.add_argument('--restart-finished', action='store_true',
+                        help='start the run over if its folder already holds every dataset '
+                             '(an unfinished run still resumes); the Makefile passes it.')
     args = parser.parse_args(argv)
 
     preset = SCALES[args.scale or DEFAULT_SCALE]
@@ -355,6 +398,11 @@ def main(argv=None, summarize=True):
     sizes = study.get('sizes', [preset['n']])
     if args.methods:
         study['methods'] = [m.strip() for m in args.methods.split(',') if m.strip()]
+    try:                                  # before the names go into a folder name
+        for method in study['methods']:
+            parse(method)
+    except ValueError as error:
+        sys.exit(str(error))
     warn_cv_bootstrap(study['methods'], boot)
 
     # A study's learners (config.py) may be built-in names, model objects or
@@ -393,8 +441,10 @@ def _run(args, study, scale, reps, boot, sizes, learners, names, learner_params)
     learner_params -- {learner name: settings}.
 
     Returns:
-    Path of the run folder. Creates it, writes settings.json, and appends
-    to raw.csv, skipping datasets already complete; exits if the learners
+    Path of the run folder. Creates it, checks settings.json (deleting the
+    folder's contents to start over when the settings or the code changed,
+    or with --restart-finished when every dataset is already done),
+    and appends to raw.csv, skipping datasets already complete; exits if the learners
     cannot be pickled for parallel jobs.
     """
     name = run_name(args.study, scale, args.learner if 'learners' not in study else 'spec',
@@ -412,10 +462,18 @@ def _run(args, study, scale, reps, boot, sizes, learners, names, learner_params)
         'cv_folds': CV_FOLDS, 'probability_bound': PROBABILITY_BOUND,
         'many_covariates_outcome_ridge': MANY_COVARIATES_OUTCOME_RIDGE,
         'min_boot_success': MIN_BOOT_SUCCESS, 'base_seed': BASE_SEED, 'estimand_a': ESTIMAND_A,
+        'code_hash': CODE_HASH,
     }
     check_settings(out_dir, settings)
     expected = expected_combos(study['specs'], study['methods'], names)
     done = completed_datasets(raw, expected) if raw.exists() else set()
+    every = {(s, rep, n) for n in sizes for s in study['scenarios'] for rep in range(reps)}
+    if args.restart_finished and done and every <= done:
+        print(f'{out_dir}: starting over, it already holds a finished run')
+        shutil.rmtree(out_dir)
+        out_dir.mkdir(parents=True)
+        check_settings(out_dir, settings)
+        done = set()
     jobs = [(s, rep, n, boot, study['specs'], study['methods'], learners,
              args.study, learner_params)
             for n in sizes for s in study['scenarios'] for rep in range(reps) if (s, rep, n) not in done]

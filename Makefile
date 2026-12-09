@@ -12,10 +12,12 @@ CONFIG     := simulations/config.py
 PACKAGE    := $(wildcard python_package/src/missing_tmle/*.py)
 SIMULATION := $(CONFIG) $(PACKAGE) simulations/run_study.py simulations/_package.py $(wildcard simulations/dgp/*.py simulations/methods/*.py simulations/nuisance/*.py)
 SUMMARIZE  := $(CONFIG) simulations/summarize.py simulations/paper_values.py
-RUN        := cd simulations && $(PY) run_study.py --jobs $(JOBS) --out results --no-summarize
+RUN        := cd simulations && $(PY) run_study.py --jobs $(JOBS) --out results --no-summarize --restart-finished
 
 # A run that finished before is rerun from scratch (its _complete file, then its folders, are removed first).
-# A run with no _complete file yet (new, or interrupted) resumes from its raw.csv.
+# A run with no _complete file yet resumes from its raw.csv if it was interrupted, unless its
+# settings or code changed since; run_study.py starts it over if they changed, or if the
+# folder already holds a finished run (--restart-finished).
 FRESH = if [ -f $@ ]; then rm -f $@; rm -rf $(1); fi
 
 all: paper-replication families many-covariates many-covariates-t5 many-covariates-large-n summarize visualize

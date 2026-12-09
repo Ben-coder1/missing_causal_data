@@ -225,18 +225,29 @@ class RunnerTests(unittest.TestCase):
                               for r in csv.DictReader(text.splitlines()))
             self.assertEqual(strip(raw.read_text()), strip(full))
 
-    def test_changed_settings_are_refused(self):
+    def test_changed_settings_start_over(self):
         import run_study
         with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp)
+            out = Path(tmp) / 'run'
+            out.mkdir()
             run_study.check_settings(out, {'n': 500})
             (out / 'raw.csv').write_text('x\n')
-            run_study.check_settings(out, {'n': 500})
-            with self.assertRaises(SystemExit):
-                run_study.check_settings(out, {'n': 1000})
+            run_study.check_settings(out, {'n': 500})          # unchanged: resume
+            self.assertTrue((out / 'raw.csv').exists())
+            run_study.check_settings(out, {'n': 1000})         # changed: start over
+            self.assertFalse((out / 'raw.csv').exists())
+            self.assertEqual(json.loads((out / 'settings.json').read_text()), {'n': 1000})
+            (out / 'raw.csv').write_text('x\n')
             (out / 'settings.json').unlink()
-            with self.assertRaises(SystemExit):
-                run_study.check_settings(out, {'n': 500})
+            run_study.check_settings(out, {'n': 500})          # no settings.json: start over
+            self.assertFalse((out / 'raw.csv').exists())
+
+    def test_code_hash_covers_the_simulation_code(self):
+        import run_study
+        names = {p.name for p in run_study.code_files()}
+        self.assertTrue({'config.py', 'run_study.py', 'builder.py', 'tmle.py',
+                         'learners.py', 'tmle_b.py'} <= names)
+        self.assertEqual(run_study.code_hash(), run_study.code_hash())
 
     def _task(self, estimates, boot=10, methods=('IPW',)):
         """One task with run_method replaced by a list of return values."""
