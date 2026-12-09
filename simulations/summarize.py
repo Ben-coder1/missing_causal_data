@@ -7,7 +7,7 @@ Usage (from simulations/):
 For each (scenario, spec, method label) it reports, all x 100 where the
 paper does: bias, empirical SE, mean bootstrap SE, 95% coverage from the
 bootstrap Wald interval, the percentile interval and (TMLE-A/B and CV-TMLE-A/B
-only) the EIF interval, plus runtime. For the table3 study the paper's Table 3 values are
+only) the EIF interval. For the table3 study the paper's Table 3 values are
 joined alongside. Writes summary.csv, summary.md and heatmap_*.png into each
 run directory, plus table3_comparison.md (ours / paper, laid out like the
 paper's Table 3) when the paper's values are available.
@@ -102,11 +102,6 @@ def summarize_frame(raw, truth=None):
                              if has_if.any() else np.nan)
             row['n_eif_ci'] = int(has_if.sum())
             row['eif_se_x100'] = 100 * ok['if_se'].mean() if has_if.any() else np.nan
-            row['ms_per_fit'] = 1000 * ok['seconds_point'].mean()
-            if has_boot.any() and ok['boot_ok'].sum() > 0:
-                n_boot = (ok['boot_ok'] + ok['boot_failed'].fillna(0)).replace(0, np.nan)
-                row['s_per_bootstrap'] = ok['seconds_boot'].mean()
-                row['ms_per_boot_fit'] = 1000 * (ok['seconds_boot'] / n_boot).mean()
         key = (scenario, spec, label)
         if key in PAPER_TABLE3:
             paper = PAPER_TABLE3[key]
@@ -148,7 +143,6 @@ def to_markdown(summary, title):
     if has_paper:
         columns += [('Paper bias', 'paper_bias', 2), ('Paper SE', 'paper_se', 2),
                     ('Paper CP', 'paper_cp', 1)]
-    columns += [('ms/fit', 'ms_per_fit', 1)]
 
     lines = [f'# {title}', '',
              f'Truth E(Y^a={ESTIMAND_A}) is shown per scenario. Bias and SE are x 100; '
@@ -304,22 +298,6 @@ def make_heatmaps(summary, out_dir, title):
         save(fig, 'heatmap_se.png')
         written.append('heatmap_se.png')
 
-    runtime = _pivot(summary, 'ms_per_fit')
-    if runtime.notna().any().any():
-        boot = _pivot(summary, 's_per_bootstrap') if 's_per_bootstrap' in summary else None
-        panels = 2 if boot is not None and boot.notna().any().any() else 1
-        fig, axes = figure(runtime, panels)
-        values = runtime.to_numpy(float)
-        _heatmap(axes[0, 0], runtime, 'magma_r', Normalize(0, np.nanmax(values)), '{:.1f}',
-                 'ms per point estimate', fig)
-        axes[0, 0].set_title('Runtime: ms per point estimate')
-        if panels == 2:
-            _heatmap(axes[0, 1], boot, 'magma_r', Normalize(0, np.nanmax(boot.to_numpy(float))),
-                     '{:.1f}', 's per full bootstrap', fig)
-            axes[0, 1].set_title('Runtime: s per bootstrap (all resamples)')
-            axes[0, 1].set_yticks([])
-        save(fig, 'heatmap_runtime.png')
-        written.append('heatmap_runtime.png')
     return written
 
 
