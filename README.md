@@ -96,27 +96,28 @@ size.
 | Command | What it does |
 |---|---|
 | `make install` | install the simulations' Python dependencies |
-| `make test` | simulation unit tests (about 2 minutes) |
+| `make test` | simulation unit tests (about 15 seconds) |
 | `make smoke` | 4 datasets x 10 bootstraps for `STUDY`: checks the pipeline end to end |
-| `make study-small` | 100 datasets x 100 bootstraps for each study in `STUDIES` (default `table3`) |
-| `make study` | the paper's scale, 1,000 x 1,000, for each study in `STUDIES` (days on a laptop, because of MI) |
-| `make table3-no-mi-small` | Table 3 without MI, 100 x 100 (a few minutes) |
-| `make table3-no-mi` | Table 3 without MI at the paper's scale (about 6 hours) |
-| `make study-families` | the D1-D4 family studies in `FAMILY_STUDIES`: 500 datasets, no bootstrap |
-| `make study-families-boot` | the families study, TMLE-A/TMLE-B, 100 x 100 |
-| `make study-families-boot-with-cv` | the families study, TMLE-A/TMLE-B and CV-TMLE-A/CV-TMLE-B, 100 x 100 |
-| `make study-families-boot-cv` | the families study, CV-TMLE-A/CV-TMLE-B only, 100 x 100 |
-| `make study-many-covariates` | ten covariates at n = 100: 500 datasets, no bootstrap |
-| `make study-many-covariates-t5` | heavy-tailed covariates at n = 100 and 500: 500 datasets, no bootstrap |
-| `make study-many-covariates-large-n` | ten covariates at n = 5,000 and 10,000: 250 datasets, no bootstrap |
-| `make ml-small` | TMLE-A/TMLE-B on `STUDY` with the pi models from `LEARNER`: 100 datasets, no bootstrap, influence-function CIs. `LEARNER` applies to studies without their own learner list, such as `table3` |
+| `make table3` | 1,000 datasets, no bootstrap, for each study in `STUDIES` (default `table3`); TMLE gets influence-function CIs |
+| `make table3-boot` | the paper's scale, 1,000 datasets x 1,000 bootstraps, for each study in `STUDIES` (days on a laptop, because of MI) |
+| `make table3-boot-small` | 100 datasets x 100 bootstraps for each study in `STUDIES` |
+| `make table3-no-mi` | Table 3 without MI, 1,000 datasets, no bootstrap |
+| `make table3-no-mi-boot` | Table 3 without MI at the paper's scale, 1,000 x 1,000 (about 6 hours) |
+| `make table3-no-mi-boot-small` | Table 3 without MI, 100 x 100 (a few minutes) |
+| `make families` | the D1-D4 family studies in `FAMILY_STUDIES`: 500 datasets, no bootstrap |
+| `make families-boot` | the families study, TMLE-A/TMLE-B, 100 x 100 |
+| `make families-cv-boot` | the families study, TMLE-A/TMLE-B and CV-TMLE-A/CV-TMLE-B, 100 x 100 |
+| `make families-cv-only-boot` | the families study, CV-TMLE-A/CV-TMLE-B only, 100 x 100 |
+| `make many-covariates` | ten covariates at n = 100: 500 datasets, no bootstrap |
+| `make many-covariates-t5` | heavy-tailed covariates at n = 100 and 500: 500 datasets, no bootstrap |
+| `make many-covariates-large-n` | ten covariates at n = 5,000 and 10,000: 250 datasets, no bootstrap |
+| `make tmle-learner` | TMLE-A/TMLE-B on `STUDY` with the pi models from `LEARNER`: 100 datasets, no bootstrap, influence-function CIs. `LEARNER` applies to studies without their own learner list, such as `table3` |
 | `make compare-original` | the package against the authors' R code on their datasets (needs R and the authors' R packages) |
 | `make summarize` | rebuild tables and heatmaps for every run folder in `RESULTS` |
-| `make profile` | profile the Table 3 methods in Scenario III and draw a runtime heatmap |
 | `make clean-results` | delete smoke-test results |
 
-For example, `make study-small STUDIES=table3_no_mi JOBS=8` or
-`make ml-small STUDY=table3 LEARNER=spline`.
+For example, `make table3 STUDIES=table3_no_mi JOBS=8` or
+`make tmle-learner STUDY=table3 LEARNER=spline`.
 
 ## AI use statement
 

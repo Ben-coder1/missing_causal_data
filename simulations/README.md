@@ -16,11 +16,11 @@ Run `make` from the repository root (the Makefile lives there):
 make install        # numpy, scipy, scikit-learn, statsmodels, pandas, matplotlib, tqdm
 make test           # unit tests
 make smoke          # 4 datasets x 10 bootstraps: checks the whole pipeline in about a minute
-make study-small    # 100 datasets x 100 bootstraps
-make study          # the paper's scale: 1,000 datasets x 1,000 bootstraps
-make ml-small       # step 3: TMLE with MLP pi models (LEARNER=), 100 datasets, EIF-based CIs
+make table3         # 1,000 datasets, no bootstrap (TMLE gets EIF-based CIs)
+make table3-boot    # the paper's scale: 1,000 datasets x 1,000 bootstraps
+make table3-boot-small  # 100 datasets x 100 bootstraps
+make tmle-learner   # TMLE with ML pi models (LEARNER=), 100 datasets, EIF-based CIs
 make compare-original  # the package vs the authors' R code on their own datasets (needs R)
-make profile        # where the time goes, per method
 make help           # every target and variable
 ```
 
@@ -38,24 +38,23 @@ simulations/
   config.py           studies (scenario x spec x method grids) and run scales
   run_study.py        runs a study in parallel with bootstrap; writes raw.csv
   summarize.py        bias, SE, coverage tables (next to the paper's values) and heatmaps
-  profile_methods.py  cProfile of each method and a runtime-share heatmap
   paper_values.py     published Table 3, for comparison
-  _package.py         loads TMLEA/TMLEB from ../python_package/src
+  _package.py         imports TMLEA/TMLEB (and CVTMLEA/CVTMLEB) from the missing_tmle package
   dgp/
     common.py         shared U1-U3, L_M1, L_M2, L_O, Y; the ObservedData container
     builder.py        scenario builder: true nuisances in, simulator + truth + diagnostics out
     scenarios.py      Scenarios I, II, III, built with the builder; SCENARIOS = paper + families
-    families.py       step 4 families D1-D4 (x structures I, IA, IB) and stress dials
+    families.py       families D1-D4 (x structures I, IA, IB) and stress dials
     truth.py          exact E(Y^a) by enumeration (0.2876; the paper reports 0.288)
   methods/
     cc.py             complete cases, then complete-data TMLE
     mi.py             MICE (m = 50; binary variables only), then complete-data TMLE, as in the paper
-    ice.py            ICE-A / ICE-B / ICE-C (Web Appendix G)
-    ipw.py            IPW-A / IPW-B / IPW-C (Web Appendix G)
+    ice.py            ICE-A / ICE-B (Web Appendix G)
+    ipw.py            IPW-A / IPW-B (Web Appendix G)
     tmle.py           wrapper around the package's TMLEA / TMLEB (SE from the package's influence functions)
   nuisance/
-    specs.py          correct, misspecified-outcome and misspecified-exposure models
-    learners.py       ML learners for TMLE's pi models (step 3)
+    working_models.py correct, misspecified-outcome and misspecified-exposure models
+    learners.py       ML learners for TMLE's pi models
     fast_logistic.py  Newton logistic MLE used by the parametric models
   tests/              unit tests (`make test`)
   compare_to_original/  the package vs the authors' R code, dataset by dataset (see its README)
@@ -68,10 +67,10 @@ The data-generating code is written for these simulation studies, not as a
 general library. The scenario builder (`dgp/builder.py`) covers a binary
 exposure, a binary or numeric outcome and the paper's three missingness
 structures (MNAR indicators only with `check=False`, where the methods are
-not valid). The paper's scenarios (`dgp/scenarios.py`) and the step 4 families
+not valid). The paper's scenarios (`dgp/scenarios.py`) and the D1-D4 families
 (`dgp/families.py`) fix their covariates, models and calibrated intercepts,
 and turn only the dials listed below. The working-model builders
-(`build_paper_models`, `build_family_models` in `nuisance/specs.py`) are
+(`build_paper_models`, `build_family_models` in `nuisance/working_models.py`) are
 likewise written for those covariates. Other designs would need new code.
 
 All scenarios share the covariates and outcome from Web Appendix M:
@@ -85,7 +84,7 @@ They differ in how A and the observation indicators are generated:
 | II | I_A: separate R_A and joint R_L, with unmeasured U4-U6 | A 21%, L_M 18% |
 | III | I_B: separate R_A, R_L1, R_L2 | A 28%, L_M1 18%, L_M2 20% |
 
-### Building a scenario (step 4)
+### Building a scenario
 
 A scenario is defined by its true nuisances with `dgp/builder.py`:
 
@@ -117,11 +116,11 @@ and, in one large sample (so rare strata can be missed), that probabilities
 satisfy positivity (pass
 `check=False` to break it on purpose). To run it in a study, add it
 to `SCENARIOS`, reference it in `config.py`, and give it working models in
-`nuisance/specs.py`: `choose_models` knows only the paper's scenarios and D1-D4,
+`nuisance/working_models.py`: `choose_models` knows only the paper's scenarios and D1-D4,
 so the example above can be simulated but not yet run as a study. Scenarios I to III are built this
 way and reproduce the original hand-written versions draw for draw.
 
-### Step 4 families and stress dials
+### D1-D4 families and stress dials
 
 `dgp/families.py` defines four families on shared covariates with a
 continuous confounder (U1, U2 ~ N(0, 1), U3 ~ Ber(0.5); binary L_O and
@@ -145,19 +144,21 @@ IA/IB). L_M is ordered (L_M2, L_M1), binary first. Truth is Monte Carlo
 
 Stress dials, on D2 in structure I: positivity (`D2-I-pos2`, `D2-I-pos3`
 scale the exposure's linear predictor by 2 and 3), missingness rate
-(`D2-I-miss15`, `D2-I-miss50`), and sample size (the `step4_n` study, one run per
+(`D2-I-miss15`, `D2-I-miss50`), and sample size (the `families_n` study, one run per
 n in `SAMPLE_SIZES` = 500 to 10,000).
 
 Missingness shape, in IA and IB: by default D2 and D4 have nonlinear
 missingness models and D1 and D3 linear ones. `D1-IA-nlmiss` and
 `D1-IB-nlmiss` give D1 nonlinear missingness, and `D2-IA-linmiss` and
-`D2-IB-linmiss` give D2 linear missingness, so the `step4_missing_shape` study
+`D2-IB-linmiss` give D2 linear missingness, so the `families_missing_shape` study
 crosses exposure shape with missingness shape. `make_family(family,
 structure, gamma, missing_share, missingness)` builds any other combination
 of these dials.
 
-Step 4 studies run TMLE only (TMLE-A in I and IA, TMLE-B in IB), each with
-two pi learners, `logistic_main` and `mlp`, under two outcome specs:
+The family studies run TMLE only (TMLE-A in I and IA, TMLE-B in IB), each with
+four pi learners, `logistic_main`, `spline` (spline logistic regression), and
+`spline_int2` and `spline_int3` (with two-way and three-way interactions of the
+covariates' bases), under two outcome specs:
 
 - `main_effects`: the outcome GLM on A, L_O, L_M1, L_M2 (mildly wrong in
   D1/D2, clearly wrong in D3/D4).
@@ -165,17 +166,20 @@ two pi learners, `logistic_main` and `mlp`, under two outcome specs:
   structure).
 
 The pi models (pi_A, pi_RA, pi_RL) come from the learner; backward
-regressions have only binary inputs and stay saturated. The MLP is fixed at
-`MLP_PARAMS` in `nuisance/learners.py` ((32, 16), alpha 1e-3). Settings are
-changed in Python only, in a study in `config.py`:
+regressions have only binary inputs and stay saturated. The spline learner
+(`SplineLogistic` in `nuisance/learners.py`) puts cubic splines (5 knots) on
+the continuous columns, keeps binary columns as they are, and fits an
+L2-penalized logistic regression. The paper also reports TMLE with HAL
+(via the R package hal9001) in one sentence; the authors' code does not
+include it, and it is not used here. Settings are changed in Python only, in a study in `config.py`:
 
 ```python
-'my_study': dict(_STEP4, scenarios=['D2-I'],
-                 learners=['mlp', ('mlp64', make_pipeline(StandardScaler(), MLPClassifier((64,))))],
-                 learner_params={'mlp': {'alpha': 0.01}}),
+'my_study': dict(_FAMILY_STUDY, scenarios=['D2-I'],
+                 learners=['spline', ('lr_l1', LogisticRegression(penalty='l1', solver='saga'))],
+                 learner_params={'spline': {'n_knots': 8}}),
 ```
 
-A learner is a built-in name (`logistic_main`, `rf`, `gbm`, `mlp`), any
+A learner is a built-in name (`logistic_main`, `spline`, `spline_int2`, `spline_int3`), any
 classifier object with `fit` and `predict_proba`, or a `(name, model)` pair;
 `learner_params` overrides a built-in learner's defaults. The same arguments
 work in `choose_models(spec, meta, learner, 'TMLE', learner_params)`. A model
@@ -185,18 +189,22 @@ resumed run notices most but not all changes to it. With more than one
 job it must be picklable (no lambdas).
 
 ```bash
-make fast                    # step4, step4_positivity, step4_missing, step4_n, step4_missing_shape
-make fast STEP4=step4        # one of them
+make families                            # all five family studies
+make families FAMILY_STUDIES=families    # one of them
+make families-boot                       # families, TMLE-A/B, 100 x 100 bootstraps
+make families-cv-boot                    # families, TMLE-A/B and CV-TMLE-A/B, 100 x 100
+make families-cv-only-boot               # families, CV-TMLE-A/B only, 100 x 100
 ```
 
-At `fast` (500 datasets, no bootstrap) one dataset takes about 0.85 s (the
-two MLP fits dominate), so `step4` is about 1.5 core-hours.
+The method `CVTMLE` runs the package's cross-fitted TMLE-A/B (`CVTMLEA` /
+`CVTMLEB`, 5 folds) with the same pi models; its labels are CVTMLE-A and CVTMLE-B.
+
 
 Seeds: the paper's scenarios keep their seed index, so the same datasets are
 drawn as in earlier runs (MI's imputation draws changed, so MI estimates differ); new scenarios get a stable index from their name.
 
-For step 4 runs not compared with the authors' R code, `make fast` runs
-500 datasets with no bootstrap at n = 2,500 (MI keeps m = 50). A study's
+For the family studies, not compared with the authors' R code, `make families` runs
+500 datasets with no bootstrap at n = 2,500. A study's
 `sizes` in `config.py` overrides n, and a run with n other than 2,500 gets
 `_n<n>` in its folder name.
 
@@ -218,7 +226,7 @@ In Scenario II, the misspecified-exposure spec also misspecifies pi_RA (L_O + L_
 
 Backward (pseudo-outcome) regressions are saturated. The package fits models
 on the columns it is given, so each specification is passed in as a model
-object that builds its own design matrix (`nuisance/specs.py`).
+object that builds its own design matrix (`nuisance/working_models.py`).
 
 The method variant follows the scenario's assumption (ICE-A in I and II,
 ICE-B in III). A suffixed name such as `TMLE-A` forces a variant.
@@ -246,8 +254,10 @@ about 2 Monte Carlo SEs) and is not part of `compare_to_original/`.
 
 ## Inference
 
-As in the paper, confidence intervals come from a nonparametric bootstrap
-(1,000 resamples at full scale). `raw.csv` stores the bootstrap SE, Wald
+By default (`make table3`, scale `r1000_b0`) runs have no bootstrap: only
+TMLE gets confidence intervals, from its EIF-based SE. The `-boot` targets
+add the paper's nonparametric bootstrap (1,000 resamples with
+`make table3-boot`, scale `paper`). `raw.csv` stores the bootstrap SE, Wald
 intervals (estimate +/- 1.96 SE) and percentile intervals. TMLE rows also
 carry an EIF-based SE, which the paper used for its HAL results and which we
 use for the ML learners, where the bootstrap would be very slow.
@@ -255,29 +265,31 @@ use for the ML learners, where the bootstrap would be very slow.
 Every method sees the same datasets and the same bootstrap resamples, so
 comparisons between methods are paired.
 
-## Step 3: machine-learning pi models
+## Machine-learning pi models
 
-`make ml-small LEARNER={logistic_main, rf, gbm, mlp}` replaces pi_A, pi_RA and
+`make tmle-learner LEARNER={logistic_main, spline}` replaces pi_A, pi_RA and
 pi_RL in TMLE (the package's estimators interface), running TMLE only. `LEARNER=spec`
 (called `parametric` in earlier results) keeps the spec's own pi models, and
 the other methods always use them. `choose_models(spec, meta, learner,
-method, learner_params)` in `nuisance/specs.py` returns every model a method
+method, learner_params)` in `nuisance/working_models.py` returns every model a method
 fits. The
 outcome model stays as the specification says, so `misspecified_outcome` with
 an ML learner asks whether flexible pi models keep TMLE consistent. Models are
 fit in-sample, as in the paper's Algorithm 1 (no cross-fitting). ML
 probabilities are bounded to [0.001, 0.999].
 
-With in-sample MLP pi models the point estimates stay close to unbiased, but
-the influence-function SE is unreliable (coverage 85% in Scenario I, 99-100%
-in II and III, `results/table3_r1000_b0_mlp_TMLE/`), as the paper's
-conditions for that variance estimator warn. The same SE also under-covers
+Neural networks, random forests and gradient boosting were removed as
+learners: their probabilities go to 0 and 1 too readily, which inflates the
+1/pi weights. With the earlier in-sample MLP the point estimates stayed close
+to unbiased, but the influence-function SE was unreliable (coverage 85% in
+Scenario I, 99-100% in II and III, `results/table3_r1000_b0_mlp_TMLE/`), and
+cross-fitting did not fix it. The same SE also under-covers
 with logistic models when the exposure model is misspecified (88% and 92%),
 where the paper used the bootstrap.
 
 The paper's covariates are three binary variables, so a saturated logistic
 model is already correct, and ML can only match it, not beat it. Richer DGPs
-(step 4) are where the learners should matter.
+(the D1-D4 families) are where the learners should matter.
 
 ## Runtime
 

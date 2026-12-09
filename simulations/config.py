@@ -2,7 +2,8 @@
 
 A study is a grid of scenarios x specifications x methods. Scales set the
 number of simulated datasets (reps) and bootstrap resamples (boot); the
-paper's design is the 'full' scale.
+paper's design is the 'paper' scale; the default, 'r1000_b0', is the
+paper's 1,000 datasets without the bootstrap.
 """
 
 from sklearn.calibration import CalibratedClassifierCV
@@ -65,12 +66,11 @@ STUDIES['many_covariates_large_n'] = dict(
     learners=['logistic_main', 'spline', 'spline_int2', 'spline_int3', MLP])
 
 SCALES = {
-    'full': {'reps': 1000, 'boot': 1000, 'n': 2500},   # the paper's design
-    'small': {'reps': 100, 'boot': 100, 'n': 2500},    # make study-small
-    'smoke': {'reps': 4, 'boot': 10, 'n': 2500},       # make smoke
-    # Family-study runs that are not compared with the authors' R code: fewer
-    # datasets, no bootstrap (MI keeps m = 50).
-    'fast': {'reps': 500, 'boot': 0, 'n': 2500},
+    'paper': {'reps': 1000, 'boot': 1000, 'n': 2500},    # the paper's design; make table3-boot
+    'r1000_b0': {'reps': 1000, 'boot': 0, 'n': 2500},    # the default; make table3
+    'r100_b100': {'reps': 100, 'boot': 100, 'n': 2500},  # make table3-boot-small
+    'r500_b0': {'reps': 500, 'boot': 0, 'n': 2500},      # make families: fewer datasets
+    'smoke': {'reps': 4, 'boot': 10, 'n': 2500},         # make smoke
 }
 
 DEFAULT_N = 2500        # run names add the sample size when it differs

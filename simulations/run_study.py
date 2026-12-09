@@ -1,6 +1,7 @@
-"""Run a simulation study: scenarios x specs x methods x reps, with bootstrap.
+"""Run a simulation study: scenarios x specs x methods x reps, optionally with bootstrap.
 
-Run it through the Makefile (make study-small, make fast, ...). Studies,
+Run it through the Makefile (make table3, make table3-boot, make families, ...).
+By default a run has 1,000 datasets and no bootstrap (scale r1000_b0). Studies,
 sample sizes and learner settings are set in Python, in config.py. Each run
 folder is summarized when it finishes (summarize.py).
 
@@ -10,9 +11,11 @@ appended to results/<run>/raw.csv as tasks finish, so an interrupted run
 resumes where it stopped when started again with the same arguments
 (settings.json records them; a mismatch is refused).
 
-CIs: Wald intervals from the bootstrap SE (estimate +/- 1.96 SE_boot) and
-percentile intervals are both stored; summarize.py reports coverage for
-each, plus EIF-based coverage for TMLE.
+CIs: with a bootstrap (boot > 0), Wald intervals from the bootstrap SE
+(estimate +/- 1.96 SE_boot) and percentile intervals are stored for every
+method. TMLE-A/B and CV-TMLE-A/B also store the influence-function SE
+(if_se), which gives their only intervals in no-bootstrap runs (the
+default). summarize.py reports coverage for each available interval.
 """
 
 import argparse
@@ -83,7 +86,7 @@ def _method_rngs(method_seq, name):
 
 
 def run_task(job):
-    """One (scenario, rep): all specs x methods, point estimate + bootstrap."""
+    """One (scenario, rep): all specs x methods, point estimate (+ bootstrap if boot > 0)."""
     scenario, rep, n, boot, specs_names, method_names, learners, study, learner_params = job
     seq = np.random.SeedSequence([BASE_SEED, SCENARIO_INDEX[scenario], rep])
     data_seq, boot_seq, method_seq = seq.spawn(3)
@@ -95,7 +98,6 @@ def run_task(job):
     rows = []
     for specs_name, name, learner in expected_combos(specs_names, method_names, learners):
         models = choose_models(specs_name, data.meta, learner, name, learner_params)
-        method_data = data
         learner = learner_name(learner)
         row_label = label(name, ident)
         if len(learners) > 1 and uses_pi(name):
@@ -106,7 +108,7 @@ def run_task(job):
         rng, rng_boot = _method_rngs(method_seq, name)
         start = time.perf_counter()
         try:
-            result = _estimate(name, method_data, models, rng)
+            result = _estimate(name, data, models, rng)
         except MethodNotAvailable as exc:
             row['error'] = f'not available: {exc}'
             rows.append(row)
@@ -120,17 +122,20 @@ def run_task(job):
         if_se = result.get('if_se', '')
         row['if_se'] = if_se if if_se != '' and np.isfinite(if_se) else ''
 
+        if not boot:
+            rows.append(row)
+            continue
         start = time.perf_counter()
         estimates, failed = [], 0
         for index in boot_index:
             try:
-                estimates.append(_estimate(name, method_data.subset(index),
+                estimates.append(_estimate(name, data.subset(index),
                                            models, rng_boot)['estimate'])
             except Exception:
                 failed += 1
         row['seconds_boot'] = time.perf_counter() - start
         row['boot_ok'], row['boot_failed'] = len(estimates), failed
-        if boot and len(estimates) < MIN_BOOT_SUCCESS * boot:
+        if len(estimates) < MIN_BOOT_SUCCESS * boot:
             row['boot_error'] = f'{failed} of {boot} resamples failed'
         elif len(estimates) >= 2:
             row['boot_se'] = float(np.std(estimates, ddof=1))
@@ -228,7 +233,7 @@ def main(argv=None, summarize=True):
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--study', choices=STUDIES, default='table3')
     parser.add_argument('--scale', choices=SCALES, default=None,
-                        help='preset reps/boot/n (full = the paper).')
+                        help='preset reps/boot/n (default r1000_b0; paper = 1,000 x 1,000).')
     parser.add_argument('--reps', type=int)
     parser.add_argument('--boot', type=int)
     parser.add_argument('--jobs', type=int, default=os.cpu_count())
@@ -240,7 +245,7 @@ def main(argv=None, summarize=True):
     parser.add_argument('--out', type=Path, default=HERE / 'results')
     args = parser.parse_args(argv)
 
-    preset = SCALES[args.scale or 'small']
+    preset = SCALES[args.scale or 'r1000_b0']
     reps = args.reps or preset['reps']
     boot = preset['boot'] if args.boot is None else args.boot
     scale = args.scale if (args.scale and args.reps is None and args.boot is None) else None

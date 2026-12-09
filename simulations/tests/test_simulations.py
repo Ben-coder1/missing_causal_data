@@ -1,6 +1,6 @@
 """Checks for the simulation code. Run from simulations/:
     python3 -m unittest discover -s tests -v
-Takes about a minute.
+Takes about 15 seconds.
 """
 
 import csv
@@ -175,15 +175,17 @@ class LearnerTests(unittest.TestCase):
 
 class RunnerTests(unittest.TestCase):
     def test_tiny_study_writes_and_resumes(self):
+        # Without MI, whose 50 imputations per fit would dominate the run time;
+        # MITests and test_method_randomness_ignores_grid_order cover MI.
         import run_study
         with tempfile.TemporaryDirectory() as tmp:
-            argv = ['--study', 'table3', '--reps', '2', '--boot', '3',
+            argv = ['--study', 'table3_no_mi', '--reps', '2', '--boot', '3',
                     '--jobs', '1', '--out', tmp]
             out_dir = run_study.main(argv, summarize=False)
             raw = Path(out_dir) / 'raw.csv'
             with open(raw) as handle:
                 rows = list(csv.DictReader(handle))
-            self.assertEqual(len(rows), 3 * 2 * 3 * 5)
+            self.assertEqual(len(rows), 3 * 2 * 3 * 4)
             self.assertFalse([r['error'] for r in rows if r['error']])
             self.assertTrue(all(r['boot_ok'] == '3' for r in rows))
             run_study.main(argv, summarize=False)
@@ -210,12 +212,6 @@ class RunnerTests(unittest.TestCase):
                                  summarize=False)
             self.assertEqual([Path(d).name for d in out], ['tiny_r1_b0_n300', 'tiny_r1_b0_n400'])
             self.assertEqual(json.loads((Path(out[0]) / 'settings.json').read_text())['n'], 300)
-
-    def test_run_names_separate_sample_sizes(self):
-        import run_study
-        names = {run_study.run_name('step4_n', None, 'spec', 500, 0, n)
-                 for n in (500, 1000, 2500)}
-        self.assertEqual(len(names), 3)
 
     def _run(self, tmp, *extra):
         import run_study

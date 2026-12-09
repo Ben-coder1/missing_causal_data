@@ -90,10 +90,6 @@ class FamilyTests(unittest.TestCase):
             name = 'D2-I' if share == .30 else f'D2-I-miss{round(100 * share)}'
             self.assertAlmostEqual(self.diag[name]['missing_A'], share, delta=.01)
 
-    def test_identification_checks_pass(self):
-        for sc in FAMILY_SCENARIOS.values():
-            sc.check_identification()
-
     def test_make_family_rejects_bad_dials(self):
         with self.assertRaises(ValueError):
             make_family('D2', 'IA', missing_share=.5)

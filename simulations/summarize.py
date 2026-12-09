@@ -1,13 +1,13 @@
 """Summarize raw study results into tables and heatmaps.
 
 Usage (from simulations/):
-    python summarize.py results/table3_small [more run dirs ...]
+    python summarize.py results/table3_r100_b100 [more run dirs ...]
 (the Makefile runs it; summarize_dir(run_dir, plots=False) skips the plots)
 
 For each (scenario, spec, method label) it reports, all x 100 where the
 paper does: bias, empirical SE, mean bootstrap SE, 95% coverage from the
-bootstrap Wald interval, the percentile interval and (TMLE only) the EIF
-interval, plus runtime. For the table3 study the paper's Table 3 values are
+bootstrap Wald interval, the percentile interval and (TMLE-A/B and CV-TMLE-A/B
+only) the EIF interval, plus runtime. For the table3 study the paper's Table 3 values are
 joined alongside. Writes summary.csv, summary.md and heatmap_*.png into each
 run directory, plus table3_comparison.md (ours / paper, laid out like the
 paper's Table 3) when the paper's values are available.
@@ -186,7 +186,7 @@ def comparison_markdown(summary):
     has_boot = summary.get('cp_wald', pd.Series(dtype=float)).notna().any()
     cp_col = 'cp_wald' if has_boot else 'cp_eif'
     cp_note = ('Our CP is from the bootstrap Wald interval.' if has_boot else
-               'Our CP is from the influence-function interval (TMLE only; the other '
+               'Our CP is from the influence-function interval (TMLE-A/B and CV-TMLE-A/B only; the other '
                'methods have no per-dataset interval without a bootstrap).')
     reps = int(summary['n_reps'].max())
     lines = ['# Table 3 replication: ours vs paper', '',
