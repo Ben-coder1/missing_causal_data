@@ -18,19 +18,19 @@ STUDIES = {
 # Table 3 without MI, which takes most of the run time (50 imputations per fit).
 STUDIES['table3_no_mi'] = dict(STUDIES['table3'], methods=['CC', 'ICE', 'IPW', 'TMLE'])
 
-# Step 4 (dgp/families.py): TMLE only, logistic_main vs MLP pi models.
+# The D1-D4 families (dgp/families.py): TMLE only, logistic_main vs MLP pi models.
 _FAMILY_CELLS = [f'{f}-{s}' for f in ('D1', 'D2', 'D3', 'D4') for s in ('I', 'IA', 'IB')]
-_STEP4 = {'specs': ['main_effects', 'true_outcome'], 'methods': ['TMLE'],
-          'learners': ['logistic_main', 'mlp']}
+_FAMILY_STUDY = {'specs': ['main_effects', 'true_outcome'], 'methods': ['TMLE'],
+                 'learners': ['logistic_main', 'mlp']}
 STUDIES.update({
-    'step4': dict(_STEP4, scenarios=_FAMILY_CELLS),
-    'step4_positivity': dict(_STEP4, scenarios=['D2-I', 'D2-I-pos2', 'D2-I-pos3']),
-    'step4_missing': dict(_STEP4, scenarios=['D2-I-miss15', 'D2-I', 'D2-I-miss50']),
+    'families': dict(_FAMILY_STUDY, scenarios=_FAMILY_CELLS),
+    'families_positivity': dict(_FAMILY_STUDY, scenarios=['D2-I', 'D2-I-pos2', 'D2-I-pos3']),
+    'families_missing': dict(_FAMILY_STUDY, scenarios=['D2-I-miss15', 'D2-I', 'D2-I-miss50']),
     # Sample-size dial: one run folder per n in SAMPLE_SIZES.
-    'step4_n': dict(_STEP4, scenarios=['D2-I', 'D4-I'], sizes=list(SAMPLE_SIZES)),
+    'families_n': dict(_FAMILY_STUDY, scenarios=['D2-I', 'D4-I'], sizes=list(SAMPLE_SIZES)),
     # Missingness shape crossed with exposure shape (IA and IB): linear or
     # nonlinear exposure x linear or nonlinear missingness, outcome linear.
-    'step4_missing_shape': dict(_STEP4, scenarios=[
+    'families_missing_shape': dict(_FAMILY_STUDY, scenarios=[
         name for s in ('IA', 'IB')
         for name in (f'D1-{s}', f'D1-{s}-nlmiss', f'D2-{s}-linmiss', f'D2-{s}')]),
 })
@@ -39,7 +39,7 @@ SCALES = {
     'full': {'reps': 1000, 'boot': 1000, 'n': 2500},   # the paper's design
     'small': {'reps': 100, 'boot': 100, 'n': 2500},    # make study-small
     'smoke': {'reps': 4, 'boot': 10, 'n': 2500},       # make smoke
-    # Step 4 runs that are not compared with the authors' R code: fewer
+    # Family-study runs that are not compared with the authors' R code: fewer
     # datasets, no bootstrap (MI keeps m = 50).
     'fast': {'reps': 500, 'boot': 0, 'n': 2500},
 }

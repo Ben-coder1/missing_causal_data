@@ -1,4 +1,4 @@
-"""Checks for the step 4 families and stress dials (dgp/families.py).
+"""Checks for the D1-D4 families and stress dials (dgp/families.py).
 Run from simulations/:  python3 -m unittest tests.test_families -v
 """
 
@@ -122,13 +122,13 @@ class FamilyTests(unittest.TestCase):
 
 class FamilySpecTests(unittest.TestCase):
     def test_saturated_refuses_continuous_columns(self):
-        from nuisance.specs import Saturated
+        from nuisance.working_models import Saturated
         with self.assertRaises(ValueError):
             Saturated()(np.column_stack((np.ones(4), [.1, .5, 2., 3.])))
 
     def test_specs_fit_and_true_outcome_uses_generating_terms(self):
         from nuisance import choose_models
-        from nuisance.specs import true_outcome_terms
+        from nuisance.working_models import true_outcome_terms
         d = SCENARIOS['D3-IB'](np.random.default_rng(1), 400)
         for specs_name in ('main_effects', 'true_outcome'):
             models = choose_models(specs_name, d.meta)
@@ -275,7 +275,7 @@ class FamilySpecTests(unittest.TestCase):
             raw.write_bytes(whole[:-3] + 'é'.encode()[:1])
             self.assertEqual(run_study.completed_datasets(raw, expected), {('I', 0)})
 
-    def test_step4_task_runs_both_learners(self):
+    def test_family_task_runs_both_learners(self):
         import run_study
         rows = run_study.run_task(('D2-IB', 0, 600, 0, ['main_effects'], ['TMLE'],
                                    ['logistic_main', 'mlp'], 'test', None))

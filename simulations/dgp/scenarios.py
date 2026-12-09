@@ -95,7 +95,7 @@ PAPER_SCENARIOS = {
     'III': scenario_III,
 }
 
-# Step 4 families D1-D4 and the stress dials (dgp/families.py).
+# The D1-D4 families and the stress dials (dgp/families.py).
 from .families import FAMILY_SCENARIOS  # noqa: E402
 
 SCENARIOS = {**PAPER_SCENARIOS, **FAMILY_SCENARIOS}

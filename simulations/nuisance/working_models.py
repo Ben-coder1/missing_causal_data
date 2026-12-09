@@ -124,7 +124,7 @@ def choose_models(specs_name, meta, learner='spec', method=None, learner_params=
     """Every working model one method fits, for one scenario, spec and learner.
 
     The spec gives the outcome, backward and pi models: the D1-D4 models
-    for a step 4 family, the paper's models for everything else. A learner
+    for a D1-D4 family, the paper's models for everything else. A learner
     other than 'spec' then replaces the three pi models (pi_A, pi_RA,
     pi_RL); only TMLE takes a learner, so with another method it must be
     'spec', and method is required whenever learner is not 'spec'.
@@ -185,7 +185,7 @@ def build_paper_models(specs_name, meta):
 
 
 
-# ------------------------------------------------------ step 4 families
+# ------------------------------------------------------ D1-D4 families
 class Terms:
     """Design from named terms: `names` labels the columns of the package's
     X for this stage, and terms(c) returns a list of arrays built from c[name].
@@ -210,7 +210,7 @@ def true_outcome_terms(nonlinear):
 
 
 def build_family_models(specs_name, meta):
-    """Models for the step 4 families (dgp/families.py).
+    """Models for the D1-D4 families (dgp/families.py).
 
     main_effects   what a practitioner would fit: every GLM on main effects
                    (outcome on [1, A, L_O, L_M]; pi_A, pi_RA and pi_RL on
@@ -219,11 +219,11 @@ def build_family_models(specs_name, meta):
                    which is exactly correct in every structure (each R is
                    independent of Y given A and L).
     Backward regressions have binary inputs only (L_O, and L_M2 first in
-    TMLE-B), so they are saturated, i.e. exact. Step 4 compares TMLE's pi
+    TMLE-B), so they are saturated, i.e. exact. The family studies compare TMLE's pi
     learners (logistic_main vs mlp) on top of these.
     """
     if specs_name not in FAMILY_SPECS:
-        raise ValueError(f'Unknown spec {specs_name!r} for a step 4 family; choose from {FAMILY_SPECS}.')
+        raise ValueError(f'Unknown spec {specs_name!r} for a D1-D4 family; choose from {FAMILY_SPECS}.')
     outcome = None
     if specs_name == 'true_outcome':
         names = ['1', 'A'] + list(meta['L_O_names']) + list(meta['L_M_names'])

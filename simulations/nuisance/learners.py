@@ -1,4 +1,4 @@
-"""Step 3: machine-learning learners for the pi (exposure/missingness) models.
+"""Machine-learning learners for the pi (exposure/missingness) models.
 
 Only pi_A, pi_RA and pi_RL change; the outcome and backward regressions stay
 as the spec defines them, so e.g. specs_name='misspecified_outcome' with an ML
@@ -37,14 +37,14 @@ from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from .specs import DesignLogisticClassifier
+from .working_models import DesignLogisticClassifier
 
 PI_KEYS = ('pi_A', 'pi_RA', 'pi_RL')
 LEARNERS = ('spec', 'logistic_main', 'rf', 'gbm', 'mlp')
 OLD_NAMES = {'parametric': 'spec'}      # learner names in earlier results
 PROBABILITY_BOUND = 1e-3
 
-# The fixed MLP used in step 4. Any MLPClassifier argument can be overridden.
+# The fixed MLP used in the family studies. Any MLPClassifier argument can be overridden.
 # (Step 3's results used hidden_layer_sizes=(16,), alpha=0.1.)
 MLP_PARAMS = {'hidden_layer_sizes': (32, 16), 'alpha': 1e-3, 'max_iter': 500,
               'early_stopping': True}

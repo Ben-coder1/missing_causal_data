@@ -51,7 +51,7 @@ FIELDS = ['study', 'scenario', 'spec', 'learner', 'method', 'label',
           'boot_failed', 'boot_error', 'if_se', 'seconds_point', 'seconds_boot', 'error']
 
 # Seed index per scenario. The paper's scenarios keep 0, 1, 2 (as before the
-# step 4 families were added, so earlier results reproduce); other scenarios
+# D1-D4 families were added, so earlier results reproduce); other scenarios
 # get a stable index from their name.
 SCENARIO_INDEX = {name: i for i, name in enumerate(sorted(PAPER_SCENARIOS))}
 SCENARIO_INDEX.update({name: 1000 + zlib.crc32(name.encode()) % 10 ** 6

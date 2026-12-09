@@ -23,7 +23,7 @@ from dgp.common import generate_covariates, outcome_probability  # noqa: E402
 from methods import label, run_method  # noqa: E402
 from nuisance import choose_models  # noqa: E402
 from nuisance.learners import LEARNERS  # noqa: E402
-from nuisance.specs import DesignLogisticClassifier, Saturated  # noqa: E402
+from nuisance.working_models import DesignLogisticClassifier, Saturated  # noqa: E402
 
 PSI = TRUTH[1]
 LARGE_N = 200_000

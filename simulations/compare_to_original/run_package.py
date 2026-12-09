@@ -27,7 +27,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
 from _package import TMLEA, TMLEB  # noqa: E402
-from nuisance.specs import (Columns, DesignGLMRegressor,  # noqa: E402
+from nuisance.working_models import (Columns, DesignGLMRegressor,  # noqa: E402
                             DesignLogisticClassifier, Saturated)
 
 SPECS = ('correct', 'misspecified_outcome', 'misspecified_exposure')

@@ -1,4 +1,4 @@
-"""Step 4 data-generating families D1-D4 and the stress dials.
+"""Data-generating families D1-D4 and the stress dials.
 
 Four families cross {linear, nonlinear} pi models with {linear, nonlinear}
 outcome, on one set of covariates with a continuous confounder:
@@ -44,7 +44,7 @@ scenario, and in IA/IB about 20% of each L_M.
 Stress dials (on D2 in structure I):
     positivity      the exposure's linear predictor x gamma, gamma = 1, 2, 3
     missingness     R's intercept shifted for about 15%, 30%, 50% of A missing
-    sample size     the step4_n study, over SAMPLE_SIZES (no DGP change)
+    sample size     the families_n study, over SAMPLE_SIZES (no DGP change)
 Missingness shape (IA and IB): D1 with nonlinear missingness ('D1-IA-nlmiss',
 'D1-IB-nlmiss') and D2 with linear missingness ('D2-IA-linmiss',
 'D2-IB-linmiss'), so exposure and missingness shapes can be crossed.
