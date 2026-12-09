@@ -1,7 +1,7 @@
 """(ii) Multiple imputation by chained equations, then complete-data TMLE.
 
 Follows the paper's main text (mice, then complete-data TMLE), with m = 50 imputations as
-in the authors' R code (impnum = 50). Their MI code differs from this: it adds
+in the authors' R code (impnum = 50; config.MI_IMPUTATIONS). Their MI code differs from this: it adds
 an L_O x Y imputation term and replaces the TMLE by an inverse-probability-
 weighted outcome fit among the treated. Uses mice's
 defaults for binary variables otherwise: maxit = 5
@@ -18,16 +18,14 @@ MI code" in simulations/README.md.
 import numpy as np
 from scipy.special import expit
 
+from config import MI_IMPUTATIONS, MI_ITERATIONS
 from nuisance.fast_logistic import logistic_mle
 from .common import MethodNotAvailable
 from .tmle import complete_data_tmle
 
-M_IMPUTATIONS = 50   # the authors' R code (MI_tmle/MICE1.R) uses impnum = 50
-MAX_ITERATIONS = 5
-
 
 def impute_once(variables, missing, rng):
-    """One chained-equations run (MAX_ITERATIONS sweeps) for binary variables.
+    """One chained-equations run (config.MI_ITERATIONS sweeps) for binary variables.
 
     Keyword arguments:
     variables -- (n, v) array, NaN where missing; every column with missing
@@ -44,7 +42,7 @@ def impute_once(variables, missing, rng):
         miss = missing[:, j]
         if miss.any():
             data[miss, j] = rng.choice(data[~miss, j], size=miss.sum())
-    for _ in range(MAX_ITERATIONS):
+    for _ in range(MI_ITERATIONS):
         for j in range(data.shape[1]):
             miss = missing[:, j]
             if not miss.any():
@@ -57,7 +55,7 @@ def impute_once(variables, missing, rng):
 
 
 def multiple_imputation(data, models, a=1, rng=None):
-    """MI estimate: average of complete-data TMLE over M_IMPUTATIONS imputed datasets.
+    """MI estimate: average of complete-data TMLE over config.MI_IMPUTATIONS imputed datasets.
 
     Keyword arguments: as methods.run_method; rng draws the imputations
     (None: fresh entropy, so not reproducible).
@@ -76,7 +74,7 @@ def multiple_imputation(data, models, a=1, rng=None):
             raise MethodNotAvailable('MI imputes binary variables only; a variable with '
                                      'missing values is not binary.')
     estimates = []
-    for _ in range(M_IMPUTATIONS):
+    for _ in range(MI_IMPUTATIONS):
         filled = impute_once(variables, missing, rng)
         A = filled[:, 1 + p]
         L_M = filled[:, 2 + p:2 + p + q]

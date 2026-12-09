@@ -6,9 +6,12 @@ STUDY   ?= paper_replication
 LEARNER ?= spline
 
 # Code each step reads: a change reruns that step (and the steps after it).
+# CONFIG holds every study choice (studies, scales, MI, CV folds, learner
+# defaults, ...): it is a prerequisite of every run, summary and plot.
+CONFIG     := simulations/config.py
 PACKAGE    := $(wildcard python_package/src/missing_tmle/*.py)
-SIMULATION := $(PACKAGE) simulations/run_study.py simulations/config.py simulations/_package.py $(wildcard simulations/dgp/*.py simulations/methods/*.py simulations/nuisance/*.py)
-SUMMARIZE  := simulations/summarize.py simulations/paper_values.py
+SIMULATION := $(CONFIG) $(PACKAGE) simulations/run_study.py simulations/_package.py $(wildcard simulations/dgp/*.py simulations/methods/*.py simulations/nuisance/*.py)
+SUMMARIZE  := $(CONFIG) simulations/summarize.py simulations/paper_values.py
 RUN        := cd simulations && $(PY) run_study.py --jobs $(JOBS) --out results --no-summarize
 
 # A run that finished before is rerun from scratch (its _complete file, then its folders, are removed first).
@@ -154,7 +157,7 @@ many-covariates-large-n: .many_covariates_large_n_complete
 
 summarize: .summarize_complete
 
-.summarize_complete: $(SUMMARIZE) simulations/config.py $(wildcard simulations/dgp/*.py)
+.summarize_complete: $(SUMMARIZE) $(wildcard simulations/dgp/*.py)
 	cd simulations && for f in $$(find results -name raw.csv); do \
 		$(PY) summarize.py $$(dirname $$f) || exit 1; \
 	done
@@ -162,7 +165,7 @@ summarize: .summarize_complete
 
 visualize: .visualize_complete
 
-.visualize_complete: simulations/visualize.py $(SUMMARIZE) simulations/config.py $(wildcard simulations/dgp/*.py)
+.visualize_complete: simulations/visualize.py $(SUMMARIZE) $(wildcard simulations/dgp/*.py)
 	cd simulations && $(PY) visualize.py
 	touch .visualize_complete
 

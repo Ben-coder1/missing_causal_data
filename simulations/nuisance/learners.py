@@ -19,14 +19,14 @@ Learners:
                   itself, or as (name, model) to choose the name used in
                   results. It is copied (sklearn.base.clone) for every fit.
 
-The spline learners start from DEFAULT_PARAMS; their arguments can be overridden from
+The spline learners start from DEFAULT_PARAMS (config.LEARNER_DEFAULTS); their arguments can be overridden from
 Python with learner_params, a dict keyed by learner name, e.g.
 {'spline': {'n_knots': 8}} (make_learner(...,
 params=...), choose_models(..., learner_params=...), or a study's
 'learner_params' in config.py).
 
 ML probabilities are bounded to [0.001, 0.999] through the package's
-probability_bound option: apply_learner stores PROBABILITY_BOUND under
+probability_bound option: apply_learner stores config.PROBABILITY_BOUND under
 models['probability_bound'] and methods/tmle.py passes it on. A probability
 of exactly 0 would otherwise stop the run.
 
@@ -41,17 +41,11 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import SplineTransformer, StandardScaler
 
+from config import LEARNER_DEFAULTS as DEFAULT_PARAMS, PROBABILITY_BOUND  # noqa: F401
 from .working_models import DesignLogisticClassifier
 
 PI_KEYS = ('pi_A', 'pi_RA', 'pi_RL')
 LEARNERS = ('spec', 'logistic_main', 'spline', 'spline_int2', 'spline_int3')
-PROBABILITY_BOUND = 1e-3
-
-DEFAULT_PARAMS = {
-    'spline': {'n_knots': 5, 'degree': 3, 'C': 1.0},
-    'spline_int2': {'n_knots': 5, 'degree': 3, 'C': 1.0, 'interactions': 2},
-    'spline_int3': {'n_knots': 5, 'degree': 3, 'C': 1.0, 'interactions': 3},
-}
 
 
 

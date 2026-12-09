@@ -26,13 +26,11 @@ import numpy as np
 from scipy.special import expit
 from sklearn.base import BaseEstimator, ClassifierMixin
 
+from config import MANY_COVARIATES_OUTCOME_RIDGE
 from .fast_logistic import logistic_mle
 
 PAPER_SPECS = ('correct', 'misspecified_outcome', 'misspecified_exposure')
 FAMILY_SPECS = ('main_effects', 'true_outcome')
-# L2 penalty on the outcome GLM in the ten-covariate studies (dgp/many_covariates.py):
-# at n = 100 the unpenalized fit separates and predicts exactly 0 or 1.
-MANY_COVARIATES_OUTCOME_RIDGE = 1.
 
 
 
@@ -345,7 +343,7 @@ def build_family_models(specs_name, meta):
     Backward regressions have binary inputs only (L_O, and L_M2 first in
     TMLE-B), so they are saturated, i.e. exact. The family studies compare TMLE's pi
     learners (logistic_main vs spline) on top of these. The ten-covariate
-    scenarios' outcome model has an L2 ridge, MANY_COVARIATES_OUTCOME_RIDGE.
+    scenarios' outcome model has an L2 ridge, config.MANY_COVARIATES_OUTCOME_RIDGE.
 
     Keyword arguments:
     specs_name -- 'main_effects' or 'true_outcome'; others raise ValueError.

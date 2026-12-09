@@ -42,12 +42,12 @@ from tqdm import tqdm
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from config import (BASE_SEED, DEFAULT_N, ESTIMAND_A, MIN_BOOT_SUCCESS,  # noqa: E402
-                    SCALES, STUDIES)
+from config import (BASE_SEED, CV_FOLDS, DEFAULT_N, DEFAULT_SCALE, ESTIMAND_A,  # noqa: E402
+                    MANY_COVARIATES_OUTCOME_RIDGE, MI_IMPUTATIONS, MI_ITERATIONS,
+                    MIN_BOOT_SUCCESS, PROBABILITY_BOUND, SCALES, STUDIES, STUDY_GROUPS)
 from dgp import PAPER_SCENARIOS, SCENARIOS  # noqa: E402
 from methods import MethodNotAvailable, label, run_method  # noqa: E402
 from nuisance import choose_models  # noqa: E402
-from methods.mi import M_IMPUTATIONS, MAX_ITERATIONS  # noqa: E402
 from nuisance.learners import LEARNERS, learner_name, learner_settings, uses_pi  # noqa: E402
 
 FIELDS = ['study', 'scenario', 'spec', 'learner', 'method', 'label',
@@ -198,14 +198,11 @@ def warn_cv_bootstrap(methods, boot):
             UserWarning, stacklevel=2)
 
 
-STUDY_GROUPS = ('paper_replication', 'families', 'many_covariates')
-
-
 def run_name(study, scale, learner, reps, boot, n=DEFAULT_N, sizes=None, methods=None):
     """A run's folder, relative to the results folder.
 
-    Runs are grouped by study family (paper_replication/, families/,
-    many_covariates/; a study goes in the first group its name starts with,
+    Runs are grouped by study family (config.STUDY_GROUPS: paper_replication/,
+    families/, many_covariates/; a study goes in the first group its name starts with,
     and other studies are not grouped). A study run at several sample sizes
     keeps them all in one folder (raw.csv has an n column); a single
     non-default n is a suffix (_n100).
@@ -237,6 +234,11 @@ def run_name(study, scale, learner, reps, boot, n=DEFAULT_N, sizes=None, methods
     return Path(group, '_'.join(parts)) if group else Path('_'.join(parts))
 
 
+# Settings added to settings.json after some runs were made, with the values
+# those runs used: an older settings.json without the key counts as this value.
+ADDED_SETTINGS = {'cv_folds': 5, 'probability_bound': 1e-3, 'many_covariates_outcome_ridge': 1.}
+
+
 def check_settings(out_dir, settings):
     """Write settings.json for a new run; refuse to resume a different one.
 
@@ -246,7 +248,9 @@ def check_settings(out_dir, settings):
         model object) are stored as their repr.
 
     Returns:
-    None. Writes out_dir/settings.json when there is no raw.csv yet; exits
+    None. Keys of ADDED_SETTINGS missing from an older settings.json count
+    as the values those runs used. Writes out_dir/settings.json when there
+    is no raw.csv yet; exits
     (sys.exit with a message) when raw.csv exists without settings.json or
     with different settings.
     """
@@ -257,6 +261,7 @@ def check_settings(out_dir, settings):
                  'Move it or pass another --out.')
     if raw.exists():
         old = json.loads(path.read_text())
+        old = dict({k: v for k, v in ADDED_SETTINGS.items() if k in settings}, **old)
         changed = [k for k in sorted(settings.keys() | old.keys()) if settings.get(k) != old.get(k)]
         if changed:
             sys.exit(f'{out_dir} was run with different settings: '
@@ -327,7 +332,7 @@ def main(argv=None, summarize=True):
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--study', choices=STUDIES, default='paper_replication')
     parser.add_argument('--scale', choices=SCALES, default=None,
-                        help='preset reps/boot/n (default r1000_b0; paper = 1,000 x 1,000).')
+                        help=f'preset reps/boot/n (default {DEFAULT_SCALE}; paper = 1,000 x 1,000).')
     parser.add_argument('--reps', type=int)
     parser.add_argument('--boot', type=int)
     parser.add_argument('--jobs', type=int, default=os.cpu_count())
@@ -341,7 +346,7 @@ def main(argv=None, summarize=True):
                         help='skip summarizing (the Makefile does it as its own step).')
     args = parser.parse_args(argv)
 
-    preset = SCALES[args.scale or 'r1000_b0']
+    preset = SCALES[args.scale or DEFAULT_SCALE]
     reps = args.reps or preset['reps']
     boot = preset['boot'] if args.boot is None else args.boot
     scale = args.scale if (args.scale and args.reps is None and args.boot is None) else None
@@ -403,7 +408,9 @@ def _run(args, study, scale, reps, boot, sizes, learners, names, learner_params)
         'reps': reps, 'boot': boot,
         'learner_settings': {name: learner_settings(learner, learner_params.get(name))
                              for name, learner in zip(names, learners)},
-        'mi': {'m': M_IMPUTATIONS, 'iterations': MAX_ITERATIONS},
+        'mi': {'m': MI_IMPUTATIONS, 'iterations': MI_ITERATIONS},
+        'cv_folds': CV_FOLDS, 'probability_bound': PROBABILITY_BOUND,
+        'many_covariates_outcome_ridge': MANY_COVARIATES_OUTCOME_RIDGE,
         'min_boot_success': MIN_BOOT_SUCCESS, 'base_seed': BASE_SEED, 'estimand_a': ESTIMAND_A,
     }
     check_settings(out_dir, settings)

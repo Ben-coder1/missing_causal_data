@@ -1,4 +1,8 @@
-"""Study definitions and run scales.
+"""Study definitions, run scales and the methods' settings.
+
+Every study choice lives here, and the Makefile lists this file as a
+prerequisite of every run, so changing anything in it reruns the studies
+(and then the summaries and plots).
 
 A study is a grid of scenarios x specifications x methods. Scales set the
 number of simulated datasets (reps) and bootstrap resamples (boot); the
@@ -16,12 +20,17 @@ STUDIES maps a study name (run_study.py --study) to a dict with keys:
                 predict_proba, or a (name, model) pair. Without it the
                 --learner option is used. Other methods always use the spec.
     learner_params  optional; {built-in learner name: settings overriding
-                its DEFAULT_PARAMS}, e.g. {'spline': {'n_knots': 8}}
+                its LEARNER_DEFAULTS}, e.g. {'spline': {'n_knots': 8}}
     sizes       optional; sample sizes, all kept in one run folder (raw.csv
                 has an n column). Without it the scale's n is used.
 
 SCALES maps a scale name (--scale) to {'reps': datasets per scenario,
 'boot': bootstrap resamples per dataset (0 = none), 'n': sample size}.
+
+The methods' settings (MI, CV-TMLE folds, the ML probability bound, the
+spline learners' defaults, the ten-covariate outcome ridge) are at the end.
+They are saved in each run's settings.json (the spline defaults for the
+learners the run uses), so a run is never resumed with different values.
 """
 
 from sklearn.calibration import CalibratedClassifierCV
@@ -29,7 +38,8 @@ from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from dgp.families import SAMPLE_SIZES
+# Sample sizes of the families_n study.
+FAMILY_SAMPLE_SIZES = (500, 1000, 2500, 5000, 10000)
 
 STUDIES = {
     # Replication of the main paper's Table 3.
@@ -51,8 +61,8 @@ STUDIES.update({
     'families': dict(_FAMILY_STUDY, scenarios=_FAMILY_CELLS),
     'families_positivity': dict(_FAMILY_STUDY, scenarios=['D2-I', 'D2-I-pos2', 'D2-I-pos3']),
     'families_missing': dict(_FAMILY_STUDY, scenarios=['D2-I-miss15', 'D2-I', 'D2-I-miss50']),
-    # Sample-size dial: one run folder per n in SAMPLE_SIZES.
-    'families_n': dict(_FAMILY_STUDY, scenarios=['D2-I', 'D4-I'], sizes=list(SAMPLE_SIZES)),
+    # Sample-size dial: every n in FAMILY_SAMPLE_SIZES, in one run folder.
+    'families_n': dict(_FAMILY_STUDY, scenarios=['D2-I', 'D4-I'], sizes=list(FAMILY_SAMPLE_SIZES)),
     # Missingness shape crossed with exposure shape (IA and IB): linear or
     # nonlinear exposure x linear or nonlinear missingness, outcome linear.
     'families_missing_shape': dict(_FAMILY_STUDY, scenarios=[
@@ -91,7 +101,34 @@ SCALES = {
     'smoke': {'reps': 4, 'boot': 10, 'n': 2500},         # make smoke
 }
 
+DEFAULT_SCALE = 'r1000_b0'  # used when neither --scale nor --reps/--boot is given
+
+# Result folders are grouped by study: a study goes in results/<group>/ for the
+# first group its name starts with (other studies go straight in results/).
+STUDY_GROUPS = ('paper_replication', 'families', 'many_covariates')
+
 DEFAULT_N = 2500        # run names add the sample size when it differs
 MIN_BOOT_SUCCESS = .95  # share of resamples that must succeed for an interval
 ESTIMAND_A = 1          # E(Y^{a=1}), as in the paper
 BASE_SEED = 20231201
+
+# ---- methods' settings
+# MI: imputations per dataset (the authors' R code, MI_tmle/MICE1.R, uses
+# impnum = 50) and chained-equation sweeps per imputation (mice's maxit default).
+MI_IMPUTATIONS = 50
+MI_ITERATIONS = 5
+# CV-TMLE-A/B: number of cross-fitting folds.
+CV_FOLDS = 5
+# ML pi models (every learner but 'spec' and 'logistic_main'): predicted
+# probabilities are bounded to [PROBABILITY_BOUND, 1 - PROBABILITY_BOUND].
+PROBABILITY_BOUND = 1e-3
+# The spline learners' defaults (nuisance/learners.py); a study's
+# learner_params overrides them per study.
+LEARNER_DEFAULTS = {
+    'spline': {'n_knots': 5, 'degree': 3, 'C': 1.0},
+    'spline_int2': {'n_knots': 5, 'degree': 3, 'C': 1.0, 'interactions': 2},
+    'spline_int3': {'n_knots': 5, 'degree': 3, 'C': 1.0, 'interactions': 3},
+}
+# L2 penalty on the outcome GLM in the ten-covariate studies (dgp/many_covariates.py):
+# at n = 100 the unpenalized fit separates and predicts exactly 0 or 1.
+MANY_COVARIATES_OUTCOME_RIDGE = 1.

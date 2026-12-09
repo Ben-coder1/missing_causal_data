@@ -36,7 +36,8 @@ command resumes, skipping the datasets already in `raw.csv`.
 ```
 simulations/
   requirements.txt, README.md   (the Makefile is in the repository root)
-  config.py           studies (scenario x spec x method grids) and run scales
+  config.py           every study choice: studies (scenario x spec x method grids), run scales,
+                      MI, CV folds, probability bound, spline defaults, ten-covariate outcome ridge
   run_study.py        runs a study in parallel with bootstrap; writes raw.csv
   summarize.py        bias, SE, coverage tables (next to the paper's values) and heatmaps
   visualize.py        violin plots of each model's estimates per scenario, centred on the truth (make visualize)
@@ -146,7 +147,7 @@ IA/IB). L_M is ordered (L_M2, L_M1), binary first. Truth is Monte Carlo
 Stress dials, on D2 in structure I: positivity (`D2-I-pos2`, `D2-I-pos3`
 scale the exposure's linear predictor by 2 and 3), missingness rate
 (`D2-I-miss15`, `D2-I-miss50`), and sample size (the `families_n` study, one run per
-n in `SAMPLE_SIZES` = 500 to 10,000).
+n in `FAMILY_SAMPLE_SIZES` in `config.py` = 500 to 10,000, in one run folder).
 
 Missingness shape, in IA and IB: by default D2 and D4 have nonlinear
 missingness models and D1 and D3 linear ones. `D1-IA-nlmiss` and
@@ -197,7 +198,7 @@ make families-cv-only-boot               # families, CV-TMLE-A/B only, 100 x 100
 ```
 
 The method `CVTMLE` runs the package's cross-fitted TMLE-A/B (`CVTMLEA` /
-`CVTMLEB`, 5 folds) with the same pi models; its labels are CVTMLE-A and CVTMLE-B.
+`CVTMLEB`, 5 folds, `CV_FOLDS` in `config.py`) with the same pi models; its labels are CVTMLE-A and CVTMLE-B.
 
 
 Seeds: the paper's scenarios keep their seed index, so the same datasets are
@@ -208,7 +209,11 @@ For the family studies, not compared with the authors' R code, `make families` r
 `sizes` in `config.py` overrides n, and a run with n other than 2,500 gets
 `_n<n>` in its folder name.
 
-Each run folder has a `settings.json`; resuming with different settings is
+Every study choice is in `config.py`, and the Makefile lists it as a
+prerequisite of every run, so editing it reruns the studies, then the
+summaries and plots. Each run folder has a `settings.json` recording what it
+used (including MI's m and iterations, the CV folds, the probability bound
+and the ten-covariate outcome ridge); resuming with different settings is
 refused. Datasets with missing rows are rerun. A bootstrap interval needs at
 least 95% of its resamples to succeed (`MIN_BOOT_SUCCESS` in `config.py`);
 the summary reports the failure rate and the number of intervals.

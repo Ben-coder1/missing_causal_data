@@ -44,7 +44,7 @@ scenario, and in IA/IB about 20% of each L_M.
 Stress dials (on D2 in structure I):
     positivity      the exposure's linear predictor x gamma, gamma = 1, 2, 3
     missingness     R's intercept shifted for about 15%, 30%, 50% of A missing
-    sample size     the families_n study, over SAMPLE_SIZES (no DGP change)
+    sample size     the families_n study, over config.FAMILY_SAMPLE_SIZES (no DGP change)
 Missingness shape (IA and IB): D1 with nonlinear missingness ('D1-IA-nlmiss',
 'D1-IB-nlmiss') and D2 with linear missingness ('D2-IA-linmiss',
 'D2-IB-linmiss'), so exposure and missingness shapes can be crossed.
@@ -72,7 +72,6 @@ FAMILIES = {   # family: (nonlinear exposure and, by default, missingness; nonli
 STRUCTURES = {'I': 'joint', 'IA': 'A', 'IB': 'B'}
 POSITIVITY_GAMMAS = (1, 2, 3)
 MISSING_SHARES = (.15, .30, .50)
-SAMPLE_SIZES = (500, 1000, 2500, 5000, 10000)
 
 L = ('L_O', 'L_M1', 'L_M2')
 

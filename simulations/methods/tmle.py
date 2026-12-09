@@ -5,6 +5,7 @@ Scenario I (joint) and I_A use TMLE-A; I_B uses TMLE-B.
 """
 
 from _package import CVTMLEA, CVTMLEB, TMLEA, TMLEB
+from config import CV_FOLDS
 from .common import MethodNotAvailable
 
 
@@ -59,11 +60,8 @@ def tmle(data, models, a=1, rng=None):
     return {'estimate': float(out['estimates'][0]), 'if_se': float(out['se'][0])}
 
 
-CV_FOLDS = 5
-
-
 def cv_tmle(data, models, a=1, rng=None):
-    """Cross-fitted TMLE-A / TMLE-B (CV-TMLE-A/B) with CV_FOLDS folds.
+    """Cross-fitted TMLE-A / TMLE-B (CV-TMLE-A/B) with config.CV_FOLDS folds.
 
     Keyword arguments: as methods.run_method; rng gives the fold seed
     (None: unseeded folds, so not reproducible).
