@@ -89,6 +89,15 @@ UNMEASURED = [Var(name, 'U', Normal()) for name in ('U4', 'U5', 'U6')]
 
 # ------------------------------------------------------ linear predictors
 def exposure_eta(c, nonlinear):
+    """The exposure's logit given L, without the IA/IB unmeasured terms.
+
+    Keyword arguments:
+    c -- view (or dict-like with attributes) of L_O, L_M1, L_M2, each (n,).
+    nonlinear -- True for the D2/D4 form, False for D1/D3.
+
+    Returns:
+    (n,) linear predictor on the logit scale.
+    """
     if nonlinear:
         return (-.5 + 1.2 * np.sin(1.5 * c.L_M1) - c.L_M2 + c.L_O
                 + .7 * c.L_M1 * c.L_M2)
@@ -96,6 +105,15 @@ def exposure_eta(c, nonlinear):
 
 
 def outcome_eta(c, nonlinear):
+    """The outcome's logit given A and L.
+
+    Keyword arguments:
+    c -- view of A, L_O, L_M1, L_M2, each (n,).
+    nonlinear -- True for the D3/D4 form, False for D1/D2.
+
+    Returns:
+    (n,) linear predictor on the logit scale.
+    """
     if nonlinear:
         return (-1 + c.A - .8 * c.L_M1 + .6 * c.L_M1 ** 2 - c.L_M2 + c.L_O
                 - 1.5 * (c.L_M1 > 0) * c.L_M2 + .5 * c.A * c.L_M1)
@@ -103,7 +121,10 @@ def outcome_eta(c, nonlinear):
 
 
 def _r_a_eta(c, nonlinear):
-    """The L part of R_A's linear predictor."""
+    """The L part of R_A's linear predictor (IA and IB): (n,) array.
+
+    nonlinear adds -1.5 1{|L_M1| > 1}, so extreme L_M1 is missing A more often.
+    """
     eta = c.L_O + .5 * c.L_M1 - c.L_M2
     if nonlinear:
         eta = eta - 1.5 * (np.abs(c.L_M1) > 1)
@@ -131,11 +152,29 @@ MISSING_SHIFT = {.15: 0.971, .30: 0.0, .50: -0.966}
 def make_family(family, structure, gamma=1., missing_share=.30, name=None, missingness=None):
     """Build family D1-D4 in structure 'I', 'IA' or 'IB'.
 
-    gamma scales the exposure's linear predictor (positivity dial).
-    missing_share sets the share of A missing, through R's intercept
-    (structure I only; one of MISSING_SHARES).
-    missingness is 'linear' or 'nonlinear' (IA and IB only); None follows
-    the family (nonlinear in D2 and D4).
+    Intercepts come from INTERCEPTS, so only the combinations calibrated
+    there can be built. Bad values raise ValueError.
+
+    Keyword arguments:
+    family -- 'D1', 'D2', 'D3' or 'D4'.
+    structure -- 'I' (joint), 'IA' (I_A) or 'IB' (I_B).
+    gamma -- multiplies the exposure's linear predictor, the positivity dial;
+        any number, 1 is the base design. In IA/IB the unmeasured
+        + 3 U4 + U6 is not scaled (default 1.).
+    missing_share -- share of A missing: .15, .30 or .50 (MISSING_SHARES),
+        set through R's intercept. Values other than .30 are allowed in
+        structure I only (default .30).
+    name -- the scenario's name (default None: '<family>-<structure>', plus
+        '-nlmiss' or '-linmiss' when missingness differs from the family's
+        default shape). Dial scenarios need a name, as the default does not
+        record gamma or missing_share.
+    missingness -- 'linear' or 'nonlinear' missingness (IA and IB only;
+        passing it with structure 'I' raises ValueError); None follows the
+        family: nonlinear in D2 and D4 (default None).
+
+    Returns:
+    Scenario, with meta 'family', 'gamma', 'missing_share',
+    'nonlinear_exposure', 'nonlinear_missingness' and 'nonlinear_outcome'.
     """
     if family not in FAMILIES:
         raise ValueError(f'Unknown family {family!r}; choose from {list(FAMILIES)}.')
@@ -199,6 +238,7 @@ def make_family(family, structure, gamma=1., missing_share=.30, name=None, missi
 
 
 def _registry():
+    """Every named family scenario (see the module docstring): {name: Scenario}."""
     scenarios = {}
     for family in FAMILIES:
         for structure in STRUCTURES:
@@ -222,8 +262,23 @@ FAMILY_SCENARIOS = _registry()
 
 def calibrate(n=400_000, seed=0, keys=None):
     """Print the intercepts that hit the target missing shares (for
-    INTERCEPTS and MISSING_SHIFT). Bisection on simulated data. keys limits
-    it to some INTERCEPTS entries, e.g. [(False, True, 'IA')]."""
+    INTERCEPTS and MISSING_SHIFT). Root finding (brentq) on simulated data.
+
+    Targets: 30% of A missing; in IA/IB about 20% of each L_M. Indicators
+    are calibrated in draw order, and INTERCEPTS is updated in place as it
+    goes (later indicators depend on earlier ones), so copy the printed
+    values into the source afterwards.
+
+    Keyword arguments:
+    n -- rows per simulated draw (default 400,000).
+    seed -- seed of every draw (default 0).
+    keys -- INTERCEPTS keys to calibrate, each (nonlinear exposure,
+        nonlinear missingness, structure), e.g. [(False, True, 'IA')]
+        (default None: every key, plus MISSING_SHIFT).
+
+    Returns:
+    dict key -> {indicator: intercept}.
+    """
     from scipy.optimize import brentq
     targets = {'R': ('missing_A', .30), 'R_L': ('missing_L_M1', .20),
                'R_L1': ('missing_L_M2', .20), 'R_L2': ('missing_L_M1', .20),

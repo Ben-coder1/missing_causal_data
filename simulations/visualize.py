@@ -1,7 +1,7 @@
 """Violin plots of the estimates in a run folder, centred on the truth.
 
-    python visualize.py results/paper_replication_r1000_b0 [more run dirs ...]
-    python visualize.py              # every results/*/ with a raw.csv
+    python visualize.py results/paper_replication/paper_replication_r1000_b0 [more run dirs ...]
+    python visualize.py              # every folder under results/ with a raw.csv
 (the Makefile's `make visualize` runs the second form)
 
 For each spec it writes violins_<spec>.png into the run folder: one panel per
@@ -81,12 +81,15 @@ def load_estimates(run_dir):
     """The successful estimates of a run, with the columns the plots need.
 
     Keyword arguments:
-    run_dir -- a run folder containing raw.csv
+    run_dir -- a run folder containing raw.csv (needs scenario, spec,
+        method, label and estimate columns; error, learner and n are
+        optional).
 
     Returns:
     A DataFrame with columns scenario, spec, method, learner, label, n and
     estimate (float), one row per successful estimate: rows with an error or
-    a non-finite estimate are dropped.
+    a non-finite estimate are dropped. Without a learner column every row
+    gets 'spec'; without an n column, n is NaN.
     """
     raw = pd.read_csv(Path(run_dir) / 'raw.csv', keep_default_na=True)
     raw['estimate'] = pd.to_numeric(raw['estimate'], errors='coerce')
@@ -171,7 +174,7 @@ def model_colors(frame, models):
 
 
 def model_groups(frame, models):
-    """Models split into rows when a panel would hold more than eight.
+    """Models split into rows when a panel would hold more than eight (MAX_MODELS_PER_PANEL).
 
     Keyword arguments:
     frame -- estimates from load_estimates
@@ -239,6 +242,11 @@ METHOD_TITLES = {'TMLE': 'TMLE-A/B', 'CVTMLE': 'CV-TMLE-A/B (cross-fitted)'}
 
 
 def _limits(values, truth):
+    """y-limits symmetric around the truth, covering each model's TRIM quantiles plus 5% (PAD).
+
+    values is a list of 1-d arrays, at least one non-empty; when every
+    plotted quantile equals the truth the limits are truth +/- 0.01.
+    """
     lows, highs = zip(*(np.quantile(v, TRIM) for v in values if len(v)))
     half = max(np.max(np.abs(np.array(lows) - truth)), np.max(np.abs(np.array(highs) - truth)))
     half = PAD * half if half > 0 else .01
@@ -246,6 +254,18 @@ def _limits(values, truth):
 
 
 def _panel(ax, frame, scenario, truth, models, colors, title):
+    """Draw one panel: a violin per model (in `models` order), its mean, and the truth.
+
+    Keyword arguments:
+    ax -- matplotlib Axes.
+    frame -- estimates of this panel only (one scenario, spec and n).
+    scenario -- the scenario name (unused in the drawing).
+    truth -- the scenario's E(Y^a); the dashed line and the y-axis centre.
+    models -- labels to show, one x position each; a model with no
+        estimates shows 'n/a', one with a single estimate only its mean line.
+    colors -- dict label -> color, from model_colors.
+    title -- the panel's title (may hold line breaks).
+    """
     values = [frame.loc[frame['label'] == m, 'estimate'].to_numpy() for m in models]
     positions = [i for i, v in enumerate(values) if len(v) > 1]
     if positions:
@@ -280,7 +300,13 @@ def _panel(ax, frame, scenario, truth, models, colors, title):
 
 
 def _run_info(run_dir):
-    """(study, a, n, reps) of a run folder, from settings.json and raw.csv."""
+    """(study, a, n, reps) of a run folder, from settings.json and raw.csv.
+
+    study comes from settings.json, else raw.csv's study column, else the
+    folder name; a from settings' estimand_a (default 1); n is the sample
+    size as an int, or None when raw.csv holds several (or none); reps is
+    the number of distinct rep values.
+    """
     raw = pd.read_csv(Path(run_dir) / 'raw.csv', usecols=lambda c: c in ('study', 'rep', 'n'))
     settings_path = Path(run_dir) / 'settings.json'
     settings = json.loads(settings_path.read_text()) if settings_path.exists() else {}
@@ -295,8 +321,9 @@ def violin_plots(run_dir, out_dir=None, ncols=3):
 
     Keyword arguments:
     run_dir -- a run folder containing raw.csv
-    out_dir -- where to write the PNGs (default: run_dir)
-    ncols -- panels (scenarios) per row, at most
+    out_dir -- where to write the PNGs, created if needed (default: run_dir)
+    ncols -- panels (scenarios) per row, at most; ignored for a run with
+        several sample sizes (default 3)
 
     Returns:
     A list of the PNG paths written, one per spec (violins_<spec>.png). When
@@ -323,8 +350,19 @@ def violin_plots(run_dir, out_dir=None, ncols=3):
 
 
 def _violin_figures(frame, run_dir, out_dir, ncols, method):
-    """The figures of violin_plots for one set of models (one per spec);
-    method, when given, goes in the file names and the subtitle."""
+    """The figures of violin_plots for one set of models (one per spec).
+
+    Keyword arguments:
+    frame -- estimates from load_estimates, possibly one method's rows only.
+    run_dir -- the run folder (for _run_info).
+    out_dir -- where to write the PNGs.
+    ncols -- panels per row, at most.
+    method -- '' for every method together, or the method shown, which goes
+        in the file names and the subtitle.
+
+    Returns:
+    list of the PNG paths written.
+    """
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -407,7 +445,7 @@ def size_plots(run_dir, out_dir=None):
 
     Keyword arguments:
     run_dir -- a run folder whose raw.csv holds several sample sizes
-    out_dir -- where to write the PNGs (default: run_dir)
+    out_dir -- where to write the PNGs, created if needed (default: run_dir)
 
     Returns:
     A list of the PNG paths written: violins_by_n_<spec>.png, or
@@ -431,7 +469,18 @@ def size_plots(run_dir, out_dir=None):
 
 
 def _size_figures(frame, run_dir, out_dir, method):
-    """The figures of size_plots for one set of models (one per spec)."""
+    """The figures of size_plots for one set of models (one per spec).
+
+    Keyword arguments:
+    frame -- estimates from load_estimates, possibly one method's rows only.
+    run_dir -- the run folder (for _run_info).
+    out_dir -- where to write the PNGs.
+    method -- '' for every method together, or the method shown, which goes
+        in the file names and the subtitle.
+
+    Returns:
+    list of the PNG paths written.
+    """
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -499,6 +548,7 @@ def _size_figures(frame, run_dir, out_dir, method):
 
 
 def main(argv=None):
+    """Write the violin plots of each run folder named in argv (default sys.argv; none: every run under results/)."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('run_dirs', nargs='*', help='run folders (default: every results/*/ with a raw.csv)')
     args = parser.parse_args(argv)

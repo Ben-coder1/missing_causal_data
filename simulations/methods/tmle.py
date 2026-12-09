@@ -9,18 +9,30 @@ from .common import MethodNotAvailable
 
 
 def _estimators(models):
-    """The pi models plus the outcome (eta_1) and backward (eta_0) regressions."""
+    """The package's estimators dict: pi_A, pi_RA, pi_RL, eta_1 (outcome) and eta_0 (backward)."""
     return dict({k: models[k] for k in ('pi_A', 'pi_RA', 'pi_RL')},
                 eta_1=models['outcome'], eta_0=models['backward'])
 
 
 def _bound(models):
-    """The probability bound set by apply_learner for ML learners, else None."""
+    """models['probability_bound'] (set by apply_learner for ML learners), else None."""
     return models.get('probability_bound')
 
 
 def complete_data_tmle(Y, A, L_O, L_M, models, a=1):
-    """Complete-data TMLE (used by CC and MI): TMLEA with nothing missing."""
+    """Complete-data TMLE (used by CC and MI): TMLEA with nothing missing.
+
+    Keyword arguments:
+    Y -- (m,) outcome.
+    A -- (m,) exposure, no NaN.
+    L_O -- (m, p) always-observed confounders.
+    L_M -- (m, q) confounders, no NaN (complete cases or imputed).
+    models -- working models (uses outcome, backward, pi_A, probability_bound).
+    a -- exposure level (default 1).
+
+    Returns:
+    float, the estimate of E(Y^a).
+    """
     return float(TMLEA(Y, A, L_O, L_M, a,
                        estimators={'pi_A': models['pi_A'], 'eta_1': models['outcome'],
                                    'eta_0': models['backward']},
@@ -28,6 +40,15 @@ def complete_data_tmle(Y, A, L_O, L_M, models, a=1):
 
 
 def tmle(data, models, a=1, rng=None):
+    """TMLE-A ('joint' or 'A' identification) or TMLE-B ('B') with the package.
+
+    Keyword arguments: as methods.run_method; rng is unused.
+
+    Returns:
+    {'estimate': float, 'if_se': float}, if_se being the package's
+    influence-function SE. Raises MethodNotAvailable for another
+    identification.
+    """
     ident = data.meta['identification']
     if ident not in ('joint', 'A', 'B'):
         raise MethodNotAvailable(f'No TMLE variant for identification {ident!r}.')
@@ -42,7 +63,15 @@ CV_FOLDS = 5
 
 
 def cv_tmle(data, models, a=1, rng=None):
-    """Cross-fitted TMLE-A / TMLE-B (5 folds); folds drawn from rng."""
+    """Cross-fitted TMLE-A / TMLE-B (CV-TMLE-A/B) with CV_FOLDS folds.
+
+    Keyword arguments: as methods.run_method; rng gives the fold seed
+    (None: unseeded folds, so not reproducible).
+
+    Returns:
+    {'estimate': float, 'if_se': float}. Raises MethodNotAvailable for an
+    identification other than 'joint', 'A' or 'B'.
+    """
     ident = data.meta['identification']
     if ident not in ('joint', 'A', 'B'):
         raise MethodNotAvailable(f'No CV-TMLE variant for identification {ident!r}.')

@@ -4,6 +4,24 @@ A study is a grid of scenarios x specifications x methods. Scales set the
 number of simulated datasets (reps) and bootstrap resamples (boot); the
 paper's design is the 'paper' scale; the default, 'r1000_b0', is the
 paper's 1,000 datasets without the bootstrap.
+
+STUDIES maps a study name (run_study.py --study) to a dict with keys:
+    scenarios   names in dgp.SCENARIOS
+    specs       working-model specs: PAPER_SPECS for the paper's scenarios,
+                FAMILY_SPECS ('main_effects', 'true_outcome') for D1-D4 and K10
+    methods     names in methods.METHODS ('CC', 'MI', 'ICE', 'IPW', 'TMLE',
+                'CVTMLE'), optionally with a variant suffix ('TMLE-B')
+    learners    optional; TMLE/CVTMLE's pi models, each a built-in name
+                (nuisance.learners.LEARNERS), a classifier object with fit and
+                predict_proba, or a (name, model) pair. Without it the
+                --learner option is used. Other methods always use the spec.
+    learner_params  optional; {built-in learner name: settings overriding
+                its DEFAULT_PARAMS}, e.g. {'spline': {'n_knots': 8}}
+    sizes       optional; sample sizes, all kept in one run folder (raw.csv
+                has an n column). Without it the scale's n is used.
+
+SCALES maps a scale name (--scale) to {'reps': datasets per scenario,
+'boot': bootstrap resamples per dataset (0 = none), 'n': sample size}.
 """
 
 from sklearn.calibration import CalibratedClassifierCV

@@ -27,7 +27,18 @@ MAX_ITERATIONS = 5
 
 
 def impute_once(variables, missing, rng):
-    """One chained-equations run. variables: (n, v) with NaNs in `missing`."""
+    """One chained-equations run (MAX_ITERATIONS sweeps) for binary variables.
+
+    Keyword arguments:
+    variables -- (n, v) array, NaN where missing; every column with missing
+        values must be binary 0/1.
+    missing -- (n, v) bool mask, True where variables is NaN.
+    rng -- numpy Generator.
+
+    Returns:
+    (n, v) copy with every missing cell filled with 0. or 1.; observed cells
+    unchanged.
+    """
     data = variables.copy()
     for j in range(data.shape[1]):
         miss = missing[:, j]
@@ -46,6 +57,15 @@ def impute_once(variables, missing, rng):
 
 
 def multiple_imputation(data, models, a=1, rng=None):
+    """MI estimate: average of complete-data TMLE over M_IMPUTATIONS imputed datasets.
+
+    Keyword arguments: as methods.run_method; rng draws the imputations
+    (None: fresh entropy, so not reproducible).
+
+    Returns:
+    {'estimate': float}. Raises MethodNotAvailable when a variable with
+    missing values is not binary (e.g. a continuous L_M in D1-D4).
+    """
     rng = np.random.default_rng() if rng is None else rng
     p, q = data.L_O.shape[1], data.L_M.shape[1]
     # Column order: Y, L_O..., A, L_M...

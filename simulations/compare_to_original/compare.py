@@ -24,7 +24,20 @@ KEYS = ['scenario', 'spec', 'rep']
 
 def match(r, p):
     """One row per dataset and spec, keeping those present on one side only
-    (or on neither: every scenario and rep should have every spec)."""
+    (or on neither: every scenario and rep should have every spec).
+
+    Keyword arguments:
+    r -- the authors' estimates (R_estimates.csv): scenario, spec, rep,
+        method and estimate; only method == 'TMLE' rows are matched.
+    p -- the package's estimates (package_estimates.csv): scenario, spec,
+        rep, estimate and error. Duplicate (scenario, spec, rep) rows on
+        either side raise pandas MergeError.
+
+    Returns:
+    DataFrame with KEYS, estimate_R, estimate_pkg, error and _merge ('both',
+    'left_only' (R only), 'right_only' (package only) or 'neither');
+    infinite estimates become NaN.
+    """
     r = r.loc[r['method'] == 'TMLE', KEYS + ['estimate']]
     tm = r.merge(p[KEYS + ['estimate', 'error']], on=KEYS, how='outer',
                  suffixes=('_R', '_pkg'), validate='one_to_one', indicator=True)
@@ -38,6 +51,18 @@ def match(r, p):
 def main(r_estimates=HERE / 'results' / 'R_estimates.csv',
          package_estimates=HERE / 'results' / 'package_estimates.csv',
          out=HERE / 'results' / 'compare_summary.md'):
+    """Write and print compare_summary.md.
+
+    Keyword arguments:
+    r_estimates -- path of the authors' estimates CSV (default
+        results/R_estimates.csv, next to this file).
+    package_estimates -- path of the package's estimates CSV, from
+        run_package.py (default results/package_estimates.csv).
+    out -- the Markdown file to write (default results/compare_summary.md).
+
+    Returns:
+    None; exits with a message when no TMLE row is on both sides.
+    """
     r = pd.read_csv(r_estimates)
     p = pd.read_csv(package_estimates)
     tm = match(r, p)

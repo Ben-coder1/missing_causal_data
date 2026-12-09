@@ -38,7 +38,15 @@ MANY_COVARIATES_OUTCOME_RIDGE = 1.
 
 # ---------------------------------------------------------------- designs
 class Columns:
-    """Keep `keep` columns and append the products of column pairs."""
+    """A design function: keep some columns and append products of column pairs.
+
+    Keyword arguments:
+    keep -- column positions of X to keep, in this order.
+    products -- (i, j) position pairs; each adds the column X[:, i] * X[:, j]
+        (default ()).
+
+    Calling it on (m, d) X returns (m, len(keep) + len(products)).
+    """
 
     def __init__(self, keep, products=()):
         self.keep = list(keep)
@@ -54,7 +62,16 @@ class Saturated:
     """All interactions of the (binary) columns; optional leading intercept.
 
     For binary predictors this spans every cell, so the model is saturated.
-    `intercept_col` names a column of ones to keep once and not interact.
+    Calling it on (m, d) X returns every product of 1, 2, ..., all the
+    non-intercept columns (2^d' - 1 columns for d' of them), after the
+    intercept column if any; with no columns to interact, an (m, 1) column
+    of ones. NaN entries are allowed (they are not checked); a finite
+    non-binary entry raises ValueError.
+
+    Keyword arguments:
+    intercept_col -- position of a column of ones to keep once, first, and
+        not interact (default None: no intercept column; the classifier
+        adds its own).
     """
 
     def __init__(self, intercept_col=None):
@@ -77,17 +94,31 @@ class Saturated:
 
 # ----------------------------------------------------------------- models
 class DesignLogisticClassifier(BaseEstimator, ClassifierMixin):
-    """Unpenalized logistic regression on [1, design(X)]; sklearn-compatible."""
+    """Logistic regression on [1, design(X)]; sklearn-compatible.
+
+    Unpenalized apart from logistic_mle's 1e-8 ridge, which only keeps
+    separated fits finite.
+
+    An intercept is always added, so design(X) must not include one. Fitting
+    needs exactly two classes in y (else ValueError); predict_proba columns
+    follow classes_ (sorted).
+
+    Keyword arguments:
+    design -- a function (m, d) X -> (m, d') design, such as Columns,
+        Saturated or Terms (default None: X as it is, main effects).
+    """
 
     def __init__(self, design=None):
         self.design = design
 
     def _Z(self, X):
+        """[1, design(X)] as a float array."""
         X = np.asarray(X, dtype=float)
         Z = X if self.design is None else self.design(X)
         return np.column_stack((np.ones(len(X)), Z))
 
     def fit(self, X, y):
+        """Fit on (m, d) X and (m,) binary y (any two labels); returns self."""
         y = np.asarray(y)
         self.classes_ = np.unique(y)
         if len(self.classes_) != 2:
@@ -96,6 +127,7 @@ class DesignLogisticClassifier(BaseEstimator, ClassifierMixin):
         return self
 
     def predict_proba(self, X):
+        """(m, 2) probabilities of classes_[0] and classes_[1]."""
         p = expit(self._Z(X) @ self.coef_)
         return np.column_stack((1 - p, p))
 
@@ -107,6 +139,12 @@ class DesignGLMRegressor:
     full design including an intercept. predict returns means. ridge adds
     an L2 penalty (ridge / 2) |beta|^2 on every coefficient but the
     intercept (column 0), which keeps fits finite under separation.
+
+    Keyword arguments:
+    design -- a function of the package's X (intercept in column 0) that
+        returns the full design, intercept first (default None: X as it is).
+    ridge -- L2 penalty on the non-intercept coefficients; 0 for none, but
+        a 1e-8 ridge is always applied by logistic_mle (default 0.).
     """
 
     def __init__(self, design=None, ridge=0.):
@@ -114,10 +152,12 @@ class DesignGLMRegressor:
         self.ridge = ridge
 
     def _X(self, X):
+        """design(X) as a float array."""
         X = np.asarray(X, dtype=float)
         return X if self.design is None else self.design(X)
 
     def fit(self, X, y):
+        """Fit on (m, d) X and (m,) y in [0, 1] (binary or fractional); returns self."""
         Z = self._X(X)
         if self.ridge:
             penalty = np.full(Z.shape[1], float(self.ridge))
@@ -128,6 +168,7 @@ class DesignGLMRegressor:
         return self
 
     def predict(self, X):
+        """(m,) fitted means in (0, 1)."""
         return expit(self._X(X) @ self.coef_)
 
 
@@ -136,18 +177,30 @@ def choose_models(specs_name, meta, learner='spec', method=None, learner_params=
     """Every working model one method fits, for one scenario, spec and learner.
 
     The spec gives the outcome, backward and pi models: the D1-D4 models
-    for a D1-D4 family, the paper's models for everything else. A learner
-    other than 'spec' then replaces the three pi models (pi_A, pi_RA,
-    pi_RL); only TMLE takes a learner, so with another method it must be
+    for a D1-D4 family or a ten-covariate scenario, the paper's models for
+    everything else. A learner other than 'spec' then replaces the three pi
+    models (pi_A, pi_RA, pi_RL); only TMLE and CVTMLE take a learner, so with another method it must be
     'spec', and method is required whenever learner is not 'spec'.
 
-    learner is 'spec', a built-in name ('logistic_main',
-    'spline'), any classifier object with fit and predict_proba, or a
-    (name, model) pair. learner_params maps a built-in learner's name to
-    settings overriding its defaults, e.g. {'spline': {'n_knots': 8}}.
+    Keyword arguments:
+    specs_name -- the spec: one of PAPER_SPECS for the paper's scenarios,
+        one of FAMILY_SPECS for D1-D4 and the ten-covariate scenarios (meta
+        with 'family' or 'many_covariates'). Others raise ValueError.
+    meta -- the scenario's meta (data.meta or Scenario.meta).
+    learner -- 'spec', a built-in name ('logistic_main', 'spline',
+        'spline_int2', 'spline_int3'), any classifier object with fit and
+        predict_proba, or a (name, model) pair (default 'spec').
+    method -- the method name, needed when learner is not 'spec'; it must
+        then be TMLE or CVTMLE (optionally suffixed), else ValueError
+        (default None).
+    learner_params -- {built-in learner name: settings overriding its
+        defaults}, e.g. {'spline': {'n_knots': 8}}; only the entry for
+        this learner is used (default None).
 
-    Returns a dict with keys outcome, backward, pi_A, pi_RA, pi_RL. Objects
-    are unfitted templates; the package and the methods copy them per fit.
+    Returns:
+    dict with keys outcome, backward, pi_A, pi_RA, pi_RL, plus
+    probability_bound for ML learners. Objects are unfitted templates; the
+    package and the methods copy them per fit.
     """
     from .learners import apply_learner, learner_name, uses_pi   # learners imports this module
     family = 'family' in meta or 'many_covariates' in meta
@@ -167,7 +220,15 @@ def build_paper_models(specs_name, meta):
 
     Not general: they are written for one L_O column and the two confounders
     L_M1 and L_M2, whose positions come from meta['lm1_col'] and
-    meta['lm2_col']. specs_name is one of PAPER_SPECS.
+    meta['lm2_col'], and for binary covariates (Saturated refuses others).
+
+    Keyword arguments:
+    specs_name -- one of PAPER_SPECS; others raise ValueError.
+    meta -- the scenario's meta: needs 'lm1_col' and 'lm2_col'; 'scenario'
+        == 'II' also misspecifies pi_RA under 'misspecified_exposure'.
+
+    Returns:
+    dict with keys outcome, backward, pi_A, pi_RA, pi_RL (unfitted).
     """
     if specs_name not in PAPER_SPECS:
         raise ValueError(f'Unknown spec {specs_name!r}; choose from {PAPER_SPECS}.')
@@ -202,7 +263,16 @@ def build_paper_models(specs_name, meta):
 class Terms:
     """Design from named terms: `names` labels the columns of the package's
     X for this stage, and terms(c) returns a list of arrays built from c[name].
-    The intercept column (if any) is kept first."""
+    The intercept column (if any) is kept first.
+
+    Keyword arguments:
+    names -- one name per column of the X this design receives, in order,
+        e.g. ['1', 'A', 'L_O', 'L_M2', 'L_M1'] for the outcome model.
+    terms -- function {name: (m,) column} -> list of (m,) arrays (booleans
+        allowed, converted to float).
+    intercept_col -- position of the intercept column in X, kept first
+        (default None).
+    """
 
     def __init__(self, names, terms, intercept_col=None):
         self.names, self.terms, self.intercept_col = list(names), terms, intercept_col
@@ -215,7 +285,14 @@ class Terms:
 
 
 def true_outcome_terms(nonlinear):
-    """The generating outcome terms of dgp/families.py."""
+    """The generating outcome terms of dgp/families.py, as a Terms function.
+
+    Keyword arguments:
+    nonlinear -- True for the D3/D4 outcome, False for D1/D2.
+
+    Returns:
+    function {name: column} -> list of (m,) arrays (no intercept).
+    """
     if nonlinear:
         return lambda c: [c['A'], c['L_M1'], c['L_M1'] ** 2, c['L_M2'], c['L_O'],
                           (c['L_M1'] > 0) * c['L_M2'], c['A'] * c['L_M1']]
@@ -223,7 +300,16 @@ def true_outcome_terms(nonlinear):
 
 
 def many_covariates_outcome_terms(shape):
-    """The generating outcome terms of dgp/many_covariates.py."""
+    """The generating outcome terms of dgp/many_covariates.py, as a Terms function.
+
+    Keyword arguments:
+    shape -- the scenario's shape (meta['many_covariates']); any shape not
+        named below gets the linear terms.
+
+    Returns:
+    function {name: column} -> list of (m,) arrays: A, A L_M1, then the
+    shape's terms (no intercept).
+    """
     def terms(c):
         if shape == 'additive':
             parts = [np.sin(1.5 * c['L_M1']), np.cos(1.5 * c['L_M2']), c['L_M3'] > 0,
@@ -258,7 +344,17 @@ def build_family_models(specs_name, meta):
                    independent of Y given A and L).
     Backward regressions have binary inputs only (L_O, and L_M2 first in
     TMLE-B), so they are saturated, i.e. exact. The family studies compare TMLE's pi
-    learners (logistic_main vs spline) on top of these.
+    learners (logistic_main vs spline) on top of these. The ten-covariate
+    scenarios' outcome model has an L2 ridge, MANY_COVARIATES_OUTCOME_RIDGE.
+
+    Keyword arguments:
+    specs_name -- 'main_effects' or 'true_outcome'; others raise ValueError.
+    meta -- the scenario's meta: 'L_O_names' and 'L_M_names' (for
+        true_outcome's column names), and 'nonlinear_outcome' (families) or
+        'many_covariates' (the shape).
+
+    Returns:
+    dict with keys outcome, backward, pi_A, pi_RA, pi_RL (unfitted).
     """
     if specs_name not in FAMILY_SPECS:
         raise ValueError(f'Unknown spec {specs_name!r} for a D1-D4 family; choose from {FAMILY_SPECS}.')

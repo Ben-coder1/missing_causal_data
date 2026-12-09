@@ -8,9 +8,10 @@ folder is summarized when it finishes (summarize.py).
 
 Each (scenario, rep) is one task: the dataset and its bootstrap resamples
 are shared by every spec and method (common random numbers). Rows are
-appended to results/<run>/raw.csv as tasks finish, so an interrupted run
-resumes where it stopped when started again with the same arguments
-(settings.json records them; a mismatch is refused).
+appended to results/<group>/<run>/raw.csv as tasks finish (see run_name for
+the folder names), so an interrupted run resumes where it stopped when
+started again with the same arguments (settings.json records them; a
+mismatch is refused).
 
 CIs: with a bootstrap (boot > 0), Wald intervals from the bootstrap SE
 (estimate +/- 1.96 SE_boot) and percentile intervals are stored for every
@@ -62,6 +63,7 @@ SCENARIO_INDEX.update({name: 1000 + zlib.crc32(name.encode()) % 10 ** 6
 
 
 def _estimate(name, data, models, rng):
+    """run_method with warnings silenced; raises FloatingPointError for a non-finite estimate."""
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
         result = run_method(name, data, models, ESTIMAND_A, rng)
@@ -71,22 +73,63 @@ def _estimate(name, data, models, rng):
 
 
 def expected_combos(specs_names, method_names, learners):
-    """(spec, method, learner) rows of one dataset. TMLE runs once per learner;
-    other methods use the spec's models."""
+    """(spec, method, learner) rows of one dataset. TMLE and CVTMLE run once per
+    learner; other methods use the spec's models.
+
+    Keyword arguments:
+    specs_names -- list of spec names.
+    method_names -- list of method names.
+    learners -- list of learners (names, model objects or (name, model)
+        pairs; pass names when the result is compared with raw.csv rows).
+
+    Returns:
+    list of (spec, method, learner) tuples, learner being 'spec' for
+    methods other than TMLE/CVTMLE.
+    """
     return [(specs_name, name, learner) for specs_name in specs_names for name in method_names
             for learner in (learners if uses_pi(name) else ['spec'])]
 
 
 def _method_rngs(method_seq, name):
     """Point-estimate and bootstrap streams, fixed by the method's name (so
-    the grid's order does not matter, and MI is paired across specs)."""
+    the grid's order does not matter, and MI is paired across specs).
+
+    Keyword arguments:
+    method_seq -- the dataset's SeedSequence for methods.
+    name -- method name.
+
+    Returns:
+    [rng, rng_boot], two numpy Generators.
+    """
     seq = np.random.SeedSequence(method_seq.entropy,
                                  spawn_key=method_seq.spawn_key + (zlib.crc32(name.encode()),))
     return [np.random.default_rng(s) for s in seq.spawn(2)]
 
 
 def run_task(job):
-    """One (scenario, rep): all specs x methods, point estimate (+ bootstrap if boot > 0)."""
+    """One (scenario, rep, n): all specs x methods, point estimate (+ bootstrap if boot > 0).
+
+    The dataset is drawn from a seed fixed by (BASE_SEED, scenario, rep), so
+    it does not depend on n's position, the job order or the other settings.
+    A method whose estimate fails gets a row with `error` set and the run
+    goes on; an error while building the working models (choose_models) is
+    raised.
+
+    Keyword arguments:
+    job -- tuple (scenario, rep, n, boot, specs_names, method_names,
+        learners, study, learner_params): scenario name, rep index, sample
+        size, bootstrap resamples (0 = none), lists of specs and methods,
+        learners as in config.STUDIES (names, model objects or pairs), the
+        study name (written in each row) and {learner name: settings}.
+
+    Returns:
+    list of dicts, one per (spec, method, learner) row, with FIELDS keys
+    (missing keys are written as empty cells). estimate and if_se are
+    floats or absent; error is '' on success, 'not available: ...' when
+    the method has no variant for the scenario, else the exception.
+    boot_error is set when fewer than MIN_BOOT_SUCCESS of the resamples
+    succeeded, and then boot_se, boot_lo and boot_hi are left empty.
+    """
     scenario, rep, n, boot, specs_names, method_names, learners, study, learner_params = job
     seq = np.random.SeedSequence([BASE_SEED, SCENARIO_INDEX[scenario], rep])
     data_seq, boot_seq, method_seq = seq.spawn(3)
@@ -162,9 +205,26 @@ def run_name(study, scale, learner, reps, boot, n=DEFAULT_N, sizes=None, methods
     """A run's folder, relative to the results folder.
 
     Runs are grouped by study family (paper_replication/, families/,
-    many_covariates/; other studies are not grouped). A study run at several
-    sample sizes keeps them all in one folder (raw.csv has an n column); a
-    single non-default n is a suffix (_n100).
+    many_covariates/; a study goes in the first group its name starts with,
+    and other studies are not grouped). A study run at several sample sizes
+    keeps them all in one folder (raw.csv has an n column); a single
+    non-default n is a suffix (_n100).
+
+    Keyword arguments:
+    study -- the study name, e.g. 'families_n'.
+    scale -- the scale name, or None when --reps/--boot were given (then
+        r<reps>_b<boot> is used).
+    learner -- the --learner value; anything but 'spec' is added as a suffix.
+    reps -- datasets per scenario.
+    boot -- bootstrap resamples.
+    n -- the (first) sample size (default DEFAULT_N).
+    sizes -- the study's sample sizes, or None (default None).
+    methods -- methods from --methods, added as a suffix joined by '-'
+        (default None: the study's own methods, no suffix).
+
+    Returns:
+    Path such as families/families_n_r500_b0 or
+    many_covariates/many_covariates_r500_b0_n100.
     """
     parts = [study, scale if scale else f'r{reps}_b{boot}']
     if n != DEFAULT_N and not (sizes is not None and len(sizes) > 1):
@@ -178,7 +238,18 @@ def run_name(study, scale, learner, reps, boot, n=DEFAULT_N, sizes=None, methods
 
 
 def check_settings(out_dir, settings):
-    """Write settings.json for a new run; refuse to resume a different one."""
+    """Write settings.json for a new run; refuse to resume a different one.
+
+    Keyword arguments:
+    out_dir -- the run folder (Path).
+    settings -- the run's settings dict; values JSON cannot hold (e.g. a
+        model object) are stored as their repr.
+
+    Returns:
+    None. Writes out_dir/settings.json when there is no raw.csv yet; exits
+    (sys.exit with a message) when raw.csv exists without settings.json or
+    with different settings.
+    """
     path, raw = out_dir / 'settings.json', out_dir / 'raw.csv'
     settings = json.loads(json.dumps(settings, default=repr))   # e.g. a RandomState in learner_params
     if raw.exists() and not path.exists():
@@ -197,7 +268,17 @@ def check_settings(out_dir, settings):
 
 def completed_datasets(raw, expected):
     """The (scenario, rep, n) datasets with exactly the expected rows. Rows of any
-    other dataset (a run stopped mid-write) are removed, so it is rerun."""
+    other dataset (a run stopped mid-write) are removed, so it is rerun.
+
+    Keyword arguments:
+    raw -- path of the run's raw.csv (with a FIELDS header).
+    expected -- (spec, method, learner name) tuples one dataset should have,
+        from expected_combos.
+
+    Returns:
+    set of (scenario, rep, n) with rep and n as ints. Rewrites raw (through
+    a .tmp file) when it drops rows or the file does not end in a newline.
+    """
     with open(raw, newline='', errors='replace') as handle:   # a cut can split a character
         text = handle.read()
     rows = list(csv.DictReader(io.StringIO(text, newline='')))
@@ -226,7 +307,22 @@ def completed_datasets(raw, expected):
 
 
 def main(argv=None, summarize=True):
-    """Run a study, then summarize each run folder (summarize=False skips that)."""
+    """Run a study, then summarize its run folder.
+
+    Options (python run_study.py --help): --study, --scale (or --reps and
+    --boot, which override the scale's and drop its name from the folder),
+    --jobs, --learner, --methods (comma-separated), --out (the results
+    folder) and --no-summarize. Bad learner settings in the study exit with
+    a message.
+
+    Keyword arguments:
+    argv -- command-line arguments as a list (default None: sys.argv).
+    summarize -- summarize the run folder afterwards; --no-summarize also
+        skips it (default True).
+
+    Returns:
+    Path of the run folder.
+    """
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--study', choices=STUDIES, default='paper_replication')
@@ -277,7 +373,25 @@ def main(argv=None, summarize=True):
 
 
 def _run(args, study, scale, reps, boot, sizes, learners, names, learner_params):
-    """One run folder: every scenario x spec x method x learner at each sample size."""
+    """One run folder: every scenario x spec x method x learner at each sample size.
+
+    Keyword arguments:
+    args -- the parsed command-line arguments.
+    study -- the study's dict from config.STUDIES (methods possibly replaced
+        by --methods).
+    scale -- the scale name, or None when --reps/--boot were given.
+    reps -- datasets per scenario.
+    boot -- bootstrap resamples per dataset.
+    sizes -- list of sample sizes.
+    learners -- the learners (names, model objects or pairs).
+    names -- their names, in the same order.
+    learner_params -- {learner name: settings}.
+
+    Returns:
+    Path of the run folder. Creates it, writes settings.json, and appends
+    to raw.csv, skipping datasets already complete; exits if the learners
+    cannot be pickled for parallel jobs.
+    """
     name = run_name(args.study, scale, args.learner if 'learners' not in study else 'spec',
                     reps, boot, sizes[0], sizes, study['methods'] if args.methods else None)
     out_dir = args.out / name

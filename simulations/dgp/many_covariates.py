@@ -57,10 +57,12 @@ T_DF = 5
 
 
 def _t_noise(rng, c):
+    """(n,) continuous covariate: 0.5 U1 plus t5 noise scaled to variance 0.75."""
     return .5 * c.U1 + np.sqrt(.75 * (T_DF - 2) / T_DF) * rng.standard_t(T_DF, c.n)
 
 
 def _covariates(tails):
+    """The Var list: U1, L_O, L_M1-L_M5 (continuous; 'normal' or 't5' noise), L_M6-L_M9 (binary)."""
     if tails == 't5':
         continuous = [Var(name, 'L_M', Custom(_t_noise, uses=('U1',))) for name in CONTINUOUS]
     else:
@@ -77,15 +79,25 @@ COVARIATES = _covariates('normal')
 
 
 def _binary_part(c):
+    """(n,) the L_O and binary L_M terms of every shape but riskscore; c maps names to arrays."""
     return .5 * c['L_O'] - .4 * c['L_M6'] + .4 * c['L_M7'] - .3 * c['L_M8'] + .3 * c['L_M9']
 
 
 def risk_index(c):
+    """(n,) the six-covariate score inside the riskscore shape; c maps names to arrays."""
     return c['L_M1'] + c['L_M2'] - c['L_M3'] + c['L_M4'] - c['L_M5'] + c['L_O']
 
 
 def covariate_eta(c, shape):
-    """f(c): the covariate part of both logits. c maps names to arrays."""
+    """f(c): the covariate part of both logits.
+
+    Keyword arguments:
+    c -- maps 'L_O' and 'L_M1'..'L_M9' to (n,) arrays (a view or a dict).
+    shape -- one of SHAPES; any other value gives the linear shape.
+
+    Returns:
+    (n,) array on the logit scale.
+    """
     if shape == 'additive':
         return (1.2 * np.sin(1.5 * c['L_M1']) + .8 * np.cos(1.5 * c['L_M2'])
                 - 1. * (c['L_M3'] > 0) + .6 * np.minimum(np.abs(c['L_M4']), 2)
@@ -107,6 +119,7 @@ def covariate_eta(c, shape):
 
 
 def outcome_eta(c, shape):
+    """(n,) outcome logit: -0.5 + A + f(c) - 0.5 A L_M1; c also maps 'A'."""
     return -.5 + c['A'] + covariate_eta(c, shape) - .5 * c['A'] * c['L_M1']
 
 
@@ -116,8 +129,19 @@ R_INTERCEPT = 1.704
 
 
 def make_many_covariates(shape, tails='normal'):
-    """tails='t5' draws the continuous covariates' noise from a t with 5
-    degrees of freedom, scaled to the same variance (a few outliers)."""
+    """Build a ten-covariate scenario (structure I, about 30% of A missing).
+
+    Keyword arguments:
+    shape -- one of SHAPES: 'linear', 'additive', 'interactions', 'smooth'
+        or 'riskscore'. Unknown values raise ValueError.
+    tails -- 'normal', or 't5' to draw the continuous covariates' noise from
+        a t with 5 degrees of freedom, scaled to the same variance (a few
+        outliers) (default 'normal').
+
+    Returns:
+    Scenario named 'K10-<shape>' ('K10t-<shape>' for t5), with meta
+    'many_covariates' (the shape) and 'tails'.
+    """
     if shape not in SHAPES:
         raise ValueError(f'Unknown shape {shape!r}; choose from {SHAPES}.')
     if tails not in TAILS:
@@ -136,7 +160,18 @@ MANY_COVARIATE_SCENARIOS = {sc.name: sc for tails in TAILS for shape in SHAPES
 
 
 def calibrate(n=400_000, seed=0):
-    """Print the R intercept for 30% of A missing."""
+    """Print the R intercept for 30% of A missing (brentq on simulated data).
+
+    R depends on L_O alone, so one intercept serves every shape; R_INTERCEPT
+    is restored afterwards, so copy the printed value into the source.
+
+    Keyword arguments:
+    n -- rows per simulated draw (default 400,000).
+    seed -- seed of every draw (default 0).
+
+    Returns:
+    float, the intercept.
+    """
     global R_INTERCEPT
     from scipy.optimize import brentq
     old = R_INTERCEPT

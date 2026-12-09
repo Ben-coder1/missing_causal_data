@@ -64,7 +64,18 @@ class UndeclaredDependency(ScenarioError):
 
 # ---------------------------------------------------------------- dists
 class _View:
-    """Read-only access to the declared variables: c.L_O or c['L_O']; c.n."""
+    """Read-only access to the declared variables: c.L_O or c['L_O']; c.n.
+
+    Reading a variable outside `allowed` raises UndeclaredDependency, so a
+    dist's `uses` declaration is always complete.
+
+    Keyword arguments:
+    data -- dict of drawn variables by name, each an (n,) array.
+    allowed -- the names the reader declared in `uses`.
+    owner -- the reader's name, for error messages (a covariate, 'A', an
+        indicator or 'outcome').
+    n -- number of rows; available as c.n.
+    """
 
     def __init__(self, data, allowed, owner, n):
         self._data, self._allowed, self._owner, self.n = data, allowed, owner, n
@@ -82,12 +93,33 @@ class _View:
 
 
 def _evaluate(value, view, n):
+    """A dist parameter as an (n,) float array.
+
+    Keyword arguments:
+    value -- a number, an array that broadcasts to (n,), or a function of the
+        view returning one.
+    view -- the _View the function reads.
+    n -- number of rows.
+
+    Returns:
+    (n,) read-only float array (np.broadcast_to); copy it before writing.
+    """
     out = value(view) if callable(value) else value
     return np.broadcast_to(np.asarray(out, dtype=float), (n,))
 
 
 class Dist:
-    """Base class. `uses` names the variables the dist reads."""
+    """Base class for a variable's law. `uses` names the variables it reads.
+
+    Subclasses implement sample(rng, c) -> (c.n,) array and, to serve as an
+    outcome, mean(c) -> (c.n,) array. `discrete` marks laws with a finite
+    `support`, which the exact truth enumerates.
+
+    Keyword arguments:
+    uses -- a name or a tuple of names: the earlier variables this law may
+        read (covariates, 'A', 'Y' or indicators). A single string is one
+        name, not a sequence of characters (default ()).
+    """
     discrete = False
 
     def __init__(self, uses=()):
@@ -96,15 +128,25 @@ class Dist:
         self.uses = tuple(uses)
 
     def sample(self, rng, c):
+        """Draw c.n values given the declared variables in view c."""
         raise NotImplementedError
 
     def mean(self, c):
+        """E(variable | declared variables) for each row; raises if not closed-form."""
         raise NotImplementedError(f'{type(self).__name__} has no closed-form mean.')
 
 
 class Bernoulli(Dist):
-    """Ber(p). p is a number or a function of the declared variables, e.g.
-    Bernoulli(lambda c: expit(1 - 4 * c.U1 + c.U2), uses=('U1', 'U2'))."""
+    """Ber(p): draws 0. or 1. (floats).
+
+        Bernoulli(lambda c: expit(1 - 4 * c.U1 + c.U2), uses=('U1', 'U2'))
+
+    Keyword arguments:
+    p -- P(value = 1): a number, or a function of the view c returning an (n,)
+        array. Values outside [0, 1] or non-finite raise ScenarioError when
+        evaluated.
+    uses -- the variables p reads (default ()).
+    """
     discrete = True
     support = (0., 1.)
 
@@ -113,6 +155,7 @@ class Bernoulli(Dist):
         self.p = p
 
     def prob(self, c):
+        """(c.n,) P(value = 1); raises ScenarioError outside [0, 1]."""
         p = _evaluate(self.p, c, c.n)
         if not (np.isfinite(p).all() and (p >= 0).all() and (p <= 1).all()):
             raise ScenarioError('Bernoulli probabilities must lie in [0, 1]; '
@@ -120,42 +163,62 @@ class Bernoulli(Dist):
         return p
 
     def sample(self, rng, c):
+        """(c.n,) draws, 0. or 1."""
         return (rng.random(c.n) < self.prob(c)).astype(float)
 
     def pmf(self, value, c):
+        """(c.n,) P(variable = value) for value 0 or 1 (an array of 0/1 per row)."""
         p = self.prob(c)
         return np.where(value == 1, p, 1 - p)
 
     def mean(self, c):
+        """(c.n,) mean, which is P(value = 1)."""
         return self.prob(c)
 
 
 class Normal(Dist):
-    """N(mean, sd^2); mean and sd are numbers or functions of declared variables."""
+    """N(mean, sd^2), a continuous law (truths that depend on it are Monte Carlo).
+
+    Keyword arguments:
+    mean -- a number or a function of the view c returning (n,) means (default 0.).
+    sd -- standard deviation (not variance): a number or a function of c (default 1.).
+    uses -- the variables mean and sd read (default ()).
+    """
 
     def __init__(self, mean=0., sd=1., uses=()):
         super().__init__(uses)
         self.mu, self.sd = mean, sd
 
     def sample(self, rng, c):
+        """(c.n,) normal draws."""
         return _evaluate(self.mu, c, c.n) + _evaluate(self.sd, c, c.n) * rng.standard_normal(c.n)
 
     def mean(self, c):
+        """(c.n,) means."""
         return _evaluate(self.mu, c, c.n)
 
 
 class Custom(Dist):
-    """Any sampler: sample(rng, c) -> array of length c.n. Treated as
-    continuous (truth by Monte Carlo). Give `mean` to use it as an outcome."""
+    """Any sampler, treated as continuous (truths that depend on it are Monte Carlo).
+
+    Keyword arguments:
+    sample -- function (rng, c) -> array of length c.n, where rng is a numpy
+        Generator and c the view of the declared variables.
+    uses -- the variables sample (and mean) read (default ()).
+    mean -- E(variable | declared variables): a number or a function of c.
+        Needed only to use the dist as an outcome (default None: no mean).
+    """
 
     def __init__(self, sample, uses=(), mean=None):
         super().__init__(uses)
         self._sample, self._mean = sample, mean
 
     def sample(self, rng, c):
+        """(c.n,) draws from the given sampler."""
         return np.asarray(self._sample(rng, c), dtype=float)
 
     def mean(self, c):
+        """(c.n,) means from the given mean; raises NotImplementedError without one."""
         if self._mean is None:
             return super().mean(c)
         return _evaluate(self._mean, c, c.n)
@@ -171,6 +234,35 @@ class Var:
 
 # ------------------------------------------------------------- scenario
 class Scenario:
+    """A data-generating process defined by its true nuisances (see the module docstring).
+
+    Construction checks the definition and, with check=True, the
+    identifying assumption (check_identification); positivity is checked on
+    the first simulate call. A bad definition raises ScenarioError,
+    IdentificationError or UndeclaredDependency.
+
+    Keyword arguments:
+    name -- the scenario's name, e.g. 'D2-IA'; stored in meta['scenario'].
+    covariates -- ordered list of Var(name, role, dist), drawn in order. Needs
+        at least one 'L_O' and one 'L_M'; names must be unique and may not be
+        A, Y, R, R_A, R_L or start with R_L. L_M covariates become the L_M
+        columns in list order (the TMLE-B order).
+    exposure -- Bernoulli law of A; may use covariates only.
+    outcome -- law of Y (any Dist with a mean); may use covariates and A.
+    structure -- 'joint' (aliases 'MAR', 'I'), 'A' ('I_A') or 'B' ('I_B').
+    missingness -- {indicator: Bernoulli}, the probability that the
+        variable(s) are OBSERVED. Keys must be exactly: 'R' for 'joint';
+        'R_L' and 'R_A' for 'A'; 'R_L1', ..., 'R_Lq' and 'R_A' for 'B', with
+        q the number of L_M covariates and R_Lk for the k-th L_M. An
+        indicator may use covariates, A, Y and indicators earlier in that
+        order.
+    meta -- extra entries merged into meta, e.g. family facts the working
+        models read (default None).
+    check -- check identification now and positivity at the first
+        simulate; False builds a scenario that breaks them on purpose
+        (default True).
+    """
+
     def __init__(self, name, covariates, exposure, outcome, structure,
                  missingness, meta=None, check=True):
         self.name = name
@@ -194,28 +286,35 @@ class Scenario:
     # ---- names
     @property
     def names(self):
+        """Covariate names in draw order (U's included)."""
         return [v.name for v in self.covariates]
 
     def _role(self, role):
+        """Covariate names with this role ('U', 'L_O' or 'L_M'), in draw order."""
         return [v.name for v in self.covariates if v.role == role]
 
     @property
     def L_O_names(self):
+        """Names of the always-observed covariates (the L_O columns, in order)."""
         return self._role('L_O')
 
     @property
     def L_M_names(self):
+        """Names of the covariates that can be missing (the L_M columns, in order)."""
         return self._role('L_M')
 
     @property
     def U_names(self):
+        """Names of the unmeasured covariates (dropped from ObservedData)."""
         return self._role('U')
 
     @property
     def L_names(self):
+        """Names of every measured covariate (L_O and L_M), in draw order."""
         return [v.name for v in self.covariates if v.role != 'U']
 
     def _indicator_order(self):
+        """The indicator names the structure needs, in draw order (R_A last)."""
         if self.structure == 'joint':
             return ['R']
         if self.structure == 'A':
@@ -224,6 +323,7 @@ class Scenario:
 
     # ---- definition checks
     def _check_definition(self):
+        """Raise ScenarioError for bad names, roles, dists, uses or indicator keys."""
         names = self.names
         if len(set(names)) != len(names):
             raise ScenarioError('Covariate names must be unique.')
@@ -256,6 +356,7 @@ class Scenario:
                 raise ScenarioError(f'{r} must be a Bernoulli.')
 
     def _check_indicator_uses(self):
+        """Raise ScenarioError if an indicator or the outcome uses a variable not drawn before it."""
         allowed = set(self.names) | {'A', 'Y'}
         for r in self.order:
             bad = set(self.missingness[r].uses) - allowed
@@ -267,7 +368,15 @@ class Scenario:
             raise ScenarioError(f'outcome uses {sorted(bad)}; it may use covariates and A only.')
 
     def ancestors(self, name):
-        """Covariates that `name` depends on, directly or through others."""
+        """Covariates that `name` depends on, directly or through others.
+
+        Keyword arguments:
+        name -- a covariate name or 'A'; other names (Y, indicators) have no
+            recorded parents here and give an empty set.
+
+        Returns:
+        set of covariate names (U's included), not including `name` itself.
+        """
         parents = {v.name: v.dist.uses for v in self.covariates}
         parents['A'] = self.exposure.uses
         out, stack = set(), list(parents.get(name, ()))
@@ -287,7 +396,19 @@ class Scenario:
         return parents
 
     def d_separated(self, x, targets, given):
-        """True if the declared DAG implies x independent of targets given `given`."""
+        """True if the declared DAG implies x independent of targets given `given`.
+
+        Uses d-separation in the moralized ancestral graph, so unmeasured
+        common causes (U's) are followed.
+
+        Keyword arguments:
+        x -- one variable name (covariate, 'A', 'Y' or an indicator).
+        targets -- iterable of names; names also in `given` are ignored.
+        given -- iterable of conditioning names.
+
+        Returns:
+        bool.
+        """
         parents, given, targets = self._parents(), set(given), set(targets) - set(given)
         # Moralized graph on the ancestors of everything involved.
         keep, stack = set(), [x, *targets, *given]
@@ -352,7 +473,16 @@ class Scenario:
     def check_positivity(self, n=20_000, seed=0):
         """Raise IdentificationError if, in one draw, P(A = 1 | ...) is 0 or 1
         or an observation probability is 0. Probabilities are conditional on
-        U too, so this is sufficient for, not necessary to, positivity."""
+        U too, so this is sufficient for, not necessary to, positivity.
+
+        Keyword arguments:
+        n -- rows in the check's draw (default 20,000).
+        seed -- seed of the check's draw; independent of the study's seeds
+            (default 0).
+
+        Returns:
+        None; raises IdentificationError on failure.
+        """
         full = self.draw(np.random.default_rng(seed), n)
         for label, dist in {'A': self.exposure, **self.missingness}.items():
             p = dist.prob(_View(full, dist.uses, label, n))
@@ -362,9 +492,24 @@ class Scenario:
 
     # ---- simulation
     def _draw(self, rng, data, name, dist, n):
+        """Draw `name` from dist into data (in place), reading only dist.uses."""
         data[name] = dist.sample(rng, _View(data, dist.uses, name, n))
 
     def simulate(self, rng, n):
+        """Draw one dataset; also callable as scenario(rng, n).
+
+        The first call on a checked scenario runs check_positivity, with its
+        own seed, so it does not change the draws.
+
+        Keyword arguments:
+        rng -- numpy Generator; the draw order is fixed (see the module
+            docstring), so a seed gives the same dataset every time.
+        n -- number of rows.
+
+        Returns:
+        ObservedData with A and L_M masked to NaN where not observed, full
+        holding the complete data, and meta set from the scenario.
+        """
         if self._positivity_pending:
             self.check_positivity()
             self._positivity_pending = False
@@ -373,7 +518,16 @@ class Scenario:
     __call__ = simulate
 
     def draw(self, rng, n):
-        """Every drawn variable by name (covariates, A, indicators, Y)."""
+        """Every drawn variable by name, before masking.
+
+        Keyword arguments:
+        rng -- numpy Generator.
+        n -- number of rows.
+
+        Returns:
+        dict name -> (n,) float array: covariates (U's included), A, every
+        indicator (0./1., 1 = observed) and Y.
+        """
         data = {}
         for v in self.covariates:
             self._draw(rng, data, v.name, v.dist, n)
@@ -387,6 +541,9 @@ class Scenario:
         return data
 
     def _package(self, data):
+        """Turn draw()'s dict into ObservedData: indicators become R_A (n,) and
+        R_L (n, q) masks (one indicator repeated across columns for 'joint'
+        and 'A'), and A and L_M are set to NaN where not observed."""
         q = len(self.L_M_names)
         if self.structure == 'joint':
             R_A = data['R'].astype(bool)
@@ -407,6 +564,14 @@ class Scenario:
 
     @property
     def meta(self):
+        """Facts the methods and working models read.
+
+        Returns:
+        dict with 'scenario', 'identification' ('joint', 'A' or 'B'),
+        'L_O_names', 'L_M_names', 'lm1_col'/'lm2_col' when the L_M names
+        include the paper's L_M1/L_M2 (their column positions in L_M), and
+        the extra meta given at construction (which overrides these keys).
+        """
         meta = {'scenario': self.name, 'identification': self.structure,
                 'L_O_names': self.L_O_names, 'L_M_names': self.L_M_names}
         for k, name in enumerate(self.L_M_names):
@@ -417,6 +582,7 @@ class Scenario:
 
     # ---- truth
     def _truth_variables(self):
+        """The covariates the outcome depends on, directly or through others, in draw order."""
         needed = set()
         for name in self.outcome.uses:
             if name != 'A':
@@ -424,10 +590,25 @@ class Scenario:
         return [v for v in self.covariates if v.name in needed]
 
     def truth_details(self, a=1, n_mc=10 ** 7, seed=20231201, chunk=10 ** 6):
-        """E(Y^a) = E_L[E(Y | A = a, L)]: exact by enumeration when every
-        covariate the outcome depends on is discrete, otherwise Monte Carlo
-        over n_mc covariate draws (averaging E(Y | a, L), so the only error
-        is from the covariate draws)."""
+        """E(Y^a) = E_L[E(Y | A = a, L)], with how it was computed.
+
+        Exact by enumeration when every covariate the outcome depends on is
+        discrete (and there are at most EXACT_TRUTH_MAX_CELLS cells),
+        otherwise Monte Carlo over n_mc covariate draws (averaging
+        E(Y | a, L), so the only error is from the covariate draws). Results
+        are cached per (a, n_mc, seed).
+
+        Keyword arguments:
+        a -- the exposure level, 0 or 1 (default 1).
+        n_mc -- Monte Carlo covariate draws; ignored when exact (default 10^7).
+        seed -- Monte Carlo seed (default 20231201).
+        chunk -- rows drawn at a time, to bound memory (default 10^6).
+
+        Returns:
+        dict with 'value' (float), 'method' ('exact' or 'monte_carlo'),
+        'mc_se' (Monte Carlo standard error; 0. when exact) and 'n_mc'
+        (0 when exact).
+        """
         key = (a, n_mc, seed)
         if key in self._truth_cache:
             return self._truth_cache[key]
@@ -441,13 +622,16 @@ class Scenario:
         return out
 
     def truth(self, a=1, **kwargs):
+        """E(Y^a) as a float; keyword arguments as in truth_details."""
         return self.truth_details(a, **kwargs)['value']
 
     def _outcome_mean(self, data, a, n):
+        """(n,) E(Y | A = a, covariates in data)."""
         data = dict(data, A=np.full(n, float(a)))
         return self.outcome.mean(_View(data, self.outcome.uses, 'outcome', n))
 
     def _exact_truth(self, a, variables):
+        """E(Y^a) by summing over every cell of the (discrete) variables, weighted by their pmf."""
         grids = [v.dist.support for v in variables]
         rows = list(itertools.product(*grids))     # one empty cell if no variables
         cells = np.array(rows, dtype=float).reshape(len(rows), len(variables))
@@ -460,6 +644,7 @@ class Scenario:
         return {'value': value, 'method': 'exact', 'mc_se': 0., 'n_mc': 0}
 
     def _monte_carlo_truth(self, a, variables, n_mc, seed, chunk):
+        """E(Y^a) by averaging E(Y | a, L) over n_mc draws of the variables, in chunks."""
         rng = np.random.default_rng(seed)
         total = total_sq = 0.
         done = 0
@@ -480,7 +665,19 @@ class Scenario:
     # ---- diagnostics
     def diagnostics(self, n=200_000, seed=0):
         """Missing shares and the range of each true probability, from one
-        large draw. Small probabilities flag positivity problems."""
+        large draw. Small probabilities flag positivity problems.
+
+        Keyword arguments:
+        n -- rows in the draw (default 200,000).
+        seed -- seed of the draw (default 0).
+
+        Returns:
+        dict with floats 'missing_A', 'complete_cases' (share with A and all
+        of L_M observed), 'missing_<L_M name>' for each L_M column and
+        'max_exposure_weight' (1 / min(pi_A, 1 - pi_A)); and for 'pi_A' and
+        each indicator, a dict with 'min', 'q01', 'q99' and 'max' of the
+        true probability (P(A = 1) for pi_A, P(observed) for an indicator).
+        """
         full = self.draw(np.random.default_rng(seed), n)
         data = self._package(full)
         out = {'missing_A': 1 - data.R_A.mean(),
@@ -497,7 +694,7 @@ class Scenario:
         return out
 
     def describe(self, **kwargs):
-        """Diagnostics as readable text."""
+        """Diagnostics and the truth E(Y^1) as readable text; keyword arguments go to diagnostics."""
         d = self.diagnostics(**kwargs)
         truth = self.truth_details(1)
         lines = [f'Scenario {self.name} (structure {self.structure!r})',

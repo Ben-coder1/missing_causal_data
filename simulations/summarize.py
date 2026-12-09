@@ -1,15 +1,15 @@
 """Summarize raw study results into tables and heatmaps.
 
 Usage (from simulations/):
-    python summarize.py results/paper_replication_r100_b100 [more run dirs ...]
+    python summarize.py results/paper_replication/paper_replication_r100_b100 [more run dirs ...]
 (the Makefile runs it; summarize_dir(run_dir, plots=False) skips the plots)
 
-For each (scenario, spec, method label) it reports, all x 100 where the
+For each (scenario, spec, method label, n) it reports, all x 100 where the
 paper does: bias, empirical SE, mean bootstrap SE, 95% coverage from the
 bootstrap Wald interval, the percentile interval and (TMLE-A/B and CV-TMLE-A/B
 only) the EIF interval. For the paper_replication study the paper's Table 3 values are
-joined alongside. Writes summary.csv, summary.md and heatmap_*.png into each
-run directory, plus paper_replication_comparison.md (ours / paper, laid out like the
+joined alongside. Writes summary.csv, summary.md and heatmap_coverage.png
+(one panel per sample size, side by side) into each run directory, plus paper_replication_comparison.md (ours / paper, laid out like the
 paper's Table 3) when the paper's values are available.
 """
 
@@ -36,25 +36,56 @@ Z = 1.959963984540054
 
 
 def method_key(label):
+    """Sort key for a method label ('TMLE-B (spline)'): (position in METHOD_ORDER, rest of label).
+
+    Unknown methods sort after the known ones.
+    """
     base, _, variant = str(label).partition('-')
     order = METHOD_ORDER.index(base) if base in METHOD_ORDER else len(METHOD_ORDER)
     return (order, variant)
 
 
 def _num(frame, column):
+    """frame[column] as floats (unparseable -> NaN); an all-NaN column if it is absent."""
     if column not in frame:
         return pd.Series(np.nan, index=frame.index)
     return pd.to_numeric(frame[column], errors='coerce')
 
 
 def scenario_truth(scenario):
-    """E(Y^a) for one scenario, from the scenario builder (exact or Monte Carlo)."""
+    """E(Y^a) for one scenario, a = config.ESTIMAND_A, from the scenario builder (exact or Monte Carlo).
+
+    scenario must be a key of dgp.SCENARIOS (KeyError otherwise).
+    """
     return SCENARIOS[scenario].truth(ESTIMAND_A)
 
 
 def summarize_frame(raw, truth=None):
-    """truth: a number, a {scenario: truth} dict, or None for each
-    scenario's own truth from the builder."""
+    """One summary row per (scenario, spec, label, n) of raw rows.
+
+    A row counts as a failure when it has an error or no finite estimate,
+    unless the error starts with 'not available' (the method has no variant
+    for the scenario). Coverage uses only rows with the interval in
+    question.
+
+    Keyword arguments:
+    raw -- DataFrame of raw.csv rows: needs scenario, spec, label, estimate
+        and error; uses rep, n, learner and the boot_* and if_se columns
+        when present (missing ones count as empty). Raises
+        ValueError on duplicate (scenario, spec, label, n, rep) rows or when
+        one label mixes learners (two runs concatenated).
+    truth -- a number for every scenario, a {scenario: truth} dict, or None
+        for each scenario's own truth from the builder (default None).
+
+    Returns:
+    DataFrame sorted by scenario (raw order), spec, n and method, with
+    columns scenario, spec, label, n, truth, n_reps (successful), n_errors,
+    available, and when any estimate succeeded bias_x100, emp_se_x100,
+    boot_se_x100, cp_wald, cp_percentile, cp_eif (coverage %), n_eif_ci,
+    eif_se_x100, and with a bootstrap n_boot_ci, boot_failed, boot_fail_pct;
+    paper_bias, paper_se and paper_cp where the paper's Table 3 has the
+    cell. Empty when raw has no rows.
+    """
     raw = raw.copy()
     raw['error'] = raw.get('error', '').fillna('').astype(str)
     for column in ('estimate', 'boot_se', 'boot_lo', 'boot_hi', 'if_se',
@@ -123,6 +154,7 @@ def summarize_frame(raw, truth=None):
 
 
 def _fmt(value, digits=2):
+    """A table cell: '' for None/NaN, floats to `digits` decimals, anything else as str."""
     if value is None or (isinstance(value, float) and np.isnan(value)):
         return ''
     if isinstance(value, (float, np.floating)):
@@ -131,6 +163,17 @@ def _fmt(value, digits=2):
 
 
 def to_markdown(summary, title):
+    """summary.md: one table per scenario x spec (x n when the run has several sizes).
+
+    Bootstrap, EIF and paper columns appear only when some row has them.
+
+    Keyword arguments:
+    summary -- DataFrame from summarize_frame.
+    title -- the page's heading, usually the run folder's name.
+
+    Returns:
+    str, Markdown.
+    """
     has_paper = 'paper_bias' in summary
     has_boot = summary.get('boot_fail_pct', pd.Series(dtype=float)).notna().any()
     has_eif = summary.get('cp_eif', pd.Series(dtype=float)).notna().any()
@@ -178,7 +221,18 @@ def to_markdown(summary, title):
 
 
 def comparison_markdown(summary):
-    """Ours / paper in the layout of the paper's Table 3 (specs across)."""
+    """Ours / paper in the layout of the paper's Table 3 (specs across).
+
+    Our CP is from the bootstrap Wald interval when any row has one, else
+    from the EIF interval (TMLE-A/B and CV-TMLE-A/B only).
+
+    Keyword arguments:
+    summary -- DataFrame from summarize_frame of a paper_replication run
+        (specs from SPEC_ORDER, the paper_* columns joined).
+
+    Returns:
+    str, Markdown for paper_replication_comparison.md.
+    """
     specs = [s for s in SPEC_ORDER if s in set(summary['spec'])]
     has_boot = summary.get('cp_wald', pd.Series(dtype=float)).notna().any()
     cp_col = 'cp_wald' if has_boot else 'cp_eif'
@@ -229,6 +283,7 @@ def comparison_markdown(summary):
 
 # ---------------------------------------------------------------- heatmaps
 def _pivot(summary, column):
+    """Available rows as a table: rows 'scenario / spec' (summary order), columns labels (method order)."""
     frame = summary[summary['available']].copy()
     frame['row'] = frame['scenario'].astype(str) + ' / ' + frame['spec'].str.replace('_', ' ')
     rows = list(dict.fromkeys(frame['row']))
@@ -238,6 +293,11 @@ def _pivot(summary, column):
 
 
 def _heatmap(ax, table, cmap, norm, fmt, cbar_label, fig):
+    """Draw table on ax as a heatmap with each value written in its cell ('n/a' for NaN) and a colorbar.
+
+    fmt is a str.format pattern such as '{:.1f}'; norm a matplotlib
+    normalization; the cell text is black or white by the cell's luminance.
+    """
     data = table.to_numpy(dtype=float)
     masked = np.ma.masked_invalid(data)
     image = ax.imshow(masked, cmap=cmap, norm=norm, aspect='auto')
@@ -257,6 +317,23 @@ def _heatmap(ax, table, cmap, norm, fmt, cbar_label, fig):
 
 
 def make_heatmaps(summary, out_dir, title):
+    """Write heatmap_coverage.png: 95% CI coverage per scenario/spec x method.
+
+    Coverage is from the bootstrap Wald interval when any row has one, else
+    from the EIF interval. With several sample sizes there is one panel per
+    n, side by side, on a shared red-yellow-green color scale centred at 95%
+    (yellow), from the lowest coverage or 80%, whichever is lower (red), to
+    100% (green). Nothing is written when
+    no row has a coverage value.
+
+    Keyword arguments:
+    summary -- DataFrame from summarize_frame.
+    out_dir -- the folder to write into (Path).
+    title -- figure title, usually the run folder's name.
+
+    Returns:
+    list of file names written: ['heatmap_coverage.png'] or [].
+    """
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -298,6 +375,17 @@ def make_heatmaps(summary, out_dir, title):
 
 
 def summarize_dir(run_dir, plots=True):
+    """Summarize one run folder.
+
+    Keyword arguments:
+    run_dir -- a run folder containing raw.csv, e.g.
+        results/families/families_n_r500_b0.
+    plots -- also write heatmap_coverage.png (default True).
+
+    Returns:
+    the summary DataFrame. Writes summary.csv and summary.md into run_dir,
+    plus paper_replication_comparison.md when any row has the paper's values.
+    """
     run_dir = Path(run_dir)
     raw = pd.read_csv(run_dir / 'raw.csv', keep_default_na=True)
     summary = summarize_frame(raw)
@@ -313,6 +401,7 @@ def summarize_dir(run_dir, plots=True):
 
 
 def main(argv=None):
+    """Summarize each run folder named on the command line (argv: list of arguments, default sys.argv)."""
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('run_dirs', nargs='+', type=Path)

@@ -40,7 +40,15 @@ OUTCOME = {  # Y ~ A+LO+LM1+LM2+LM1*LM2+LM1*LO   |   Y ~ A+LO+I(LM1*LM2)
 
 
 def their_models(scenario, spec):
-    """Model objects matching the authors' glm formulas for scenario x spec."""
+    """Model objects matching the authors' glm formulas for scenario x spec.
+
+    Keyword arguments:
+    scenario -- 'I', 'II' or 'III'.
+    spec -- one of SPECS.
+
+    Returns:
+    dict with keys pi_A, pi_RA, pi_RL, outcome, backward (unfitted).
+    """
     if spec == 'misspecified_exposure':
         pi_A = Columns([0, 2])                       # A ~ LO+LM2
     elif scenario == 'I':
@@ -64,7 +72,18 @@ def their_models(scenario, spec):
 
 
 def arrays(frame, scenario):
-    """Package inputs from one exported dataset, after their own preprocessing."""
+    """Package inputs from one exported dataset, after their own preprocessing.
+
+    Keyword arguments:
+    frame -- one dataset's rows with columns Y, A, LO, LM1, LM2 (NaN where
+        missing).
+    scenario -- 'I', 'II' or 'III'; in III, LM2 is set to NaN wherever LM1
+        is missing, as their scripts do.
+
+    Returns:
+    (Y, A, L_O, L_M): (n,), (n,), (n, 1) and (n, 2) float arrays, L_M
+    columns [LM1, LM2].
+    """
     LM1 = frame['LM1'].to_numpy(float)
     LM2 = frame['LM2'].to_numpy(float)
     if scenario == 'III':
@@ -75,6 +94,17 @@ def arrays(frame, scenario):
 
 
 def estimate(args):
+    """Fit the package's TMLE-A (I, II) or TMLE-B (III) for every spec on one dataset.
+
+    Keyword arguments:
+    args -- tuple (scenario, rep, frame): scenario name, rep number and the
+        dataset's rows (one argument, for ProcessPoolExecutor.map).
+
+    Returns:
+    list of dicts, one per spec, with scenario, method ('TMLE'), spec, rep,
+    estimate, if_se and error ('' on success; estimate and if_se NaN on
+    failure).
+    """
     scenario, rep, frame = args
     Y, A, L_O, L_M = arrays(frame, scenario)
     fit = TMLEB if scenario == 'III' else TMLEA
@@ -97,6 +127,11 @@ def estimate(args):
 
 
 def main(argv=None):
+    """Run every exported dataset (rep <= --reps) and write results/package_estimates.csv.
+
+    argv is a list of command-line arguments (default sys.argv): --reps
+    (default 1000) and --jobs (default 10).
+    """
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--reps', type=int, default=1000)
