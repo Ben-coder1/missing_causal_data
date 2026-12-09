@@ -1,3 +1,5 @@
 __pycache__/
 *.egg-info/
 python_package/build/
+# make's record of finished steps
+.*_complete

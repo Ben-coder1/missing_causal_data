@@ -13,22 +13,22 @@ The package is used as is. Everything in this folder calls it from outside.
 Run `make` from the repository root (the Makefile lives there):
 
 ```bash
-make install        # numpy, scipy, scikit-learn, statsmodels, pandas, matplotlib, tqdm
-make test           # unit tests
-make smoke          # 4 datasets x 10 bootstraps: checks the whole pipeline in about a minute
-make table3         # 1,000 datasets, no bootstrap (TMLE gets EIF-based CIs)
-make table3-boot    # the paper's scale: 1,000 datasets x 1,000 bootstraps
-make table3-boot-small  # 100 datasets x 100 bootstraps
-make tmle-learner   # TMLE with ML pi models (LEARNER=), 100 datasets, EIF-based CIs
-make compare-original  # the package vs the authors' R code on their own datasets (needs R)
-make help           # every target and variable
+make install                       # numpy, scipy, scikit-learn, statsmodels, pandas, matplotlib, tqdm
+make test                          # unit tests
+make smoke                         # 4 datasets x 10 bootstraps: checks the whole pipeline in about a minute
+make paper-replication             # 1,000 datasets, no bootstrap (TMLE gets EIF-based CIs)
+make paper-replication-boot        # the paper's scale: 1,000 datasets x 1,000 bootstraps
+make paper-replication-boot-small  # 100 datasets x 100 bootstraps
+make tmle-learner                  # TMLE with ML pi models (LEARNER=), 100 datasets, EIF-based CIs
+make compare-original              # the package vs the authors' R code on their own datasets (needs R)
+make all                           # every no-bootstrap study, then tables and violin plots
 ```
 
-Set `JOBS=` to control parallel workers (default: all cores) and `STUDY=` or
-`STUDIES=` to pick studies. `STUDIES=table3_no_mi` runs Table 3 without MI,
-which takes most of the run time (50 imputations per fit). Runs write to `results/<study>_<scale>/` and can
-be resumed: rerunning the same command skips the datasets already in
-`raw.csv`.
+Set `JOBS=` to control parallel workers (default: all cores). The
+`paper-replication-no-mi*` targets run the replication without MI, which
+takes most of the run time (50 imputations per fit). Runs write to `results/<study>_<scale>/`.
+Make reruns only what is out of date (see the root README): an interrupted
+command resumes, skipping the datasets already in `raw.csv`.
 
 ## Layout
 
@@ -38,6 +38,7 @@ simulations/
   config.py           studies (scenario x spec x method grids) and run scales
   run_study.py        runs a study in parallel with bootstrap; writes raw.csv
   summarize.py        bias, SE, coverage tables (next to the paper's values) and heatmaps
+  visualize.py        violin plots of each model's estimates per scenario, centred on the truth (make visualize)
   paper_values.py     published Table 3, for comparison
   _package.py         imports TMLEA/TMLEB (and CVTMLEA/CVTMLEB) from the missing_tmle package
   dgp/
@@ -45,7 +46,6 @@ simulations/
     builder.py        scenario builder: true nuisances in, simulator + truth + diagnostics out
     scenarios.py      Scenarios I, II, III, built with the builder; SCENARIOS = paper + families
     families.py       families D1-D4 (x structures I, IA, IB) and stress dials
-    truth.py          exact E(Y^a) by enumeration (0.2876; the paper reports 0.288)
   methods/
     cc.py             complete cases, then complete-data TMLE
     mi.py             MICE (m = 50; binary variables only), then complete-data TMLE, as in the paper
@@ -190,7 +190,6 @@ job it must be picklable (no lambdas).
 
 ```bash
 make families                            # all five family studies
-make families FAMILY_STUDIES=families    # one of them
 make families-boot                       # families, TMLE-A/B, 100 x 100 bootstraps
 make families-cv-boot                    # families, TMLE-A/B and CV-TMLE-A/B, 100 x 100
 make families-cv-only-boot               # families, CV-TMLE-A/B only, 100 x 100
@@ -254,10 +253,10 @@ about 2 Monte Carlo SEs) and is not part of `compare_to_original/`.
 
 ## Inference
 
-By default (`make table3`, scale `r1000_b0`) runs have no bootstrap: only
+By default (`make paper-replication`, scale `r1000_b0`) runs have no bootstrap: only
 TMLE gets confidence intervals, from its EIF-based SE. The `-boot` targets
 add the paper's nonparametric bootstrap (1,000 resamples with
-`make table3-boot`, scale `paper`). `raw.csv` stores the bootstrap SE, Wald
+`make paper-replication-boot`, scale `paper`). `raw.csv` stores the bootstrap SE, Wald
 intervals (estimate +/- 1.96 SE) and percentile intervals. TMLE rows also
 carry an EIF-based SE, which the paper used for its HAL results and which we
 use for the ML learners, where the bootstrap would be very slow.
@@ -280,10 +279,10 @@ probabilities are bounded to [0.001, 0.999].
 
 Neural networks, random forests and gradient boosting were removed as
 learners: their probabilities go to 0 and 1 too readily, which inflates the
-1/pi weights. With the earlier in-sample MLP the point estimates stayed close
-to unbiased, but the influence-function SE was unreliable (coverage 85% in
-Scenario I, 99-100% in II and III, `results/table3_r1000_b0_mlp_TMLE/`), and
-cross-fitting did not fix it. The same SE also under-covers
+1/pi weights. With an in-sample MLP on Table 3 the point estimates stayed
+close to unbiased, but the influence-function SE was unreliable (coverage 85%
+in Scenario I, 99-100% in II and III), and cross-fitting did not fix it. (The
+large-n ten-covariate study keeps a calibrated MLP as one learner.) The same SE also under-covers
 with logistic models when the exposure model is misspecified (88% and 92%),
 where the paper used the bootstrap.
 

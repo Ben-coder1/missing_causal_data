@@ -228,6 +228,8 @@ def main(argv=None, summarize=True):
     parser.add_argument('--methods', default=None,
                         help='comma-separated methods overriding the study list, e.g. TMLE,IPW.')
     parser.add_argument('--out', type=Path, default=HERE / 'results')
+    parser.add_argument('--no-summarize', action='store_true',
+                        help='skip summarizing (the Makefile does it as its own step).')
     args = parser.parse_args(argv)
 
     preset = SCALES[args.scale or 'r1000_b0']
@@ -256,7 +258,7 @@ def main(argv=None, summarize=True):
         sys.exit(f"Study {args.study!r} has learner_params for {sorted(unused)}, which it does not use.")
     out_dirs = [_run(args, study, scale, reps, boot, n, learners, names, learner_params)
                 for n in sizes]
-    if summarize:
+    if summarize and not args.no_summarize:
         from summarize import summarize_dir
         for out_dir in out_dirs:
             summarize_dir(out_dir)

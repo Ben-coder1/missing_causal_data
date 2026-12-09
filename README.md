@@ -73,12 +73,11 @@ data-generating processes, methods and learners in full. The studies are:
   comparing TMLE-A with CV-TMLE-A: at n = 100, where flexible pi models have
   room to overfit; with heavy-tailed covariates at n = 100 and 500; and at
   n = 5,000 and 10,000 with smooth higher-order interactions, where a
-  calibrated MLP is added as a learner and HAL is left out. These studies are
+  calibrated MLP is added as a learner. These studies are
   defined in `simulations/config.py` and `simulations/dgp/many_covariates.py`.
 - **Learners.** The pi models come from `logistic_main` (main-effects logistic
   regression), `spline`, `spline_int2` and `spline_int3` (penalized spline
-  logistic regression with up to three-way interactions) and `hal` (highly
-  adaptive lasso, in the simulations only, not in the package).
+  logistic regression with up to three-way interactions).
 
 Each run writes `raw.csv`, summary tables (bias, SE, coverage, next to the
 paper's values for Table 3) and heatmaps to a folder under
@@ -86,38 +85,48 @@ paper's values for Table 3) and heatmaps to a folder under
 
 ## Make commands
 
-Run these from the repository root. `make help` lists the targets and
-variables. `JOBS=` sets the number of parallel workers (default: the number
-of CPU cores), and `RESULTS=` the output folder, relative to `simulations/`
-(default `results`). Rerunning an interrupted command with the same settings
-skips the datasets already done. Dataset counts are per scenario and sample
-size.
+Run these from the repository root. `JOBS=` sets the number of parallel
+workers (default: the number of CPU cores). Dataset counts are per scenario
+and sample size, and results go to `simulations/results/<study>_<scale>/`.
+
+Like a build, make only reruns what is out of date. A finished step leaves an
+empty `.<step>_complete` file in the repository root. A change to the
+simulation or package code reruns a finished study from scratch; a study
+that was interrupted (no `_complete` file yet) resumes from its `raw.csv`.
+Any run makes `summarize` and `visualize` out of date, and a change to
+`summarize.py` or `visualize.py` redoes only those. `make clean` deletes the
+`_complete` files (results are kept).
 
 | Command | What it does |
 |---|---|
+| `make all` | every no-bootstrap study (paper replication, families, ten covariates), then `summarize` and `visualize` |
 | `make install` | install the simulations' Python dependencies |
 | `make test` | simulation unit tests (about 15 seconds) |
-| `make smoke` | 4 datasets x 10 bootstraps for `STUDY`: checks the pipeline end to end |
-| `make table3` | 1,000 datasets, no bootstrap, for each study in `STUDIES` (default `table3`); TMLE gets influence-function CIs |
-| `make table3-boot` | the paper's scale, 1,000 datasets x 1,000 bootstraps, for each study in `STUDIES` (days on a laptop, because of MI) |
-| `make table3-boot-small` | 100 datasets x 100 bootstraps for each study in `STUDIES` |
-| `make table3-no-mi` | Table 3 without MI, 1,000 datasets, no bootstrap |
-| `make table3-no-mi-boot` | Table 3 without MI at the paper's scale, 1,000 x 1,000 (about 6 hours) |
-| `make table3-no-mi-boot-small` | Table 3 without MI, 100 x 100 (a few minutes) |
-| `make families` | the D1-D4 family studies in `FAMILY_STUDIES`: 500 datasets, no bootstrap |
+| `make test-package` | the package's own tests, with pytest; the slow Monte Carlo tests are skipped |
+| `make test-package-slow` | every package test, including the slow Monte Carlo ones (`RUN_SLOW=1`) |
+| `make smoke` | 4 datasets x 10 bootstraps for `STUDY`: checks the pipeline end to end (always runs) |
+| `make paper-replication` | 1,000 datasets, no bootstrap; TMLE gets influence-function CIs |
+| `make paper-replication-boot` | the paper's scale, 1,000 datasets x 1,000 bootstraps (days on a laptop, because of MI) |
+| `make paper-replication-boot-small` | 100 datasets x 100 bootstraps |
+| `make paper-replication-no-mi` | the replication without MI, 1,000 datasets, no bootstrap |
+| `make paper-replication-no-mi-boot` | the replication without MI at the paper's scale, 1,000 x 1,000 (about 6 hours) |
+| `make paper-replication-no-mi-boot-small` | the replication without MI, 100 x 100 (a few minutes) |
+| `make families` | the D1-D4 family studies (TMLE and CV-TMLE, positivity, missingness, n, missingness shape): 500 datasets, no bootstrap |
 | `make families-boot` | the families study, TMLE-A/TMLE-B, 100 x 100 |
 | `make families-cv-boot` | the families study, TMLE-A/TMLE-B and CV-TMLE-A/CV-TMLE-B, 100 x 100 |
 | `make families-cv-only-boot` | the families study, CV-TMLE-A/CV-TMLE-B only, 100 x 100 |
 | `make many-covariates` | ten covariates at n = 100: 500 datasets, no bootstrap |
 | `make many-covariates-t5` | heavy-tailed covariates at n = 100 and 500: 500 datasets, no bootstrap |
 | `make many-covariates-large-n` | ten covariates at n = 5,000 and 10,000: 250 datasets, no bootstrap |
-| `make tmle-learner` | TMLE-A/TMLE-B on `STUDY` with the pi models from `LEARNER`: 100 datasets, no bootstrap, influence-function CIs. `LEARNER` applies to studies without their own learner list, such as `table3` |
+| `make summarize` | tables and heatmaps for every run folder |
+| `make visualize` | violin plots for every run folder |
+| `make tmle-learner` | TMLE-A/TMLE-B on `STUDY` with the pi models from `LEARNER`: 100 datasets, no bootstrap, influence-function CIs (always runs). `LEARNER` applies to studies without their own learner list, such as `paper_replication` |
 | `make compare-original` | the package against the authors' R code on their datasets (needs R and the authors' R packages) |
-| `make summarize` | rebuild tables and heatmaps for every run folder in `RESULTS` |
-| `make clean-results` | delete smoke-test results |
+| `make clean` | forget which steps are finished (results are kept) |
+| `make clean-smoke` | delete smoke-test results |
 
-For example, `make table3 STUDIES=table3_no_mi JOBS=8` or
-`make tmle-learner STUDY=table3 LEARNER=spline`.
+For example, `make families JOBS=8` or
+`make tmle-learner STUDY=paper_replication LEARNER=spline`.
 
 ## AI use statement
 
