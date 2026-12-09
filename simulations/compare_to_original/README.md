@@ -5,7 +5,7 @@ authors' released R scripts on **their own simulated datasets** (same
 `datagen.R`, same seeds), dataset by dataset.
 
 ```
-make compare-original PY=../.venv/bin/python     # from the repository root
+make compare-original PY=$PWD/.venv/bin/python   # from the repository root
 ```
 
 or step by step, from this folder:
