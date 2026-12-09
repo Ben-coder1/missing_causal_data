@@ -26,7 +26,7 @@ from tqdm import tqdm
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from _package import LOGISTIC_LINK_FUNCTION_SUITE, TMLEA, TMLEB  # noqa: E402
+from _package import TMLEA, TMLEB  # noqa: E402
 from nuisance.specs import (Columns, DesignGLMRegressor,  # noqa: E402
                             DesignLogisticClassifier, Saturated)
 
@@ -81,15 +81,13 @@ def estimate(args):
     rows = []
     for spec in SPECS:
         models = their_models(scenario, spec)
-        suite = LOGISTIC_LINK_FUNCTION_SUITE.copy()
-        suite['estimate_eta_1'] = models['outcome']
-        suite['estimate_eta_0'] = models['backward']
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
             try:
-                out = fit(Y, A, L_O, L_M, np.array([1]),
-                          estimators={k: models[k] for k in ('pi_A', 'pi_RA', 'pi_RL')},
-                          link_function_suite=suite, return_inference=True)
+                out = fit(Y, A, L_O, L_M, 1,
+                          estimators=dict({k: models[k] for k in ('pi_A', 'pi_RA', 'pi_RL')},
+                                          eta_1=models['outcome'], eta_0=models['backward']),
+                          return_inference=True)
                 est, se, err = float(out['estimates'][0]), float(out['se'][0]), ''
             except Exception as exc:  # record and continue
                 est, se, err = np.nan, np.nan, f'{type(exc).__name__}: {exc}'
