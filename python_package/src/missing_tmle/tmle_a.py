@@ -1,9 +1,10 @@
 """TMLE-A for multiple discrete exposure targets (Algorithm 1)."""
 
 import numpy as np
-from .model_dictionaries import DEFAULT_PI_ESTIMATORS, AlwaysObserved
+from .model_dictionaries import AlwaysObserved
 from .probability_helpers import (
     make_estimator, fit_pi_A, fit_pi_RA, fit_probability_model, predict_class_probability,
+    resolve_estimators,
 )
 from .outcome_helpers import fit_eta_1, predict_T_1_initial
 from .link_function_suites import (
@@ -225,7 +226,7 @@ def target_T_0(T_1_updated, T_0_initial, eta_0, L_O, R_L, models,
 
 def TMLEA(Y, A, L_O, L_M, a, estimators=None, link_function_suite=None,
           tolerance=None, return_intermediates=False, residual_tolerance=1e-8,
-          return_inference=False, ci_level=0.95):
+          return_inference=False, ci_level=0.95, probability_bound=None):
     """Estimate E(Y^a) for each requested exposure with TMLE-A (Algorithm 1).
 
     TMLE-A uses one observation indicator R_L for L_M, True when every L_M
@@ -250,14 +251,18 @@ def TMLEA(Y, A, L_O, L_M, a, estimators=None, link_function_suite=None,
     L_O -- (n, p) fully observed confounders; one confounder may be (n,).
     L_M -- (n, q) partially missing confounders, np.nan where missing; one
         confounder may be (n,).
-    a -- (J,) distinct target exposure values, e.g. np.array([0, 2, 3]); each
-        must occur among complete cases. Results follow this order.
-    estimators -- dictionary with any of the keys pi_A, pi_RA and pi_RL, each a
-        registered name ('logistic', 'multinomial_logistic') or a model object
-        with fit and predict_proba that exposes classes_ after fitting. Models
-        are copied before fitting and use the supplied features without added
-        interactions. Omitted keys use logistic models; None uses all the
-        defaults (default None).
+    a -- (J,) distinct target exposure values, e.g. np.array([0, 2, 3]), or a
+        single value such as 1; each must occur among complete cases. Results
+        follow this order.
+    estimators -- dictionary with any of the keys pi_A, pi_RA, pi_RL, eta_1 and
+        eta_0. The pi models are each a registered name ('logistic',
+        'multinomial_logistic') or a model object with fit and predict_proba
+        that exposes classes_ after fitting. eta_1 (outcome) and eta_0
+        (backward regression) take any choice that link_function_suite's
+        estimate_eta_1 and estimate_eta_0 take; give each in one place only.
+        Models are copied before fitting and use the supplied features without
+        added interactions. Omitted keys use logistic models; None uses all
+        the defaults (default None).
     link_function_suite -- dictionary with
         g: the link function, mapping outcome means to the link scale;
         g_inverse: its inverse, mapping back to outcome means;
@@ -286,6 +291,15 @@ def TMLEA(Y, A, L_O, L_M, a, estimators=None, link_function_suite=None,
     return_inference -- return a dictionary with Wald inference (default
         False).
     ci_level -- confidence level of the Wald intervals (default 0.95).
+    probability_bound -- None, or a number b in (0, 0.5): every pi model's
+        predicted probabilities are clipped to [b, 1 - b] before use, in
+        targeting and in the influence function. With more than two classes
+        (a multinomial pi_A), each clipped row is renormalized to sum to 1.
+        Probabilities from the model are checked before clipping: nonfinite
+        values or values outside [0, 1] still raise an error. Observation
+        models for variables with nothing missing (probability exactly 1, see
+        AlwaysObserved) are not clipped. None applies no clipping, so a
+        probability of 0 raises an error (default None).
 
     Returns:
     estimates -- by default, a (J,) array in the order of a, where
@@ -318,7 +332,9 @@ def TMLEA(Y, A, L_O, L_M, a, estimators=None, link_function_suite=None,
     A = np.asarray(A, dtype=float)
     L_O = np.asarray(L_O, dtype=float)
     L_M = np.asarray(L_M, dtype=float)
-    a = np.asarray(a)
+    estimator_choices, link_function_suite = resolve_estimators(
+        estimators, link_function_suite, probability_bound)
+    a = np.atleast_1d(np.asarray(a))
 
     if link_function_suite is None:
         link_function_suite = LOGISTIC_LINK_FUNCTION_SUITE.copy()
@@ -361,13 +377,6 @@ def TMLEA(Y, A, L_O, L_M, a, estimators=None, link_function_suite=None,
     if not np.isin(a, A[R]).all():
         raise ValueError('Each requested target must occur among complete cases.')
 
-    estimator_choices = DEFAULT_PI_ESTIMATORS.copy()
-    if estimators is not None:
-        if not isinstance(estimators, dict):
-            raise TypeError('estimators must be a dictionary.')
-        if estimators.keys() - estimator_choices.keys():
-            raise ValueError('Estimator keys must be pi_A, pi_RA, or pi_RL.')
-        estimator_choices.update(estimators)
 
     models = {
         'pi_A': fit_pi_A(A, L, R, estimator_choices['pi_A']),

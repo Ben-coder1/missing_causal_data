@@ -1,7 +1,10 @@
 """Probability-estimator construction and fits shared by TMLE-A and TMLE-B."""
 
 import numpy as np
-from .model_dictionaries import AlwaysObserved, ESTIMATORS, copy_estimator
+from .model_dictionaries import AlwaysObserved, DEFAULT_PI_ESTIMATORS, ESTIMATORS, copy_estimator
+
+PI_KEYS = ('pi_A', 'pi_RA', 'pi_RL')
+REGRESSION_KEYS = ('eta_1', 'eta_0')
 
 
 def make_estimator(choice):
@@ -142,7 +145,136 @@ def predict_class_probability(model, X, value):
     if column.size != 1:
         raise ValueError(f'The fitted probability model has no class {value!r}.')
     probabilities = model.predict_proba(X)[:, column[0]]
-    if (not np.isfinite(probabilities).all()
-            or np.any((probabilities <= 0) | (probabilities > 1))):
-        raise ValueError('Targeting requires predicted probabilities in (0, 1]; no clipping is applied.')
+    check_probabilities(probabilities, allow_zero=False)
     return probabilities
+
+
+def check_probabilities(probabilities, allow_zero):
+    """Raise ValueError unless every probability is finite and in (0, 1], or [0, 1] with allow_zero.
+
+    Keyword arguments:
+    probabilities -- array of predicted probabilities, any shape.
+    allow_zero -- whether 0 is allowed, as before clipping by BoundedClassifier.
+
+    Returns:
+    None; raises ValueError on the first invalid array.
+    """
+    probabilities = np.asarray(probabilities, dtype=float)
+    too_low = probabilities < 0 if allow_zero else probabilities <= 0
+    if not np.isfinite(probabilities).all() or np.any(too_low | (probabilities > 1)):
+        if allow_zero:
+            raise ValueError('Predicted probabilities must be finite and in [0, 1] before '
+                             'probability_bound clips them.')
+        raise ValueError('Targeting requires predicted probabilities in (0, 1]; no clipping is applied.')
+
+
+class BoundedClassifier:
+    """A probability model whose predicted probabilities are clipped to [bound, 1 - bound].
+
+    Used when probability_bound is set. The wrapped choice is built with
+    make_estimator and fitted as usual; only predict_proba changes.
+
+    Keyword arguments:
+    estimator -- a registered name or a model object with fit and predict_proba.
+    bound -- the clipping bound, with 0 < bound < 0.5.
+
+    Returns:
+    model -- an unfitted BoundedClassifier; after fit it exposes classes_ and
+        the fitted wrapped model as estimator_.
+    """
+
+    def __init__(self, estimator, bound):
+        self.estimator, self.bound = estimator, bound
+
+    def fit(self, X, y):
+        """Fit a fresh copy of the wrapped estimator.
+
+        Keyword arguments:
+        X -- (n_fit, d) predictors.
+        y -- (n_fit,) class labels.
+
+        Returns:
+        self -- fitted, with classes_ from the wrapped model.
+        """
+        estimator = make_estimator(self.estimator)
+        fitted = estimator.fit(X, y)
+        self.estimator_ = estimator if fitted is None else fitted
+        self.classes_ = self.estimator_.classes_
+        return self
+
+    def predict_proba(self, X):
+        """Return the wrapped model's probabilities clipped to [bound, 1 - bound].
+
+        The wrapped model's probabilities are checked first: any nonfinite value
+        or value outside [0, 1] raises ValueError rather than being clipped.
+        With more than two classes, each clipped row is renormalized to sum to
+        1, so values can then fall slightly below the bound.
+
+        Keyword arguments:
+        X -- (n_rows, d) predictors laid out as when the model was fitted.
+
+        Returns:
+        probabilities -- (n_rows, n_classes) clipped probabilities, columns
+            following classes_.
+        """
+        probabilities = np.asarray(self.estimator_.predict_proba(X), dtype=float)
+        check_probabilities(probabilities, allow_zero=True)
+        probabilities = np.clip(probabilities, self.bound, 1 - self.bound)
+        if probabilities.ndim == 2 and probabilities.shape[1] > 2:
+            probabilities = probabilities / probabilities.sum(axis=1, keepdims=True)
+        return probabilities
+
+
+def resolve_estimators(estimators, link_function_suite, probability_bound=None):
+    """Split the user's estimators into pi model choices and the link function suite.
+
+    The outcome and backward regressions may be given in estimators as eta_1
+    and eta_0, or as estimate_eta_1 and estimate_eta_0 in link_function_suite,
+    but not in both places. With probability_bound, every pi model choice is
+    wrapped in BoundedClassifier.
+
+    Keyword arguments:
+    estimators -- None or a dictionary with any of the keys pi_A, pi_RA,
+        pi_RL, eta_1 and eta_0.
+    link_function_suite -- None or a link function suite dictionary.
+    probability_bound -- None, or a number with 0 < bound < 0.5 (default None).
+
+    Returns:
+    pi_choices -- dictionary pi_A, pi_RA, pi_RL of names or models, with
+        defaults for omitted keys.
+    link_function_suite -- a copy of the suite (LOGISTIC_LINK_FUNCTION_SUITE
+        when None), with estimate_eta_1 and estimate_eta_0 set from
+        estimators when given there.
+    """
+    from .link_function_suites import LOGISTIC_LINK_FUNCTION_SUITE
+    if estimators is None:
+        estimators = {}
+    if not isinstance(estimators, dict):
+        raise TypeError('estimators must be a dictionary.')
+    unknown = estimators.keys() - set(PI_KEYS) - set(REGRESSION_KEYS)
+    if unknown:
+        raise ValueError(f'Unknown estimator keys {sorted(unknown)}; use pi_A, pi_RA, pi_RL, '
+                         'eta_1 or eta_0.')
+    if link_function_suite is None:
+        link_function_suite = LOGISTIC_LINK_FUNCTION_SUITE
+    if not isinstance(link_function_suite, dict):
+        raise TypeError('link_function_suite must be a dictionary.')
+    link_function_suite = link_function_suite.copy()
+    for key in REGRESSION_KEYS:
+        if key in estimators:
+            if f'estimate_{key}' in link_function_suite:
+                raise ValueError(f'Give {key} in estimators or estimate_{key} in '
+                                 'link_function_suite, not both.')
+            link_function_suite[f'estimate_{key}'] = estimators[key]
+    pi_choices = DEFAULT_PI_ESTIMATORS.copy()
+    pi_choices.update({key: estimators[key] for key in PI_KEYS if key in estimators})
+    if probability_bound is not None:
+        if not (isinstance(probability_bound, (int, float, np.floating))
+                and 0 < probability_bound < .5):
+            raise ValueError('probability_bound must be None or a number in (0, 0.5).')
+        pi_choices = {
+            key: ([BoundedClassifier(c, float(probability_bound)) for c in choice]
+                  if isinstance(choice, list) else BoundedClassifier(choice, float(probability_bound)))
+            for key, choice in pi_choices.items()
+        }
+    return pi_choices, link_function_suite

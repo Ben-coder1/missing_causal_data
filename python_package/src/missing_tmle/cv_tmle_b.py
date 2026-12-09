@@ -1,8 +1,7 @@
 """Cross-fitted TMLE-B (CV-TMLE version of Algorithm 2)."""
 
 import numpy as np
-from .model_dictionaries import DEFAULT_PI_ESTIMATORS
-from .probability_helpers import add_note
+from .probability_helpers import add_note, resolve_estimators
 from .link_function_suites import (
     LOGISTIC_LINK_FUNCTION_SUITE, estimate_logistic_regression, resolve_regression,
     estimate_epsilon_brent,
@@ -89,7 +88,7 @@ def fit_pi_RL(L_O, L_M, C, m, estimator):
 def CVTMLEB(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
             link_function_suite=None, tolerance=None, return_intermediates=False,
             residual_tolerance=1e-8, return_inference=False, ci_level=0.95,
-            lookback=None, groups=None):
+            lookback=None, groups=None, probability_bound=None):
     """Estimate E(Y^a) for each requested exposure with cross-fitted TMLE-B.
 
     Inputs and options follow TMLEB, including a list-valued pi_RL estimator and
@@ -112,7 +111,8 @@ def CVTMLEB(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
     L_O -- (n, p) fully observed confounders; one confounder may be (n,).
     L_M -- (n, q) partially missing confounders, np.nan where missing; the
         column order is the stage order. One confounder may be (n,).
-    a -- (J,) distinct target exposure values. Results follow this order.
+    a -- (J,) distinct target exposure values, or a single value. Results
+        follow this order.
     folds -- the number of folds K; an array of n fold labels; or a
         scikit-learn splitter, whose test sets must cover every row exactly once
         with each training set the rest of the rows. With an integer, folds are
@@ -145,6 +145,7 @@ def CVTMLEB(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
         assumptions still apply (default None).
     groups -- (n,) cluster labels passed to a splitter's split, as GroupKFold
         needs; allowed only when folds is a splitter (default None).
+    probability_bound -- as in TMLEA (default None).
 
     Returns:
     estimates -- by default, a (J,) array in the order of a, the mean of the
@@ -172,7 +173,9 @@ def CVTMLEB(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
     A = np.asarray(A, dtype=float)
     L_O = np.asarray(L_O, dtype=float)
     L_M = np.asarray(L_M, dtype=float)
-    a = np.asarray(a)
+    estimator_choices, link_function_suite = resolve_estimators(
+        estimators, link_function_suite, probability_bound)
+    a = np.atleast_1d(np.asarray(a))
     if L_O.ndim == 1:
         L_O = L_O[:, None]
     if L_M.ndim == 1:
@@ -224,13 +227,6 @@ def CVTMLEB(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
         raise ValueError('Each requested target must occur among complete cases.')
 
     m = columns_per_stage(lookback, q)
-    estimator_choices = DEFAULT_PI_ESTIMATORS.copy()
-    if estimators is not None:
-        if not isinstance(estimators, dict):
-            raise TypeError('estimators must be a dictionary.')
-        if estimators.keys() - estimator_choices.keys():
-            raise ValueError('Estimator keys must be pi_A, pi_RA, or pi_RL.')
-        estimator_choices.update(estimators)
 
     labels = make_folds(len(Y), folds, default_strata(A, C), random_state, groups)
     fit = cross_fit_missing_data_tmle(

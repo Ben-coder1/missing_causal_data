@@ -1,9 +1,10 @@
 """TMLE-B for multiple discrete exposure targets (Algorithm 2)."""
 
 import numpy as np
-from .model_dictionaries import AlwaysObserved, DEFAULT_PI_ESTIMATORS
+from .model_dictionaries import AlwaysObserved
 from .probability_helpers import (
     make_estimator, fit_pi_A, fit_pi_RA, fit_probability_model, predict_class_probability,
+    resolve_estimators,
 )
 from .outcome_helpers import fit_eta_1, predict_T_1_initial
 from .link_function_suites import (
@@ -297,7 +298,7 @@ def target_T_k_minus_1(T_k_updated, T_previous_initial, eta_previous,
 
 def TMLEB(Y, A, L_O, L_M, a, estimators=None, link_function_suite=None,
           tolerance=None, return_intermediates=False, residual_tolerance=1e-8,
-          return_inference=False, ci_level=0.95):
+          return_inference=False, ci_level=0.95, probability_bound=None):
     """Estimate E(Y^a) for each requested exposure with TMLE-B (Algorithm 2).
 
     Inputs follow TMLEA, but the L_M columns define an ordered sequence of q
@@ -320,12 +321,14 @@ def TMLEB(Y, A, L_O, L_M, a, estimators=None, link_function_suite=None,
     L_O -- (n, p) fully observed confounders; one confounder may be (n,).
     L_M -- (n, q) partially missing confounders, np.nan where missing; the
         column order is the stage order. One confounder may be (n,).
-    a -- (J,) distinct target exposure values; each must occur among complete
-        cases. Results follow this order.
-    estimators -- dictionary with any of the keys pi_A, pi_RA and pi_RL, as in
-        TMLEA. pi_RL may be one name or model, refitted independently for all q
-        stages, or a list of q names or models in L_M column order. Omitted
-        keys use logistic models, regardless of q (default None).
+    a -- (J,) distinct target exposure values, or a single value; each must
+        occur among complete cases. Results follow this order.
+    estimators -- dictionary with any of the keys pi_A, pi_RA, pi_RL, eta_1 and
+        eta_0, as in TMLEA. pi_RL may be one name or model, refitted
+        independently for all q stages, or a list of q names or models in L_M
+        column order. eta_0 takes what link_function_suite's estimate_eta_0
+        takes, including a list of q choices. Omitted keys use logistic
+        models, regardless of q (default None).
     link_function_suite -- dictionary as in TMLEA; estimate_eta_1 takes
         precedence over regression for the outcome model. estimate_eta_0
         optionally overrides the backward regressions: one name, model or
@@ -345,6 +348,7 @@ def TMLEB(Y, A, L_O, L_M, a, estimators=None, link_function_suite=None,
     return_inference -- return a dictionary with Wald inference (default
         False).
     ci_level -- confidence level of the Wald intervals (default 0.95).
+    probability_bound -- as in TMLEA (default None).
 
     Returns:
     estimates -- by default, a (J,) array in the order of a, the mean of
@@ -378,7 +382,9 @@ def TMLEB(Y, A, L_O, L_M, a, estimators=None, link_function_suite=None,
     A = np.asarray(A, dtype=float)
     L_O = np.asarray(L_O, dtype=float)
     L_M = np.asarray(L_M, dtype=float)
-    a = np.asarray(a)
+    estimator_choices, link_function_suite = resolve_estimators(
+        estimators, link_function_suite, probability_bound)
+    a = np.atleast_1d(np.asarray(a))
     if L_O.ndim == 1:
         L_O = L_O[:, None]
     if L_M.ndim == 1:
@@ -433,13 +439,6 @@ def TMLEB(Y, A, L_O, L_M, a, estimators=None, link_function_suite=None,
     if not np.isin(a, A[R]).all():
         raise ValueError('Each requested target must occur among complete cases.')
 
-    estimator_choices = DEFAULT_PI_ESTIMATORS.copy()
-    if estimators is not None:
-        if not isinstance(estimators, dict):
-            raise TypeError('estimators must be a dictionary.')
-        if estimators.keys() - estimator_choices.keys():
-            raise ValueError('Estimator keys must be pi_A, pi_RA, or pi_RL.')
-        estimator_choices.update(estimators)
 
     models = {
         'pi_A': fit_pi_A(A, L, R, estimator_choices['pi_A']),

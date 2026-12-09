@@ -1,7 +1,7 @@
 """Cross-fitted TMLE-A (CV-TMLE version of Algorithm 1)."""
 
 import numpy as np
-from .model_dictionaries import DEFAULT_PI_ESTIMATORS
+from .probability_helpers import resolve_estimators
 from .link_function_suites import (
     LOGISTIC_LINK_FUNCTION_SUITE, estimate_epsilon_brent,
     estimate_logistic_regression, resolve_regression,
@@ -14,7 +14,7 @@ from .tmle_a import fit_pi_RL
 def CVTMLEA(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
             link_function_suite=None, tolerance=None, return_intermediates=False,
             residual_tolerance=1e-8, return_inference=False, ci_level=0.95,
-            groups=None):
+            groups=None, probability_bound=None):
     """Estimate E(Y^a) for each requested exposure with cross-fitted TMLE-A.
 
     Inputs and options follow TMLEA. Each nuisance (pi_A, pi_RA, pi_RL, eta_1
@@ -33,7 +33,8 @@ def CVTMLEA(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
     L_O -- (n, p) fully observed confounders; one confounder may be (n,).
     L_M -- (n, q) partially missing confounders, np.nan where missing; one
         confounder may be (n,).
-    a -- (J,) distinct target exposure values. Results follow this order.
+    a -- (J,) distinct target exposure values, or a single value. Results
+        follow this order.
     folds -- the number of folds K; an array of n fold labels; or a
         scikit-learn splitter, whose test sets must cover every row exactly once
         with each training set the rest of the rows. With an integer, folds are
@@ -54,6 +55,7 @@ def CVTMLEA(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
     ci_level -- as in TMLEA (default 0.95).
     groups -- (n,) cluster labels passed to a splitter's split, as GroupKFold
         needs; allowed only when folds is a splitter (default None).
+    probability_bound -- as in TMLEA (default None).
 
     Returns:
     estimates -- by default, a (J,) array in the order of a, the mean of the
@@ -75,7 +77,9 @@ def CVTMLEA(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
     A = np.asarray(A, dtype=float)
     L_O = np.asarray(L_O, dtype=float)
     L_M = np.asarray(L_M, dtype=float)
-    a = np.asarray(a)
+    estimator_choices, link_function_suite = resolve_estimators(
+        estimators, link_function_suite, probability_bound)
+    a = np.atleast_1d(np.asarray(a))
 
     if link_function_suite is None:
         link_function_suite = LOGISTIC_LINK_FUNCTION_SUITE.copy()
@@ -114,13 +118,6 @@ def CVTMLEA(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
     if not np.isin(a, A[~np.isnan(A) & R_L]).all():
         raise ValueError('Each requested target must occur among complete cases.')
 
-    estimator_choices = DEFAULT_PI_ESTIMATORS.copy()
-    if estimators is not None:
-        if not isinstance(estimators, dict):
-            raise TypeError('estimators must be a dictionary.')
-        if estimators.keys() - estimator_choices.keys():
-            raise ValueError('Estimator keys must be pi_A, pi_RA, or pi_RL.')
-        estimator_choices.update(estimators)
 
     labels = make_folds(len(Y), folds, default_strata(A, C), random_state, groups)
     fit = cross_fit_missing_data_tmle(
