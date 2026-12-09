@@ -30,6 +30,9 @@ from .fast_logistic import logistic_mle
 
 PAPER_SPECS = ('correct', 'misspecified_outcome', 'misspecified_exposure')
 FAMILY_SPECS = ('main_effects', 'true_outcome')
+# L2 penalty on the outcome GLM in the ten-covariate studies (dgp/many_covariates.py):
+# at n = 100 the unpenalized fit separates and predicts exactly 0 or 1.
+MANY_COVARIATES_OUTCOME_RIDGE = 1.
 
 
 
@@ -101,18 +104,27 @@ class DesignGLMRegressor:
     """Binomial GLM (logit link) for binary or fractional responses.
 
     X arrives with the package's intercept column; design(X) must return the
-    full design including an intercept. predict returns means.
+    full design including an intercept. predict returns means. ridge adds
+    an L2 penalty (ridge / 2) |beta|^2 on every coefficient but the
+    intercept (column 0), which keeps fits finite under separation.
     """
 
-    def __init__(self, design=None):
+    def __init__(self, design=None, ridge=0.):
         self.design = design
+        self.ridge = ridge
 
     def _X(self, X):
         X = np.asarray(X, dtype=float)
         return X if self.design is None else self.design(X)
 
     def fit(self, X, y):
-        self.coef_, _ = logistic_mle(self._X(X), y)
+        Z = self._X(X)
+        if self.ridge:
+            penalty = np.full(Z.shape[1], float(self.ridge))
+            penalty[0] = 1e-8
+            self.coef_, _ = logistic_mle(Z, y, ridge=penalty)
+        else:
+            self.coef_, _ = logistic_mle(Z, y)
         return self
 
     def predict(self, X):
@@ -138,7 +150,8 @@ def choose_models(specs_name, meta, learner='spec', method=None, learner_params=
     are unfitted templates; the package and the methods copy them per fit.
     """
     from .learners import apply_learner, learner_name, uses_pi   # learners imports this module
-    models = build_family_models(specs_name, meta) if 'family' in meta else build_paper_models(specs_name, meta)
+    family = 'family' in meta or 'many_covariates' in meta
+    models = build_family_models(specs_name, meta) if family else build_paper_models(specs_name, meta)
     name = learner_name(learner)
     if name == 'spec':
         return models
@@ -209,8 +222,33 @@ def true_outcome_terms(nonlinear):
     return lambda c: [c['A'], c['L_O'], c['L_M1'], c['L_M2'], c['L_M1'] * c['L_O']]
 
 
+def many_covariates_outcome_terms(shape):
+    """The generating outcome terms of dgp/many_covariates.py."""
+    def terms(c):
+        if shape == 'additive':
+            parts = [np.sin(1.5 * c['L_M1']), np.cos(1.5 * c['L_M2']), c['L_M3'] > 0,
+                     np.minimum(np.abs(c['L_M4']), 2), c['L_M5'] > .5,
+                     c['L_O'], c['L_M6'], c['L_M7'], c['L_M8'], c['L_M9']]
+        elif shape == 'riskscore':
+            index = (c['L_M1'] + c['L_M2'] - c['L_M3'] + c['L_M4'] - c['L_M5'] + c['L_O'])
+            parts = [np.sin(.6 * index), c['L_M6'], c['L_M7'], c['L_M8'], c['L_M9']]
+        elif shape == 'smooth':
+            parts = [np.sin(c['L_M1'] + c['L_M2']), np.tanh(c['L_M3'] * c['L_M4']),
+                     np.sin(c['L_M1']) * np.cos(c['L_M5']) * (2 * c['L_M6'] - 1),
+                     np.cos(c['L_M2'] - c['L_M3']) * c['L_O'],
+                     c['L_O'], c['L_M6'], c['L_M7'], c['L_M8'], c['L_M9']]
+        else:
+            parts = [c[name] for name in c if name.startswith('L_')]
+        if shape == 'interactions':
+            parts += [c['L_M1'] * c['L_M2'], c['L_M3'] * c['L_M6'], c['L_O'] * c['L_M7'],
+                      c['L_M4'] * c['L_M5'], c['L_M1'] * c['L_M4'] * c['L_M8']]
+        return [c['A'], c['A'] * c['L_M1']] + parts
+    return terms
+
+
 def build_family_models(specs_name, meta):
-    """Models for the D1-D4 families (dgp/families.py).
+    """Models for the D1-D4 families (dgp/families.py) and the
+    ten-covariate scenarios (dgp/many_covariates.py).
 
     main_effects   what a practitioner would fit: every GLM on main effects
                    (outcome on [1, A, L_O, L_M]; pi_A, pi_RA and pi_RL on
@@ -227,9 +265,12 @@ def build_family_models(specs_name, meta):
     outcome = None
     if specs_name == 'true_outcome':
         names = ['1', 'A'] + list(meta['L_O_names']) + list(meta['L_M_names'])
-        outcome = Terms(names, true_outcome_terms(meta['nonlinear_outcome']), intercept_col=0)
+        terms = (many_covariates_outcome_terms(meta['many_covariates']) if 'many_covariates' in meta
+                 else true_outcome_terms(meta['nonlinear_outcome']))
+        outcome = Terms(names, terms, intercept_col=0)
+    ridge = MANY_COVARIATES_OUTCOME_RIDGE if 'many_covariates' in meta else 0.
     return {
-        'outcome': DesignGLMRegressor(outcome),
+        'outcome': DesignGLMRegressor(outcome, ridge=ridge),
         'backward': DesignGLMRegressor(Saturated(intercept_col=0)),
         'pi_A': DesignLogisticClassifier(None),
         'pi_RA': DesignLogisticClassifier(None),

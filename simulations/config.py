@@ -5,6 +5,11 @@ number of simulated datasets (reps) and bootstrap resamples (boot); the
 paper's design is the 'full' scale.
 """
 
+from sklearn.calibration import CalibratedClassifierCV
+from sklearn.neural_network import MLPClassifier
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
 from dgp.families import SAMPLE_SIZES
 
 STUDIES = {
@@ -39,6 +44,25 @@ STUDIES.update({
 # in-sample fits, and on its own.
 STUDIES['families_tmle_and_cv'] = dict(STUDIES['families'], methods=['TMLE', 'CVTMLE'])
 STUDIES['families_cv_only'] = dict(STUDIES['families'], methods=['CVTMLE'])
+# Ten covariates at n = 100 (dgp/many_covariates.py): linear, additive
+# nonlinear and interaction shapes; TMLE-A and CV-TMLE-A with every learner.
+STUDIES['many_covariates'] = dict(
+    _FAMILY_STUDY, methods=['TMLE', 'CVTMLE'], sizes=[100],
+    scenarios=['K10-linear', 'K10-additive', 'K10-interactions'])
+# The same with heavy-tailed (t5) continuous covariates, at n = 100 and 500.
+STUDIES['many_covariates_t5'] = dict(
+    STUDIES['many_covariates'], sizes=[100, 500],
+    scenarios=['K10t-linear', 'K10t-additive', 'K10t-interactions'])
+# Where an MLP might earn its keep: large n and smooth higher-order
+# interactions. The MLP stops early and its probabilities are Platt-calibrated
+# (3-fold); it is used in this study only.
+MLP = ('mlp', CalibratedClassifierCV(make_pipeline(StandardScaler(), MLPClassifier(
+    hidden_layer_sizes=(64, 32), alpha=1e-3, early_stopping=True, max_iter=500)),
+    method='sigmoid', cv=3))
+STUDIES['many_covariates_large_n'] = dict(
+    STUDIES['many_covariates'], sizes=[5000, 10000],
+    scenarios=['K10-interactions', 'K10-smooth', 'K10-riskscore'],
+    learners=['logistic_main', 'spline', 'spline_int2', 'spline_int3', MLP])
 
 SCALES = {
     'full': {'reps': 1000, 'boot': 1000, 'n': 2500},   # the paper's design

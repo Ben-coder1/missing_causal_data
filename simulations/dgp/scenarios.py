@@ -97,5 +97,7 @@ PAPER_SCENARIOS = {
 
 # The D1-D4 families and the stress dials (dgp/families.py).
 from .families import FAMILY_SCENARIOS  # noqa: E402
+# Ten covariates at small n (dgp/many_covariates.py).
+from .many_covariates import MANY_COVARIATE_SCENARIOS  # noqa: E402
 
-SCENARIOS = {**PAPER_SCENARIOS, **FAMILY_SCENARIOS}
+SCENARIOS = {**PAPER_SCENARIOS, **FAMILY_SCENARIOS, **MANY_COVARIATE_SCENARIOS}
