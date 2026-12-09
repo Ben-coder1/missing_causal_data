@@ -33,8 +33,9 @@ be missing (`np.nan`). The package provides:
   own observation indicator. The order of the L_M columns you supply is the
   observation sequence: a value after a missing column is treated as missing.
 - **CV-TMLE-A and CV-TMLE-B** (`CVTMLEA`, `CVTMLEB`): cross-fitted versions,
-  where every nuisance model is fitted on the other folds. The paper mentions
-  cross-fitting in one sentence; these implementations are our own extension.
+  where every nuisance model is fitted on the other folds. They are
+  implemented similarly to the CV-TMLE of Zheng and van der Laan (2011), but
+  for TMLE-A and TMLE-B. The paper mentions cross-fitting in one sentence.
 - Standard errors and confidence intervals from the influence functions, and
   `contrast` for differences such as E(Y^1) - E(Y^0).
 - scikit-learn models for the pi models (pi_A, pi_RA, pi_RL) and for the

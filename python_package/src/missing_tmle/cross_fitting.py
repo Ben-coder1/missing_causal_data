@@ -1,8 +1,9 @@
 """Fold assignment and the shared cross-fitting engine for CV-TMLE-A/B.
 
-Both cross-fitted estimators follow the CV-TMLE idea of Zheng and van der
-Laan (2011): every nuisance function is fitted on the training folds and
-used for targeting and inference only through its held-out predictions.
+CV-TMLE-A and CV-TMLE-B are implemented similarly to the CV-TMLE of Zheng
+and van der Laan (2011), but for TMLE-A and TMLE-B: every nuisance function
+is fitted on the training folds and used for targeting and inference only
+through its held-out predictions.
 Each targeting step solves ONE pooled fluctuation (one epsilon per target)
 over its eligible rows, pooled across folds, as in the pooled form of
 CV-TMLE (Levy, arXiv 1811.04573).
