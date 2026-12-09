@@ -98,7 +98,8 @@ simulation or package code reruns a finished study from scratch; a study
 that was interrupted (no `_complete` file yet) resumes from its `raw.csv`.
 Any run makes `summarize` and `visualize` out of date, and a change to
 `summarize.py` or `visualize.py` redoes only those. `make clean` deletes the
-`_complete` files (results are kept).
+`_complete` files (results are kept); `make full_clean` also deletes every
+run folder in `simulations/results`, raw.csv included, which git cannot restore.
 
 | Command | What it does |
 |---|---|
@@ -127,6 +128,7 @@ Any run makes `summarize` and `visualize` out of date, and a change to
 | `make compare-original` | the package against the authors' R code on their datasets (needs R and the authors' R packages) |
 | `make clean` | forget which steps are finished (results are kept) |
 | `make clean-smoke` | delete smoke-test results |
+| `make full_clean` | `make clean`, then delete everything in `simulations/results` (raw.csv files are not in git, so they are gone for good) |
 
 For example, `make families JOBS=8` or
 `make tmle-learner STUDY=paper_replication LEARNER=spline`.

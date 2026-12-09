@@ -1,4 +1,4 @@
-.PHONY: all install test test-package test-package-slow smoke paper-replication paper-replication-boot paper-replication-boot-small paper-replication-no-mi paper-replication-no-mi-boot paper-replication-no-mi-boot-small families families-boot families-cv-boot families-cv-only-boot many-covariates many-covariates-t5 many-covariates-large-n summarize visualize tmle-learner compare-original clean clean-smoke
+.PHONY: all install test test-package test-package-slow smoke paper-replication paper-replication-boot paper-replication-boot-small paper-replication-no-mi paper-replication-no-mi-boot paper-replication-no-mi-boot-small families families-boot families-cv-boot families-cv-only-boot many-covariates many-covariates-t5 many-covariates-large-n summarize visualize tmle-learner compare-original clean clean-smoke full_clean
 
 PY      ?= python3
 JOBS    ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
@@ -187,10 +187,15 @@ compare-original: .compare_original_complete
 	cd simulations/compare_to_original && $(PY) compare.py
 	touch .compare_original_complete
 
-# ---- cleaning (results are kept; delete folders in simulations/results by hand) ----
+# ---- cleaning (clean and clean-smoke keep the study results; full_clean deletes them) ----
 
 clean:
 	rm -f .*_complete
 
 clean-smoke:
 	rm -rf simulations/results/*/*_smoke* simulations/results/*_smoke*
+
+# Deletes every run folder in simulations/results (raw.csv included, which git
+# does not keep), so the next make reruns everything from scratch.
+full_clean: clean
+	rm -rf simulations/results/*
