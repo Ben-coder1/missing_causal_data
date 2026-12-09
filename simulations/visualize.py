@@ -5,7 +5,9 @@
 (the Makefile's `make visualize` runs the second form)
 
 For each spec it writes violins_<spec>.png into the run folder: one panel per
-scenario, one violin per model. Each model (method x learner) has its own
+scenario, one violin per model. A run with several sample sizes gets
+violins_by_n_<spec>.png instead, with a row per scenario and a column per n,
+each panel on its own scale. Each model (method x learner) has its own
 color in every panel, named in one legend at the top; the A and B variants of
 a method share a color, and each panel's title says which variant it uses.
 The titles say what was simulated: the study, estimand, number of datasets
@@ -82,7 +84,7 @@ def load_estimates(run_dir):
     run_dir -- a run folder containing raw.csv
 
     Returns:
-    A DataFrame with columns scenario, spec, method, learner, label and
+    A DataFrame with columns scenario, spec, method, learner, label, n and
     estimate (float), one row per successful estimate: rows with an error or
     a non-finite estimate are dropped.
     """
@@ -92,7 +94,9 @@ def load_estimates(run_dir):
     ok = (error == '') & np.isfinite(raw['estimate'])
     if 'learner' not in raw:
         raw['learner'] = 'spec'
-    return raw.loc[ok, ['scenario', 'spec', 'method', 'learner', 'label', 'estimate']].copy()
+    if 'n' not in raw:
+        raw['n'] = np.nan
+    return raw.loc[ok, ['scenario', 'spec', 'method', 'learner', 'label', 'n', 'estimate']].copy()
 
 
 def model_order(frame):
@@ -297,12 +301,15 @@ def violin_plots(run_dir, out_dir=None, ncols=3):
     Returns:
     A list of the PNG paths written, one per spec (violins_<spec>.png). When
     the run compares learners within more than one method (e.g. TMLE and
-    CVTMLE), one per spec and method (violins_<spec>_<method>.png).
+    CVTMLE), one per spec and method (violins_<spec>_<method>.png). A run
+    with several sample sizes gets size_plots' figures instead.
     """
     run_dir = Path(run_dir)
     out_dir = Path(out_dir) if out_dir else run_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     full = load_estimates(run_dir)
+    if full['n'].nunique() > 1:
+        return size_plots(run_dir, out_dir)
     learners_per_method = full.groupby('method')['learner'].nunique()
     if full['method'].nunique() > 1 and learners_per_method.max() > 1:
         # learner comparisons: one figure per method, colors follow the learner
@@ -395,15 +402,110 @@ def _violin_figures(frame, run_dir, out_dir, ncols, method):
     return written
 
 
+def size_plots(run_dir, out_dir=None):
+    """Write violin plots that put the sample sizes of a run side by side.
+
+    Keyword arguments:
+    run_dir -- a run folder whose raw.csv holds several sample sizes
+    out_dir -- where to write the PNGs (default: run_dir)
+
+    Returns:
+    A list of the PNG paths written: violins_by_n_<spec>.png, or
+    violins_by_n_<spec>_<method>.png when learners are compared within more
+    than one method. Each figure has one row per scenario and one column per
+    n (smallest first); every panel has its own y-axis, centred on the truth.
+    """
+    run_dir = Path(run_dir)
+    out_dir = Path(out_dir) if out_dir else run_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
+    full = load_estimates(run_dir)
+    learners_per_method = full.groupby('method')['learner'].nunique()
+    if full['method'].nunique() > 1 and learners_per_method.max() > 1:
+        parts = [(method, full[full['method'] == method]) for method in dict.fromkeys(full['method'])]
+    else:
+        parts = [('', full)]
+    written = []
+    for method, frame in parts:
+        written += _size_figures(frame, run_dir, out_dir, method)
+    return written
+
+
+def _size_figures(frame, run_dir, out_dir, method):
+    """The figures of size_plots for one set of models (one per spec)."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+
+    models = model_order(frame)
+    colors = model_colors(frame, models)
+    kinds = model_kinds(frame, models)
+    method_of = frame.drop_duplicates('label').set_index('label')['method']
+    scenarios = list(dict.fromkeys(frame['scenario']))
+    sizes = sorted(frame['n'].unique())
+    truths = {s: scenario_truth(s) for s in scenarios}
+    width_per_panel = max(3.2, .6 * len(models) + 1.2)
+    study, a, _, reps = _run_info(run_dir)
+    estimand = f'$E[Y^{{a={a}}}]$'
+    handles = [Patch(facecolor=COLORS[i], edgecolor=COLORS[i], alpha=.55, label=name)
+               for i, name in enumerate(kinds.values())]
+    handles += [Line2D([], [], color=TEXT, linestyle='--', linewidth=1, label='truth'),
+                Line2D([], [], color=TEXT, linewidth=1.6, label='mean')]
+    written = []
+    for spec in dict.fromkeys(frame['spec']):
+        sub = frame[frame['spec'] == spec]
+        nrows, ncols = len(scenarios), len(sizes)
+        width = max(width_per_panel * ncols, 13)       # room for the title when there are few columns
+        fig, axes = plt.subplots(nrows, ncols, figsize=(width, 3.3 * nrows + 1.6),
+                                 squeeze=False, facecolor='white')
+        for i, scenario in enumerate(scenarios):
+            here = sub[sub['scenario'] == scenario]
+            shown = [m for m in models if m in set(here['label'])]
+            variant = _variants(shown, method_of)
+            for j, n in enumerate(sizes):
+                head = '   '.join(x for x in (f'{scenario}', f'n = {n:,}',
+                                              f'{variant} estimators' if variant else '') if x)
+                title = head
+                if j == 0:
+                    description, note = scenario_description(scenario), outcome_fit_note(scenario, spec)
+                    description = f'{description} ({note})' if note else description
+                    title = '\n'.join([f'{head}   truth = {truths[scenario]:.4f}']
+                                      + textwrap.wrap(description, int(width_per_panel * 11.5)))
+                _panel(axes[i, j], here[here['n'] == n], scenario, truths[scenario], shown, colors,
+                       title)
+                if j == 0:
+                    axes[i, j].set_ylabel(f'Estimate of {estimand}', fontsize=9, color=TEXT)
+        height = fig.get_figheight()
+        entry = max(.075 * len(h.get_label()) + .55 for h in handles)
+        legend_cols = max(1, min(len(handles), int(.95 * fig.get_figwidth() // entry)))
+        legend_cols = -(-len(handles) // -(-len(handles) // legend_cols))
+        legend_rows = -(-len(handles) // legend_cols)
+        top = .62 + .24 * legend_rows
+        fig.tight_layout(rect=(0, 0, 1, 1 - top / height), h_pad=1.2)
+        fig.suptitle(f'{STUDY_NAMES.get(study, study)}: estimates of E[Y^(a={a})] over {reps:,} '
+                     f'simulated datasets per n (each panel has its own scale)\n'
+                     f'{SPEC_NAMES.get(spec, spec)}'
+                     f'{f"; {METHOD_TITLES.get(method, method)} only" if method else ""}',
+                     fontsize=12, color=TEXT, y=1 - .08 / height, va='top')
+        fig.legend(handles=handles, loc='upper center', bbox_to_anchor=(.5, 1 - .62 / height),
+                   ncol=legend_cols, frameon=False, fontsize=9, handlelength=1.6, columnspacing=1.6)
+        path = out_dir / f'violins_by_n_{spec}{f"_{method}" if method else ""}.png'
+        fig.savefig(path, dpi=150, facecolor='white')
+        plt.close(fig)
+        written.append(path)
+    return written
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('run_dirs', nargs='*', help='run folders (default: every results/*/ with a raw.csv)')
     args = parser.parse_args(argv)
-    run_dirs = args.run_dirs or sorted(str(p.parent) for p in (HERE / 'results').glob('*/raw.csv'))
+    run_dirs = args.run_dirs or sorted(str(p.parent) for p in (HERE / 'results').rglob('raw.csv'))
     for run_dir in run_dirs:
         written = violin_plots(run_dir)
         print(f'{run_dir}: ' + ', '.join(p.name for p in written))
-
 
 if __name__ == '__main__':
     main()

@@ -155,13 +155,26 @@ def warn_cv_bootstrap(methods, boot):
             UserWarning, stacklevel=2)
 
 
-def run_name(study, scale, learner, reps, boot, n=DEFAULT_N):
+STUDY_GROUPS = ('paper_replication', 'families', 'many_covariates')
+
+
+def run_name(study, scale, learner, reps, boot, n=DEFAULT_N, sizes=None, methods=None):
+    """A run's folder, relative to the results folder.
+
+    Runs are grouped by study family (paper_replication/, families/,
+    many_covariates/; other studies are not grouped). A study run at several
+    sample sizes keeps them all in one folder (raw.csv has an n column); a
+    single non-default n is a suffix (_n100).
+    """
     parts = [study, scale if scale else f'r{reps}_b{boot}']
-    if n != DEFAULT_N:
+    if n != DEFAULT_N and not (sizes is not None and len(sizes) > 1):
         parts.append(f'n{n}')
     if learner_name(learner) != 'spec':
         parts.append(learner)
-    return '_'.join(parts)
+    if methods:
+        parts.append('-'.join(methods))
+    group = next((g for g in STUDY_GROUPS if study.startswith(g)), None)
+    return Path(group, '_'.join(parts)) if group else Path('_'.join(parts))
 
 
 def check_settings(out_dir, settings):
@@ -183,7 +196,7 @@ def check_settings(out_dir, settings):
 
 
 def completed_datasets(raw, expected):
-    """The (scenario, rep) pairs with exactly the expected rows. Rows of any
+    """The (scenario, rep, n) datasets with exactly the expected rows. Rows of any
     other dataset (a run stopped mid-write) are removed, so it is rerun."""
     with open(raw, newline='', errors='replace') as handle:   # a cut can split a character
         text = handle.read()
@@ -195,12 +208,12 @@ def completed_datasets(raw, expected):
         rows.pop()
     datasets = {}
     for r in rows:
-        datasets.setdefault((r['scenario'], r['rep']), []).append(r)
+        datasets.setdefault((r['scenario'], r['rep'], r['n']), []).append(r)
     expected = sorted(expected)
     good = {key for key, group in datasets.items()
             if all(None not in r and None not in r.values() for r in group)
             and sorted((r['spec'], r['method'], r['learner']) for r in group) == expected}
-    keep = [r for r in rows if (r['scenario'], r['rep']) in good]
+    keep = [r for r in rows if (r['scenario'], r['rep'], r['n']) in good]
     if len(keep) < total or not text.endswith('\n'):
         temp = raw.with_suffix('.tmp')
         with open(temp, 'w', newline='') as handle:
@@ -209,7 +222,7 @@ def completed_datasets(raw, expected):
             writer.writerows(keep)
         os.replace(temp, raw)
         print(f'{raw}: removed {total - len(keep)} rows of incomplete datasets')
-    return {(scenario, int(rep)) for scenario, rep in good}
+    return {(scenario, int(rep), int(n)) for scenario, rep, n in good}
 
 
 def main(argv=None, summarize=True):
@@ -237,7 +250,7 @@ def main(argv=None, summarize=True):
     boot = preset['boot'] if args.boot is None else args.boot
     scale = args.scale if (args.scale and args.reps is None and args.boot is None) else None
     study = dict(STUDIES[args.study])
-    # A study may set its own sample sizes (config.py): one run folder per n.
+    # A study may set its own sample sizes (config.py); they share one run folder.
     sizes = study.get('sizes', [preset['n']])
     if args.methods:
         study['methods'] = [m.strip() for m in args.methods.split(',') if m.strip()]
@@ -256,27 +269,24 @@ def main(argv=None, summarize=True):
     unused = set(learner_params) - set(names)
     if unused:
         sys.exit(f"Study {args.study!r} has learner_params for {sorted(unused)}, which it does not use.")
-    out_dirs = [_run(args, study, scale, reps, boot, n, learners, names, learner_params)
-                for n in sizes]
+    out_dir = _run(args, study, scale, reps, boot, sizes, learners, names, learner_params)
     if summarize and not args.no_summarize:
         from summarize import summarize_dir
-        for out_dir in out_dirs:
-            summarize_dir(out_dir)
-    return out_dirs[0] if len(out_dirs) == 1 else out_dirs
+        summarize_dir(out_dir)
+    return out_dir
 
 
-def _run(args, study, scale, reps, boot, n, learners, names, learner_params):
-    """One run folder: every scenario x spec x method x learner at sample size n."""
+def _run(args, study, scale, reps, boot, sizes, learners, names, learner_params):
+    """One run folder: every scenario x spec x method x learner at each sample size."""
     name = run_name(args.study, scale, args.learner if 'learners' not in study else 'spec',
-                    reps, boot, n)
-    if args.methods:
-        name += '_' + '-'.join(study['methods'])
+                    reps, boot, sizes[0], sizes, study['methods'] if args.methods else None)
     out_dir = args.out / name
     out_dir.mkdir(parents=True, exist_ok=True)
     raw = out_dir / 'raw.csv'
     settings = {
         'study': args.study, 'scenarios': study['scenarios'], 'specs': study['specs'],
-        'methods': study['methods'], 'learners': names, 'n': n, 'reps': reps, 'boot': boot,
+        'methods': study['methods'], 'learners': names, 'n': sizes[0] if len(sizes) == 1 else sizes,
+        'reps': reps, 'boot': boot,
         'learner_settings': {name: learner_settings(learner, learner_params.get(name))
                              for name, learner in zip(names, learners)},
         'mi': {'m': M_IMPUTATIONS, 'iterations': MAX_ITERATIONS},
@@ -287,9 +297,9 @@ def _run(args, study, scale, reps, boot, n, learners, names, learner_params):
     done = completed_datasets(raw, expected) if raw.exists() else set()
     jobs = [(s, rep, n, boot, study['specs'], study['methods'], learners,
              args.study, learner_params)
-            for s in study['scenarios'] for rep in range(reps) if (s, rep) not in done]
-    print(f'{out_dir.name}: {len(jobs)} of {reps * len(study["scenarios"])} '
-          f'datasets to run (n={n}, bootstrap={boot}, jobs={args.jobs})')
+            for n in sizes for s in study['scenarios'] for rep in range(reps) if (s, rep, n) not in done]
+    print(f'{name}: {len(jobs)} of {reps * len(study["scenarios"]) * len(sizes)} '
+          f'datasets to run (n={", ".join(map(str, sizes))}, bootstrap={boot}, jobs={args.jobs})')
 
     new_file = not raw.exists()
     with open(raw, 'a', newline='') as handle:

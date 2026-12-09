@@ -12,6 +12,7 @@ import warnings
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import statsmodels.api as sm
 from scipy.special import expit
 
@@ -192,15 +193,20 @@ class RunnerTests(unittest.TestCase):
                 warnings.simplefilter('error')
                 run_study.warn_cv_bootstrap(methods, boot)
 
-    def test_study_sizes_give_one_run_per_n(self):
+    def test_study_sizes_share_one_run_folder(self):
         import run_study
         from unittest import mock
         study = {'scenarios': ['I'], 'specs': ['correct'], 'methods': ['TMLE'], 'sizes': [300, 400]}
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(run_study.STUDIES, tiny=study):
             out = run_study.main(['--study', 'tiny', '--reps', '1', '--boot', '0', '--jobs', '1', '--out', tmp],
                                  summarize=False)
-            self.assertEqual([Path(d).name for d in out], ['tiny_r1_b0_n300', 'tiny_r1_b0_n400'])
-            self.assertEqual(json.loads((Path(out[0]) / 'settings.json').read_text())['n'], 300)
+            self.assertEqual(Path(out).relative_to(tmp).as_posix(), 'tiny_r1_b0')
+            self.assertEqual(json.loads((Path(out) / 'settings.json').read_text())['n'], [300, 400])
+            raw = pd.read_csv(Path(out) / 'raw.csv')
+            self.assertEqual(sorted(raw['n'].unique()), [300, 400])
+            again = run_study.main(['--study', 'tiny', '--reps', '1', '--boot', '0', '--jobs', '1',
+                                    '--out', tmp], summarize=False)
+            self.assertEqual(len(pd.read_csv(Path(again) / 'raw.csv')), len(raw))   # resumes, nothing new
 
     def _run(self, tmp, *extra):
         import run_study
@@ -267,11 +273,16 @@ class SummaryTests(unittest.TestCase):
         return pd.DataFrame(dict({'scenario': 'I', 'spec': 'correct', 'label': 'IPW-A',
                                   'rep': [0, 1], 'n': 2500, 'estimate': [.2, .4], 'error': ''}, **extra))
 
-    def test_duplicates_and_mixed_n_are_refused(self):
+    def test_duplicates_are_refused(self):
         from summarize import summarize_frame
-        for bad in ({'rep': [0, 0]}, {'n': [500, 2500]}):
-            with self.assertRaises(ValueError):
-                summarize_frame(self.frame(**bad), truth=.3)
+        with self.assertRaises(ValueError):
+            summarize_frame(self.frame(rep=[0, 0]), truth=.3)
+
+    def test_each_sample_size_is_summarized_apart(self):
+        from summarize import summarize_frame, to_markdown
+        s = summarize_frame(self.frame(rep=[0, 0], n=[500, 2500]), truth=.3)
+        self.assertEqual(list(s['n']), [500, 2500])
+        self.assertIn('n = 2,500', to_markdown(s, 't'))
 
     def test_nonfinite_estimates_count_as_failures(self):
         from summarize import summarize_frame

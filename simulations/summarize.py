@@ -14,6 +14,7 @@ paper's Table 3) when the paper's values are available.
 """
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -61,23 +62,25 @@ def summarize_frame(raw, truth=None):
         raw[column] = _num(raw, column)
 
     raw = raw.replace([np.inf, -np.inf], np.nan)
-    key = [c for c in ('scenario', 'spec', 'label', 'rep') if c in raw]
+    if 'n' not in raw:
+        raw['n'] = np.nan
+    key = [c for c in ('scenario', 'spec', 'label', 'n', 'rep') if c in raw]
     if 'rep' in raw and raw.duplicated(key).any():
         raise ValueError(f'{int(raw.duplicated(key).sum())} duplicate rows (same {", ".join(key)}).')
-    for column, by in (('n', None), ('learner', 'label')):
-        if column in raw and (raw[column].nunique() if by is None
-                              else raw.groupby(by)[column].nunique().max()) > 1:
-            raise ValueError(f'Rows mix different values of {column!r}; summarize one run at a time.')
+    if 'learner' in raw and raw.groupby('label')['learner'].nunique().max() > 1:
+        raise ValueError("Rows mix different values of 'learner'; summarize one run at a time.")
 
     rows = []
-    for (scenario, spec, label), group in raw.groupby(['scenario', 'spec', 'label'], sort=False):
+    # one row per scenario x spec x model x sample size (a run may hold several n)
+    for (scenario, spec, label, n), group in raw.groupby(['scenario', 'spec', 'label', 'n'],
+                                                        sort=False, dropna=False):
         unavailable = group['error'].str.startswith('not available')
         # A row without a finite estimate is a failure even if no error was recorded.
         failed = ((group['error'] != '') | group['estimate'].isna()) & ~unavailable
         ok = group[(group['error'] == '') & group['estimate'].notna()]
         truth_s = (scenario_truth(scenario) if truth is None
                    else truth[scenario] if isinstance(truth, dict) else truth)
-        row = {'scenario': scenario, 'spec': spec, 'label': label, 'truth': truth_s,
+        row = {'scenario': scenario, 'spec': spec, 'label': label, 'n': n, 'truth': truth_s,
                'n_reps': len(ok), 'n_errors': int(failed.sum()),
                'available': not unavailable.all()}
         est = ok['estimate']
@@ -115,7 +118,7 @@ def summarize_frame(raw, truth=None):
     summary['_m'] = summary['label'].map(method_key)
     scenario_order = list(dict.fromkeys(raw['scenario']))
     summary['_sc'] = summary['scenario'].map(scenario_order.index)
-    summary = summary.sort_values(['_sc', '_s', '_m']).drop(columns=['_s', '_m', '_sc'])
+    summary = summary.sort_values(['_sc', '_s', 'n', '_m']).drop(columns=['_s', '_m', '_sc'])
     return summary.reset_index(drop=True)
 
 
@@ -148,9 +151,13 @@ def to_markdown(summary, title):
              f'Truth E(Y^a={ESTIMAND_A}) is shown per scenario. Bias and SE are x 100; '
              'CP is % of 95% intervals covering the truth. Emp SE is the SD of the '
              'estimates across datasets.', '']
-    for (scenario, spec), group in summary.groupby(['scenario', 'spec'], sort=False):
+    several_n = summary['n'].nunique() > 1 if 'n' in summary else False
+    by = ['scenario', 'spec', 'n'] if several_n else ['scenario', 'spec']
+    for keys, group in summary.groupby(by, sort=False):
+        scenario, spec = keys[0], keys[1]
+        size = f', n = {int(keys[2]):,}' if several_n else ''
         truth_line = (f'Truth {group["truth"].iloc[0]:.4f}.' if 'truth' in group else '')
-        lines += [f'## Scenario {scenario}, {spec.replace("_", " ")}', '', truth_line, '',
+        lines += [f'## Scenario {scenario}, {spec.replace("_", " ")}{size}', '', truth_line, '',
                   '| ' + ' | '.join(c[0] for c in columns) + ' |',
                   '|' + '|'.join(['---'] + ['---:'] * (len(columns) - 1)) + '|']
         for _, row in group.iterrows():
@@ -266,37 +273,26 @@ def make_heatmaps(summary, out_dir, title):
         plt.close(fig)
 
     written = []
-    bias = _pivot(summary, 'bias_x100')
-    if bias.notna().any().any():
-        limit = max(np.nanmax(np.abs(bias.to_numpy(float))), 0.5)
-        fig, axes = figure(bias)
-        _heatmap(axes[0, 0], bias, 'RdBu_r', TwoSlopeNorm(0, -limit, limit), '{:.2f}',
-                 'Bias x 100', fig)
-        axes[0, 0].set_title(f'{title}: bias x 100')
-        save(fig, 'heatmap_bias.png')
-        written.append('heatmap_bias.png')
-
     cov_column = 'cp_wald' if summary.get('cp_wald', pd.Series(dtype=float)).notna().any() else 'cp_eif'
-    coverage = _pivot(summary, cov_column) if cov_column in summary else None
-    if coverage is not None and coverage.notna().any().any():
-        low = min(np.nanmin(coverage.to_numpy(float)), 80)
-        fig, axes = figure(coverage)
-        _heatmap(axes[0, 0], coverage, 'RdYlGn', TwoSlopeNorm(95, low, 100), '{:.1f}',
-                 'Coverage %', fig)
+    # one panel per sample size, side by side, on a shared color scale
+    sizes = sorted(summary['n'].dropna().unique()) if 'n' in summary else []
+    parts = ([(f'n = {int(n):,}', summary[summary['n'] == n]) for n in sizes] if len(sizes) > 1
+             else [('', summary)])
+    tables = [(name, _pivot(part, cov_column)) for name, part in parts] if cov_column in summary else []
+    if any(t.notna().any().any() for _, t in tables):
+        low = min(min(np.nanmin(t.to_numpy(float)) for _, t in tables if t.notna().any().any()), 80)
+        fig, axes = figure(tables[0][1], len(tables))
         source = 'bootstrap Wald' if cov_column == 'cp_wald' else 'EIF'
-        axes[0, 0].set_title(f'{title}: 95% CI coverage ({source})')
+        for ax, (name, table) in zip(axes[0], tables):
+            _heatmap(ax, table, 'RdYlGn', TwoSlopeNorm(95, low, 100), '{:.1f}', 'Coverage %', fig)
+            ax.set_title(name if name else f'{title}: 95% CI coverage ({source})')
+            if ax is not axes[0, 0]:
+                ax.set_yticks([])
+        if len(tables) > 1:
+            fig.suptitle(f'{title}: 95% CI coverage ({source}) by sample size')
         save(fig, 'heatmap_coverage.png')
         written.append('heatmap_coverage.png')
 
-    se = _pivot(summary, 'emp_se_x100')
-    if se.notna().any().any():
-        fig, axes = figure(se)
-        _heatmap(axes[0, 0], se, 'viridis', Normalize(np.nanmin(se.to_numpy(float)),
-                                                      np.nanmax(se.to_numpy(float))),
-                 '{:.2f}', 'Empirical SE x 100', fig)
-        axes[0, 0].set_title(f'{title}: empirical SE x 100')
-        save(fig, 'heatmap_se.png')
-        written.append('heatmap_se.png')
 
     return written
 

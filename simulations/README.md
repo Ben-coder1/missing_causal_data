@@ -26,7 +26,8 @@ make all                           # every no-bootstrap study, then tables and v
 
 Set `JOBS=` to control parallel workers (default: all cores). The
 `paper-replication-no-mi*` targets run the replication without MI, which
-takes most of the run time (50 imputations per fit). Runs write to `results/<study>_<scale>/`.
+takes most of the run time (50 imputations per fit). Runs write to `results/<group>/<study>_<scale>/` (groups: `paper_replication/`, `families/`,
+`many_covariates/`); a study run at several sample sizes keeps them all in one folder.
 Make reruns only what is out of date (see the root README): an interrupted
 command resumes, skipping the datasets already in `raw.csv`.
 

@@ -32,7 +32,7 @@ test-package-slow:
 
 #Always run when called: a quick end-to-end check (4 datasets x 10 bootstraps of STUDY)
 smoke:
-	rm -rf simulations/results/$(STUDY)_smoke simulations/results/$(STUDY)_smoke_n*
+	rm -rf simulations/results/*/$(STUDY)_smoke* simulations/results/$(STUDY)_smoke*
 	cd simulations && $(PY) run_study.py --study $(STUDY) --scale smoke --jobs $(JOBS) --out results
 	rm -f .summarize_complete .visualize_complete
 
@@ -41,7 +41,7 @@ smoke:
 paper-replication: .paper_replication_complete
 
 .paper_replication_complete: $(SIMULATION)
-	$(call FRESH,simulations/results/paper_replication_r1000_b0)
+	$(call FRESH,simulations/results/paper_replication/paper_replication_r1000_b0)
 	$(RUN) --study paper_replication --scale r1000_b0
 	rm -f .summarize_complete .visualize_complete
 	touch .paper_replication_complete
@@ -49,7 +49,7 @@ paper-replication: .paper_replication_complete
 paper-replication-boot: .paper_replication_boot_complete
 
 .paper_replication_boot_complete: $(SIMULATION)
-	$(call FRESH,simulations/results/paper_replication_paper)
+	$(call FRESH,simulations/results/paper_replication/paper_replication_paper)
 	$(RUN) --study paper_replication --scale paper
 	rm -f .summarize_complete .visualize_complete
 	touch .paper_replication_boot_complete
@@ -57,7 +57,7 @@ paper-replication-boot: .paper_replication_boot_complete
 paper-replication-boot-small: .paper_replication_boot_small_complete
 
 .paper_replication_boot_small_complete: $(SIMULATION)
-	$(call FRESH,simulations/results/paper_replication_r100_b100)
+	$(call FRESH,simulations/results/paper_replication/paper_replication_r100_b100)
 	$(RUN) --study paper_replication --scale r100_b100
 	rm -f .summarize_complete .visualize_complete
 	touch .paper_replication_boot_small_complete
@@ -65,7 +65,7 @@ paper-replication-boot-small: .paper_replication_boot_small_complete
 paper-replication-no-mi: .paper_replication_no_mi_complete
 
 .paper_replication_no_mi_complete: $(SIMULATION)
-	$(call FRESH,simulations/results/paper_replication_no_mi_r1000_b0)
+	$(call FRESH,simulations/results/paper_replication/paper_replication_no_mi_r1000_b0)
 	$(RUN) --study paper_replication_no_mi --scale r1000_b0
 	rm -f .summarize_complete .visualize_complete
 	touch .paper_replication_no_mi_complete
@@ -73,7 +73,7 @@ paper-replication-no-mi: .paper_replication_no_mi_complete
 paper-replication-no-mi-boot: .paper_replication_no_mi_boot_complete
 
 .paper_replication_no_mi_boot_complete: $(SIMULATION)
-	$(call FRESH,simulations/results/paper_replication_no_mi_paper)
+	$(call FRESH,simulations/results/paper_replication/paper_replication_no_mi_paper)
 	$(RUN) --study paper_replication_no_mi --scale paper
 	rm -f .summarize_complete .visualize_complete
 	touch .paper_replication_no_mi_boot_complete
@@ -81,7 +81,7 @@ paper-replication-no-mi-boot: .paper_replication_no_mi_boot_complete
 paper-replication-no-mi-boot-small: .paper_replication_no_mi_boot_small_complete
 
 .paper_replication_no_mi_boot_small_complete: $(SIMULATION)
-	$(call FRESH,simulations/results/paper_replication_no_mi_r100_b100)
+	$(call FRESH,simulations/results/paper_replication/paper_replication_no_mi_r100_b100)
 	$(RUN) --study paper_replication_no_mi --scale r100_b100
 	rm -f .summarize_complete .visualize_complete
 	touch .paper_replication_no_mi_boot_small_complete
@@ -91,7 +91,7 @@ paper-replication-no-mi-boot-small: .paper_replication_no_mi_boot_small_complete
 families: .families_complete
 
 .families_complete: $(SIMULATION)
-	$(call FRESH,simulations/results/families_tmle_and_cv_r500_b0 simulations/results/families_positivity_r500_b0 simulations/results/families_missing_r500_b0 simulations/results/families_missing_shape_r500_b0 simulations/results/families_n_r500_b0 simulations/results/families_n_r500_b0_n500 simulations/results/families_n_r500_b0_n1000 simulations/results/families_n_r500_b0_n5000 simulations/results/families_n_r500_b0_n10000)
+	$(call FRESH,simulations/results/families/families_tmle_and_cv_r500_b0 simulations/results/families/families_positivity_r500_b0 simulations/results/families/families_missing_r500_b0 simulations/results/families/families_missing_shape_r500_b0 simulations/results/families/families_n_r500_b0)
 	$(RUN) --study families_tmle_and_cv --scale r500_b0
 	$(RUN) --study families_positivity --scale r500_b0
 	$(RUN) --study families_missing --scale r500_b0
@@ -103,7 +103,7 @@ families: .families_complete
 families-boot: .families_boot_complete
 
 .families_boot_complete: $(SIMULATION)
-	$(call FRESH,simulations/results/families_r100_b100)
+	$(call FRESH,simulations/results/families/families_r100_b100)
 	$(RUN) --study families --scale r100_b100
 	rm -f .summarize_complete .visualize_complete
 	touch .families_boot_complete
@@ -111,7 +111,7 @@ families-boot: .families_boot_complete
 families-cv-boot: .families_cv_boot_complete
 
 .families_cv_boot_complete: $(SIMULATION)
-	$(call FRESH,simulations/results/families_tmle_and_cv_r100_b100)
+	$(call FRESH,simulations/results/families/families_tmle_and_cv_r100_b100)
 	$(RUN) --study families_tmle_and_cv --scale r100_b100
 	rm -f .summarize_complete .visualize_complete
 	touch .families_cv_boot_complete
@@ -119,7 +119,7 @@ families-cv-boot: .families_cv_boot_complete
 families-cv-only-boot: .families_cv_only_boot_complete
 
 .families_cv_only_boot_complete: $(SIMULATION)
-	$(call FRESH,simulations/results/families_cv_only_r100_b100)
+	$(call FRESH,simulations/results/families/families_cv_only_r100_b100)
 	$(RUN) --study families_cv_only --scale r100_b100
 	rm -f .summarize_complete .visualize_complete
 	touch .families_cv_only_boot_complete
@@ -129,7 +129,7 @@ families-cv-only-boot: .families_cv_only_boot_complete
 many-covariates: .many_covariates_complete
 
 .many_covariates_complete: $(SIMULATION)
-	$(call FRESH,simulations/results/many_covariates_r500_b0_n100)
+	$(call FRESH,simulations/results/many_covariates/many_covariates_r500_b0_n100)
 	$(RUN) --study many_covariates --scale r500_b0
 	rm -f .summarize_complete .visualize_complete
 	touch .many_covariates_complete
@@ -137,7 +137,7 @@ many-covariates: .many_covariates_complete
 many-covariates-t5: .many_covariates_t5_complete
 
 .many_covariates_t5_complete: $(SIMULATION)
-	$(call FRESH,simulations/results/many_covariates_t5_r500_b0_n100 simulations/results/many_covariates_t5_r500_b0_n500)
+	$(call FRESH,simulations/results/many_covariates/many_covariates_t5_r500_b0)
 	$(RUN) --study many_covariates_t5 --scale r500_b0
 	rm -f .summarize_complete .visualize_complete
 	touch .many_covariates_t5_complete
@@ -145,7 +145,7 @@ many-covariates-t5: .many_covariates_t5_complete
 many-covariates-large-n: .many_covariates_large_n_complete
 
 .many_covariates_large_n_complete: $(SIMULATION)
-	$(call FRESH,simulations/results/many_covariates_large_n_r250_b0_n5000 simulations/results/many_covariates_large_n_r250_b0_n10000)
+	$(call FRESH,simulations/results/many_covariates/many_covariates_large_n_r250_b0)
 	$(RUN) --study many_covariates_large_n --reps 250 --boot 0
 	rm -f .summarize_complete .visualize_complete
 	touch .many_covariates_large_n_complete
@@ -155,8 +155,8 @@ many-covariates-large-n: .many_covariates_large_n_complete
 summarize: .summarize_complete
 
 .summarize_complete: $(SUMMARIZE) simulations/config.py $(wildcard simulations/dgp/*.py)
-	cd simulations && for d in results/*/; do \
-		if [ -f $$d/raw.csv ]; then $(PY) summarize.py $$d || exit 1; fi; \
+	cd simulations && for f in $$(find results -name raw.csv); do \
+		$(PY) summarize.py $$(dirname $$f) || exit 1; \
 	done
 	touch .summarize_complete
 
@@ -190,4 +190,4 @@ clean:
 	rm -f .*_complete
 
 clean-smoke:
-	rm -rf simulations/results/*_smoke simulations/results/*_smoke_n*
+	rm -rf simulations/results/*/*_smoke* simulations/results/*_smoke*

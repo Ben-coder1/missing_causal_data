@@ -5,7 +5,7 @@ compare_to_original/results/package_estimates.csv
 *.log
 results/**/raw*.csv
 # Superseded run (MI with 5 imputations, before the Scenario II pi_RA fix)
-results/paper_replication_r100_b100/
+results/paper_replication/paper_replication_r100_b100/
 # One-off helper scripts used while running the study
 results/run_B.sh
 results/rerun_II_misexp.py

@@ -244,7 +244,7 @@ class FamilySpecTests(unittest.TestCase):
         import tempfile
         import run_study
         row = dict.fromkeys(run_study.FIELDS, '')
-        row.update(scenario='I', spec='correct', method='MI', learner='spec',
+        row.update(scenario='I', n=100, spec='correct', method='MI', learner='spec',
                    error='not available: a, "quoted"\nreason')
         expected = [('correct', 'MI', 'spec')]
         with tempfile.TemporaryDirectory() as tmp:
@@ -254,18 +254,18 @@ class FamilySpecTests(unittest.TestCase):
                 writer.writeheader()
                 writer.writerows([dict(row, rep=0), dict(row, rep=1)])
             whole = raw.read_bytes()
-            self.assertEqual(run_study.completed_datasets(raw, expected), {('I', 0), ('I', 1)})
+            self.assertEqual(run_study.completed_datasets(raw, expected), {('I', 0, 100), ('I', 1, 100)})
             # Cut off the end, the quote, inside the second line, and at the line break.
             for cut in (2, 3, 6, len(b'reason"\r\n')):
                 raw.write_bytes(whole[:-cut])
                 with self.subTest(cut=cut):
-                    self.assertEqual(run_study.completed_datasets(raw, expected), {('I', 0)})
+                    self.assertEqual(run_study.completed_datasets(raw, expected), {('I', 0, 100)})
                     with open(raw, newline='') as handle:
                         kept = list(csv.DictReader(handle))
                     self.assertEqual([r['rep'] for r in kept], ['0'])
                     self.assertEqual(kept[0]['error'], row['error'])
             raw.write_bytes(whole[:-3] + 'é'.encode()[:1])
-            self.assertEqual(run_study.completed_datasets(raw, expected), {('I', 0)})
+            self.assertEqual(run_study.completed_datasets(raw, expected), {('I', 0, 100)})
 
     def test_family_task_runs_both_learners(self):
         import run_study

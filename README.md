@@ -88,7 +88,9 @@ paper's values for Table 3) and heatmaps to a folder under
 
 Run these from the repository root. `JOBS=` sets the number of parallel
 workers (default: the number of CPU cores). Dataset counts are per scenario
-and sample size, and results go to `simulations/results/<study>_<scale>/`.
+and sample size, and results go to `simulations/results/<group>/<study>_<scale>/`, with the groups
+`paper_replication/`, `families/` and `many_covariates/`. A study run at several sample sizes
+keeps them in one folder.
 
 Like a build, make only reruns what is out of date. A finished step leaves an
 empty `.<step>_complete` file in the repository root. A change to the
