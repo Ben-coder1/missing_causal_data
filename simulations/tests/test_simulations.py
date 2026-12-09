@@ -168,7 +168,7 @@ class RunnerTests(unittest.TestCase):
         # MITests and test_method_randomness_ignores_grid_order cover MI.
         import run_study
         with tempfile.TemporaryDirectory() as tmp:
-            argv = ['--study', 'table3_no_mi', '--reps', '2', '--boot', '3',
+            argv = ['--study', 'paper_replication_no_mi', '--reps', '2', '--boot', '3',
                     '--jobs', '1', '--out', tmp]
             out_dir = run_study.main(argv, summarize=False)
             raw = Path(out_dir) / 'raw.csv'
@@ -204,7 +204,7 @@ class RunnerTests(unittest.TestCase):
 
     def _run(self, tmp, *extra):
         import run_study
-        return Path(run_study.main(['--study', 'table3', '--reps', '2', '--boot', '0', '--methods',
+        return Path(run_study.main(['--study', 'paper_replication', '--reps', '2', '--boot', '0', '--methods',
                                     'CC,IPW', '--jobs', '1', '--out', tmp, *extra],
                                    summarize=False))
 

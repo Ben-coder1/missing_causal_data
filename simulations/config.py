@@ -14,15 +14,15 @@ from sklearn.preprocessing import StandardScaler
 from dgp.families import SAMPLE_SIZES
 
 STUDIES = {
-    # Main paper, Table 3.
-    'table3': {
+    # Replication of the main paper's Table 3.
+    'paper_replication': {
         'scenarios': ['I', 'II', 'III'],
         'specs': ['correct', 'misspecified_outcome', 'misspecified_exposure'],
         'methods': ['CC', 'MI', 'ICE', 'IPW', 'TMLE'],
     },
 }
-# Table 3 without MI, which takes most of the run time (50 imputations per fit).
-STUDIES['table3_no_mi'] = dict(STUDIES['table3'], methods=['CC', 'ICE', 'IPW', 'TMLE'])
+# The replication without MI, which takes most of the run time (50 imputations per fit).
+STUDIES['paper_replication_no_mi'] = dict(STUDIES['paper_replication'], methods=['CC', 'ICE', 'IPW', 'TMLE'])
 
 # The D1-D4 families (dgp/families.py): TMLE only; logistic_main, spline logistic (main
 # effects, two-way and three-way interactions) pi models.
@@ -66,9 +66,9 @@ STUDIES['many_covariates_large_n'] = dict(
     learners=['logistic_main', 'spline', 'spline_int2', 'spline_int3', MLP])
 
 SCALES = {
-    'paper': {'reps': 1000, 'boot': 1000, 'n': 2500},    # the paper's design; make table3-boot
-    'r1000_b0': {'reps': 1000, 'boot': 0, 'n': 2500},    # the default; make table3
-    'r100_b100': {'reps': 100, 'boot': 100, 'n': 2500},  # make table3-boot-small
+    'paper': {'reps': 1000, 'boot': 1000, 'n': 2500},    # the paper's design; make paper-replication-boot
+    'r1000_b0': {'reps': 1000, 'boot': 0, 'n': 2500},    # the default; make paper-replication
+    'r100_b100': {'reps': 100, 'boot': 100, 'n': 2500},  # make paper-replication-boot-small
     'r500_b0': {'reps': 500, 'boot': 0, 'n': 2500},      # make families: fewer datasets
     'smoke': {'reps': 4, 'boot': 10, 'n': 2500},         # make smoke
 }

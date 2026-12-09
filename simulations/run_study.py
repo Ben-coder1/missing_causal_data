@@ -1,6 +1,7 @@
 """Run a simulation study: scenarios x specs x methods x reps, optionally with bootstrap.
 
-Run it through the Makefile (make table3, make table3-boot, make families, ...).
+Run it through the Makefile (make paper-replication, make paper-replication-boot,
+make families, ...).
 By default a run has 1,000 datasets and no bootstrap (scale r1000_b0). Studies,
 sample sizes and learner settings are set in Python, in config.py. Each run
 folder is summarized when it finishes (summarize.py).
@@ -215,7 +216,7 @@ def main(argv=None, summarize=True):
     """Run a study, then summarize each run folder (summarize=False skips that)."""
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--study', choices=STUDIES, default='table3')
+    parser.add_argument('--study', choices=STUDIES, default='paper_replication')
     parser.add_argument('--scale', choices=SCALES, default=None,
                         help='preset reps/boot/n (default r1000_b0; paper = 1,000 x 1,000).')
     parser.add_argument('--reps', type=int)

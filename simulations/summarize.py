@@ -1,15 +1,15 @@
 """Summarize raw study results into tables and heatmaps.
 
 Usage (from simulations/):
-    python summarize.py results/table3_r100_b100 [more run dirs ...]
+    python summarize.py results/paper_replication_r100_b100 [more run dirs ...]
 (the Makefile runs it; summarize_dir(run_dir, plots=False) skips the plots)
 
 For each (scenario, spec, method label) it reports, all x 100 where the
 paper does: bias, empirical SE, mean bootstrap SE, 95% coverage from the
 bootstrap Wald interval, the percentile interval and (TMLE-A/B and CV-TMLE-A/B
-only) the EIF interval. For the table3 study the paper's Table 3 values are
+only) the EIF interval. For the paper_replication study the paper's Table 3 values are
 joined alongside. Writes summary.csv, summary.md and heatmap_*.png into each
-run directory, plus table3_comparison.md (ours / paper, laid out like the
+run directory, plus paper_replication_comparison.md (ours / paper, laid out like the
 paper's Table 3) when the paper's values are available.
 """
 
@@ -179,7 +179,7 @@ def comparison_markdown(summary):
                'Our CP is from the influence-function interval (TMLE-A/B and CV-TMLE-A/B only; the other '
                'methods have no per-dataset interval without a bootstrap).')
     reps = int(summary['n_reps'].max())
-    lines = ['# Table 3 replication: ours vs paper', '',
+    lines = ['# Paper replication (Table 3): ours vs paper', '',
              f'{reps} datasets per scenario. Each cell is **ours / paper**. Bias and SE x 100; '
              'our SE is the empirical SE (SD of the estimates across datasets). '
              f'{cp_note} The paper\'s CP is from a 1,000-resample bootstrap. '
@@ -309,8 +309,8 @@ def summarize_dir(run_dir, plots=True):
     (run_dir / 'summary.md').write_text(to_markdown(summary, run_dir.name))
     extra = ''
     if 'paper_bias' in summary and summary['paper_bias'].notna().any():
-        (run_dir / 'table3_comparison.md').write_text(comparison_markdown(summary))
-        extra = ', table3_comparison.md'
+        (run_dir / 'paper_replication_comparison.md').write_text(comparison_markdown(summary))
+        extra = ', paper_replication_comparison.md'
     written = make_heatmaps(summary, run_dir, run_dir.name) if plots and not summary.empty else []
     print(f'{run_dir}: summary.csv, summary.md{extra}' + (', ' + ', '.join(written) if written else ''))
     return summary
