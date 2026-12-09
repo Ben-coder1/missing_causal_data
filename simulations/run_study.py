@@ -139,6 +139,17 @@ def run_task(job):
     return rows
 
 
+def warn_cv_bootstrap(methods, boot):
+    """Warn once when cross-fitted methods are bootstrapped; the run goes on."""
+    cv = [m for m in methods if m.startswith('CV')]
+    if boot > 0 and cv:
+        warnings.warn(
+            f'Bootstrapping CV-TMLE methods ({", ".join(cv)}): resampled copies of one subject '
+            'can fall in both a training fold and its validation fold, so the bootstrap SE/CI '
+            'may be unreliable; the influence-function SE (if_se) is the intended SE.',
+            UserWarning, stacklevel=2)
+
+
 def run_name(study, scale, learner, reps, boot, n=DEFAULT_N):
     parts = [study, scale if scale else f'r{reps}_b{boot}']
     if n != DEFAULT_N:
@@ -238,6 +249,7 @@ def main(argv=None, summarize=True):
     sizes = study.get('sizes', [preset['n']])
     if args.methods:
         study['methods'] = [m.strip() for m in args.methods.split(',') if m.strip()]
+    warn_cv_bootstrap(study['methods'], boot)
 
     # A study's learners (config.py) may be built-in names, model objects or
     # (name, model) pairs; rows and settings use their names.

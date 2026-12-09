@@ -190,6 +190,17 @@ class RunnerTests(unittest.TestCase):
             with open(raw) as handle:
                 self.assertEqual(len(list(csv.DictReader(handle))), len(rows))
 
+    def test_bootstrapping_cv_methods_warns(self):
+        import warnings
+
+        import run_study
+        with self.assertWarnsRegex(UserWarning, 'Bootstrapping CV-TMLE methods \\(CVTMLE\\)'):
+            run_study.warn_cv_bootstrap(['TMLE', 'CVTMLE'], 100)
+        for methods, boot in ((['TMLE', 'CVTMLE'], 0), (['TMLE', 'IPW'], 100)):
+            with self.subTest(methods=methods, boot=boot), warnings.catch_warnings():
+                warnings.simplefilter('error')
+                run_study.warn_cv_bootstrap(methods, boot)
+
     def test_study_sizes_give_one_run_per_n(self):
         import run_study
         from unittest import mock

@@ -14,7 +14,7 @@ from .common import MethodNotAvailable
 from .ice import ice
 from .ipw import ipw
 from .mi import multiple_imputation
-from .tmle import tmle
+from .tmle import cv_tmle, tmle
 
 METHODS = {
     'CC': complete_case,
@@ -22,6 +22,7 @@ METHODS = {
     'ICE': ice,
     'IPW': ipw,
     'TMLE': tmle,
+    'CVTMLE': cv_tmle,
 }
 
 SUFFIX = {'joint': 'A', 'A': 'A', 'B': 'B'}

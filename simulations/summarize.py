@@ -28,7 +28,7 @@ from dgp import SCENARIOS, TRUTH  # noqa: E402
 from paper_values import PAPER_TABLE3  # noqa: E402
 
 SPEC_ORDER = ['correct', 'misspecified_outcome', 'misspecified_exposure']
-METHOD_ORDER = ['CC', 'MI', 'ICE', 'IPW', 'TMLE']
+METHOD_ORDER = ['CC', 'MI', 'ICE', 'IPW', 'TMLE', 'CVTMLE']
 # Notes printed under a table, keyed (scenario, spec, label).
 FOOTNOTES = {}
 Z = 1.959963984540054

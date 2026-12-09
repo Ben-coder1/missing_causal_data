@@ -35,6 +35,10 @@ STUDIES.update({
         name for s in ('IA', 'IB')
         for name in (f'D1-{s}', f'D1-{s}-nlmiss', f'D2-{s}-linmiss', f'D2-{s}')]),
 })
+# The families study with cross-fitted TMLE-A/B (5 folds): alongside the
+# in-sample fits, and on its own.
+STUDIES['families_tmle_and_cv'] = dict(STUDIES['families'], methods=['TMLE', 'CVTMLE'])
+STUDIES['families_cv_only'] = dict(STUDIES['families'], methods=['CVTMLE'])
 
 SCALES = {
     'full': {'reps': 1000, 'boot': 1000, 'n': 2500},   # the paper's design

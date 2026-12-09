@@ -162,7 +162,7 @@ def make_learner(learner, seed=0, params=None):
 
 
 def uses_pi(method_name):
-    return method_name.split('-')[0] == 'TMLE'
+    return method_name.split('-')[0] in ('TMLE', 'CVTMLE')
 
 
 def apply_learner(models, learner, seed=0, params=None):

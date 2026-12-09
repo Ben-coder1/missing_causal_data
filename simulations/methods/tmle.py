@@ -1,9 +1,10 @@
-"""Thin wrapper around the package's TMLEA / TMLEB and their EIF-based SE.
+"""Thin wrappers around the package's TMLEA / TMLEB, their cross-fitted
+versions CVTMLEA / CVTMLEB, and their EIF-based SE.
 
 Scenario I (joint) and I_A use TMLE-A; I_B uses TMLE-B.
 """
 
-from _package import TMLEA, TMLEB
+from _package import CVTMLEA, CVTMLEB, TMLEA, TMLEB
 from .common import MethodNotAvailable
 
 
@@ -34,4 +35,20 @@ def tmle(data, models, a=1, rng=None):
     out = fit(data.Y, data.A, data.L_O, data.L_M, a, estimators=_estimators(models),
               probability_bound=_bound(models), return_inference=True)
     # if_se is the package's influence-function SE (influence_functions.py).
+    return {'estimate': float(out['estimates'][0]), 'if_se': float(out['se'][0])}
+
+
+CV_FOLDS = 5
+
+
+def cv_tmle(data, models, a=1, rng=None):
+    """Cross-fitted TMLE-A / TMLE-B (5 folds); folds drawn from rng."""
+    ident = data.meta['identification']
+    if ident not in ('joint', 'A', 'B'):
+        raise MethodNotAvailable(f'No CV-TMLE variant for identification {ident!r}.')
+    fit = CVTMLEA if ident in ('joint', 'A') else CVTMLEB
+    seed = None if rng is None else int(rng.integers(2**31))
+    out = fit(data.Y, data.A, data.L_O, data.L_M, a, folds=CV_FOLDS,
+              random_state=seed, estimators=_estimators(models),
+              probability_bound=_bound(models), return_inference=True)
     return {'estimate': float(out['estimates'][0]), 'if_se': float(out['se'][0])}
