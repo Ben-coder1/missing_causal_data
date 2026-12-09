@@ -12,6 +12,17 @@ from .common import fit_classifier, masks, prob
 
 
 def ipw(data, models, a=1, rng=None):
+    """IPW estimate (Hajek form): IPW-A for 'joint' and 'A', IPW-B for 'B'.
+
+    pi_A is fitted on complete cases, pi_RA on rows with all of L_M observed,
+    and pi_RL on everyone (A) or stage by stage on rows with the earlier L_M
+    columns observed (B).
+
+    Keyword arguments: as methods.run_method; rng is unused.
+
+    Returns:
+    {'estimate': float}. Raises ValueError for an unknown identification.
+    """
     ident = data.meta['identification']
     R_A, C_L, R = masks(data)
     L_O, L_M, A, Y = data.L_O, data.L_M, data.A, data.Y

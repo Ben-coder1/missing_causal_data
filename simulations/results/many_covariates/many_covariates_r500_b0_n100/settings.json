@@ -1,0 +1,52 @@
+{
+  "study": "many_covariates",
+  "scenarios": [
+    "K10-linear",
+    "K10-additive",
+    "K10-interactions"
+  ],
+  "specs": [
+    "main_effects",
+    "true_outcome"
+  ],
+  "methods": [
+    "TMLE",
+    "CVTMLE"
+  ],
+  "learners": [
+    "logistic_main",
+    "spline",
+    "spline_int2",
+    "spline_int3"
+  ],
+  "n": 100,
+  "reps": 500,
+  "boot": 0,
+  "learner_settings": {
+    "logistic_main": null,
+    "spline": {
+      "n_knots": 5,
+      "degree": 3,
+      "C": 1.0
+    },
+    "spline_int2": {
+      "n_knots": 5,
+      "degree": 3,
+      "C": 1.0,
+      "interactions": 2
+    },
+    "spline_int3": {
+      "n_knots": 5,
+      "degree": 3,
+      "C": 1.0,
+      "interactions": 3
+    }
+  },
+  "mi": {
+    "m": 50,
+    "iterations": 5
+  },
+  "min_boot_success": 0.95,
+  "base_seed": 20231201,
+  "estimand_a": 1
+}

@@ -1,6 +1,5 @@
 """Numerical and observation-subset checks for Algorithm 1."""
 
-import runpy
 import sys
 import unittest
 import warnings
@@ -15,10 +14,10 @@ from sklearn.dummy import DummyRegressor
 
 SRC = Path(__file__).resolve().parents[1] / 'src'
 sys.path.insert(0, str(SRC))
-from link_function_suites import estimate_epsilon_bisection, estimate_logistic_epsilon
-import link_function_suites
+from missing_tmle.link_function_suites import estimate_epsilon_bisection, estimate_logistic_epsilon
+from missing_tmle import link_function_suites
 
-tmle = runpy.run_path(str(SRC / 'TMLE-A.py'))
+from missing_tmle import tmle_a as tmle  # noqa: E402
 
 
 class FirstTargetingTests(unittest.TestCase):
@@ -31,12 +30,12 @@ class FirstTargetingTests(unittest.TestCase):
         Y = rng.binomial(1, .5, n)
         A[::5] = np.nan
         L_M[::7] = np.nan
-        classifier = LogisticRegression(penalty=None, max_iter=2000)
+        classifier = LogisticRegression(C=np.inf, max_iter=2000)
         outcome = DummyRegressor()
         suite = link_function_suites.LOGISTIC_LINK_FUNCTION_SUITE.copy()
         suite['regression'] = outcome
         choices = {'pi_A': classifier, 'pi_RA': classifier, 'pi_RL': 'logistic'}
-        result = tmle['TMLEA'](Y, A, L_O, L_M, [2, 0], estimators=choices,
+        result = tmle.TMLEA(Y, A, L_O, L_M, [2, 0], estimators=choices,
                                link_function_suite=suite, return_intermediates=True)
         self.assertTrue(np.isfinite(result['estimates']).all())
         self.assertFalse(hasattr(classifier, 'classes_'))
@@ -71,14 +70,14 @@ class FirstTargetingTests(unittest.TestCase):
                     A[::5] = np.nan
                 if missing_l:
                     L_M[::7] = np.nan
-                result = tmle['TMLEA'](Y, A, L_O, L_M, [2, 0], return_intermediates=True)
+                result = tmle.TMLEA(Y, A, L_O, L_M, [2, 0], return_intermediates=True)
                 self.assertTrue(np.isfinite(result['estimates']).all())
                 if not missing_a:
-                    p = tmle['predict_class_probability'](result['models']['pi_RA'],
+                    p = tmle.predict_class_probability(result['models']['pi_RA'],
                                                          np.zeros((3, 2)), True)
                     np.testing.assert_array_equal(p, np.ones(3))
                 if not missing_l:
-                    p = tmle['predict_class_probability'](result['models']['pi_RL'], L_O, True)
+                    p = tmle.predict_class_probability(result['models']['pi_RL'], L_O, True)
                     np.testing.assert_array_equal(p, np.ones(n))
                 for stage in ('step_3', 'step_5'):
                     for diagnostic in result['targeting_diagnostics'][stage]:
@@ -113,7 +112,7 @@ class FirstTargetingTests(unittest.TestCase):
         shared = unittest.mock.Mock(wraps=link_function_suites.estimate_logistic_regression)
         suite = link_function_suites.LOGISTIC_LINK_FUNCTION_SUITE.copy()
         suite['regression'] = shared
-        result = tmle['TMLEA'](Y, A, L_O, L_M, targets, link_function_suite=suite,
+        result = tmle.TMLEA(Y, A, L_O, L_M, targets, link_function_suite=suite,
                                return_intermediates=True)
         self.assertEqual(shared.call_count, 3)  # One pooled eta_1, two eta_0.
         np.testing.assert_array_equal(shared.call_args_list[0].args[1], Y[R])
@@ -131,7 +130,7 @@ class FirstTargetingTests(unittest.TestCase):
         shared.reset_mock()
         override = unittest.mock.Mock(wraps=link_function_suites.estimate_logistic_regression)
         suite['estimate_eta_0'] = override
-        tmle['TMLEA'](Y, A, L_O, L_M, targets, link_function_suite=suite)
+        tmle.TMLEA(Y, A, L_O, L_M, targets, link_function_suite=suite)
         self.assertEqual(shared.call_count, 1)
         self.assertEqual(override.call_count, 2)
 
@@ -162,24 +161,24 @@ class FirstTargetingTests(unittest.TestCase):
         args = (Y, A, L_O, L_M, [2, 0])
         with patch.object(link_function_suites, 'brentq',
                           wraps=link_function_suites.brentq) as brent:
-            tmle['TMLEA'](*args)
+            tmle.TMLEA(*args)
             self.assertEqual(brent.call_count, 4)  # Two targets, two targeting stages.
         suite = link_function_suites.LOGISTIC_LINK_FUNCTION_SUITE.copy()
         del suite['estimate_epsilon']
         with patch.object(link_function_suites, 'brentq',
                           wraps=link_function_suites.brentq) as brent:
-            tmle['TMLEA'](*args, link_function_suite=suite, tolerance=1e-10)
+            tmle.TMLEA(*args, link_function_suite=suite, tolerance=1e-10)
             self.assertEqual(brent.call_count, 4)
         self.assertNotIn('estimate_epsilon', suite)  # Caller dictionary unchanged.
         suite['estimate_epsilon'] = unittest.mock.Mock(
             side_effect=estimate_logistic_epsilon)
-        tmle['TMLEA'](*args, link_function_suite=suite, tolerance=1e-9)
+        tmle.TMLEA(*args, link_function_suite=suite, tolerance=1e-9)
         self.assertEqual(suite['estimate_epsilon'].call_count, 4)
         self.assertEqual(suite['estimate_epsilon'].call_args.kwargs['tolerance'], 1e-9)
         suite['estimate_epsilon'] = estimate_epsilon_bisection
         with patch.object(link_function_suites, 'bisect',
                           wraps=link_function_suites.bisect) as bisection:
-            tmle['TMLEA'](*args, link_function_suite=suite)
+            tmle.TMLEA(*args, link_function_suite=suite)
             self.assertEqual(bisection.call_count, 4)
 
     def test_expanded_bracket_and_custom_tolerance(self):
@@ -216,7 +215,7 @@ class FirstTargetingTests(unittest.TestCase):
         A[::5] = np.nan
         L_M[::7] = np.nan
         targets = np.array([9, 2, 5])
-        result = tmle['TMLEA'](Y, A, L_O, L_M, targets, return_intermediates=True)
+        result = tmle.TMLEA(Y, A, L_O, L_M, targets, return_intermediates=True)
         R_L = ~np.isnan(L_M).any(axis=1)
         R = R_L & ~np.isnan(A)
         L = np.column_stack((L_O, L_M))
@@ -228,7 +227,7 @@ class FirstTargetingTests(unittest.TestCase):
         for j, a in enumerate(targets):
             selected = R & (A == a)
             models = result['models']
-            predict = tmle['predict_class_probability']
+            predict = tmle.predict_class_probability
             weights = 1 / (
                 predict(models['pi_A'], L[selected], a)
                 * predict(models['pi_RA'], L[selected], True)
@@ -262,16 +261,44 @@ class FirstTargetingTests(unittest.TestCase):
 
         # Step 6 averages all n subjects, preserves target order, and returns
         # only the estimates by default (including a length-one array).
-        estimates = tmle['TMLEA'](Y, A, L_O, L_M, targets)
+        estimates = tmle.TMLEA(Y, A, L_O, L_M, targets)
         self.assertIsInstance(estimates, np.ndarray)
         self.assertEqual(estimates.shape, (3,))
         np.testing.assert_allclose(estimates, updated_0.mean(axis=0))
         np.testing.assert_allclose(result['estimates'], estimates)
-        reordered = tmle['TMLEA'](Y, A, L_O, L_M, targets[::-1])
+        reordered = tmle.TMLEA(Y, A, L_O, L_M, targets[::-1])
         np.testing.assert_allclose(reordered, estimates[::-1])
-        single = tmle['TMLEA'](Y, A, L_O, L_M, [targets[0]])
+        single = tmle.TMLEA(Y, A, L_O, L_M, [targets[0]])
         self.assertEqual(single.shape, (1,))
         np.testing.assert_allclose(single, estimates[:1])
+
+    def test_pi_RL_regresses_all_confounders_observed_on_L_O_for_everyone(self):
+        # With q = 2 columns missing separately, R_L must mean "every L_M
+        # column observed": a row missing only L_M2 counts as R_L = 0. The
+        # model is fitted on all n rows, including rows with A missing, with
+        # L_O as the only features.
+        rng = np.random.default_rng(17)
+        n = 800
+        L_O = rng.normal(size=(n, 2))
+        L_M = rng.normal(size=(n, 2))
+        A = rng.binomial(1, .5, n).astype(float)
+        Y = rng.binomial(1, expit(-.3 + .5 * A + .4 * L_O[:, 0]), n).astype(float)
+        L_M[rng.random(n) < expit(-1.5 + L_O[:, 0]), 0] = np.nan
+        L_M[rng.random(n) < expit(-1.0 - L_O[:, 1]), 1] = np.nan
+        # Missing exposures related to L_O, so a fit restricted to observed
+        # exposures would give a different model.
+        A[rng.random(n) < expit(-1.0 + 1.5 * L_O[:, 0])] = np.nan
+        R_L = ~np.isnan(L_M).any(axis=1)
+        only_second_missing = ~np.isnan(L_M[:, 0]) & np.isnan(L_M[:, 1])
+        self.assertTrue(only_second_missing.any())
+        self.assertFalse(R_L[only_second_missing].any())
+
+        result = tmle.TMLEA(Y, A, L_O, L_M, [0, 1], return_intermediates=True)
+        fitted = result['models']['pi_RL']
+        reference = LogisticRegression(C=np.inf, solver='lbfgs', max_iter=2000).fit(L_O, R_L)
+        self.assertEqual(fitted.n_features_in_, L_O.shape[1])
+        np.testing.assert_allclose(fitted.predict_proba(L_O), reference.predict_proba(L_O),
+                                   rtol=1e-6, atol=1e-8)
 
 
 if __name__ == '__main__':

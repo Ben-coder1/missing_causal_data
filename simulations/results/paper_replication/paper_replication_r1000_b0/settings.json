@@ -1,0 +1,36 @@
+{
+  "study": "paper_replication",
+  "scenarios": [
+    "I",
+    "II",
+    "III"
+  ],
+  "specs": [
+    "correct",
+    "misspecified_outcome",
+    "misspecified_exposure"
+  ],
+  "methods": [
+    "CC",
+    "MI",
+    "ICE",
+    "IPW",
+    "TMLE"
+  ],
+  "learners": [
+    "spec"
+  ],
+  "n": 2500,
+  "reps": 1000,
+  "boot": 0,
+  "learner_settings": {
+    "spec": null
+  },
+  "mi": {
+    "m": 50,
+    "iterations": 5
+  },
+  "min_boot_success": 0.95,
+  "base_seed": 20231201,
+  "estimand_a": 1
+}

@@ -10,6 +10,19 @@ from .common import backward_X, fit_regression, masks, outcome_X
 
 
 def _initial_outcome(data, models, R, predict_rows, a):
+    """Fit eta_1 on complete cases R and predict it at A = a.
+
+    Keyword arguments:
+    data -- dgp.ObservedData.
+    models -- working models (uses 'outcome').
+    R -- (n,) bool, complete cases, the rows the outcome is fitted on.
+    predict_rows -- (n,) bool, the rows to predict on (those with all of
+        L_M observed).
+    a -- exposure level.
+
+    Returns:
+    (n,) array: E(Y | A = a, L) on predict_rows, NaN elsewhere.
+    """
     eta_1 = fit_regression(models['outcome'],
                            outcome_X(data.A[R], data.L_O[R], data.L_M[R]), data.Y[R])
     T = np.full(data.n, np.nan)
@@ -20,6 +33,13 @@ def _initial_outcome(data, models, R, predict_rows, a):
 
 
 def ice(data, models, a=1, rng=None):
+    """ICE estimate: ICE-A for 'joint' and 'A' identification, ICE-B for 'B'.
+
+    Keyword arguments: as methods.run_method; rng is unused.
+
+    Returns:
+    {'estimate': float}. Raises ValueError for an unknown identification.
+    """
     ident = data.meta['identification']
     R_A, C_L, R = masks(data)
     L_O, L_M = data.L_O, data.L_M

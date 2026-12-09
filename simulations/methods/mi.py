@@ -1,31 +1,48 @@
 """(ii) Multiple imputation by chained equations, then complete-data TMLE.
 
-Mirrors R mice defaults for binary variables: m = 5 imputations, maxit = 5
+Follows the paper's main text (mice, then complete-data TMLE), with m = 50 imputations as
+in the authors' R code (impnum = 50; config.MI_IMPUTATIONS). Their MI code differs from this: it adds
+an L_O x Y imputation term and replaces the TMLE by an inverse-probability-
+weighted outcome fit among the treated. Uses mice's
+defaults for binary variables otherwise: maxit = 5
 iterations, method 'logreg' (proper imputation: draw coefficients from
 their approximate posterior, then draw values), with every other variable
 (Y, L_O, A, L_M) as a main-effect predictor, and starting values drawn at
 random from the observed values. The MI estimate averages the m
 complete-data TMLE estimates (Web Appendix F).
+
+Not a copy of the authors' MI scripts: see "Differences from the authors'
+MI code" in simulations/README.md.
 """
 
 import numpy as np
 from scipy.special import expit
 
+from config import MI_IMPUTATIONS, MI_ITERATIONS
 from nuisance.fast_logistic import logistic_mle
+from .common import MethodNotAvailable
 from .tmle import complete_data_tmle
-
-M_IMPUTATIONS = 5
-MAX_ITERATIONS = 5
 
 
 def impute_once(variables, missing, rng):
-    """One chained-equations run. variables: (n, v) with NaNs in `missing`."""
+    """One chained-equations run (config.MI_ITERATIONS sweeps) for binary variables.
+
+    Keyword arguments:
+    variables -- (n, v) array, NaN where missing; every column with missing
+        values must be binary 0/1.
+    missing -- (n, v) bool mask, True where variables is NaN.
+    rng -- numpy Generator.
+
+    Returns:
+    (n, v) copy with every missing cell filled with 0. or 1.; observed cells
+    unchanged.
+    """
     data = variables.copy()
     for j in range(data.shape[1]):
         miss = missing[:, j]
         if miss.any():
             data[miss, j] = rng.choice(data[~miss, j], size=miss.sum())
-    for _ in range(MAX_ITERATIONS):
+    for _ in range(MI_ITERATIONS):
         for j in range(data.shape[1]):
             miss = missing[:, j]
             if not miss.any():
@@ -38,13 +55,26 @@ def impute_once(variables, missing, rng):
 
 
 def multiple_imputation(data, models, a=1, rng=None):
+    """MI estimate: average of complete-data TMLE over config.MI_IMPUTATIONS imputed datasets.
+
+    Keyword arguments: as methods.run_method; rng draws the imputations
+    (None: fresh entropy, so not reproducible).
+
+    Returns:
+    {'estimate': float}. Raises MethodNotAvailable when a variable with
+    missing values is not binary (e.g. a continuous L_M in D1-D4).
+    """
     rng = np.random.default_rng() if rng is None else rng
     p, q = data.L_O.shape[1], data.L_M.shape[1]
     # Column order: Y, L_O..., A, L_M...
     variables = np.column_stack((data.Y, data.L_O, data.A, data.L_M))
     missing = np.isnan(variables)
+    for j in np.flatnonzero(missing.any(axis=0)):
+        if not np.isin(variables[~missing[:, j], j], (0., 1.)).all():
+            raise MethodNotAvailable('MI imputes binary variables only; a variable with '
+                                     'missing values is not binary.')
     estimates = []
-    for _ in range(M_IMPUTATIONS):
+    for _ in range(MI_IMPUTATIONS):
         filled = impute_once(variables, missing, rng)
         A = filled[:, 1 + p]
         L_M = filled[:, 2 + p:2 + p + q]

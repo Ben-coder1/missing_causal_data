@@ -6,7 +6,6 @@ Requires NumPy, SciPy, scikit-learn, and statsmodels (no torch).
 This is an in-sample point-estimation example, not an inference study.
 """
 
-import runpy
 import sys
 import os
 from pathlib import Path
@@ -22,10 +21,8 @@ from sklearn.preprocessing import StandardScaler
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'python_package' / 'src'))
-from link_function_suites import LOGISTIC_LINK_FUNCTION_SUITE
+from missing_tmle import LOGISTIC_LINK_FUNCTION_SUITE, TMLEA
 from neural_regression import FractionalResponseNeuralNet
-
-TMLEA = runpy.run_path(str(ROOT / 'python_package' / 'src' / 'TMLE-A.py'))['TMLEA']
 
 
 def main():

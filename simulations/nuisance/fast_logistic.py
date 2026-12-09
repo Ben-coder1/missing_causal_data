@@ -11,7 +11,21 @@ from scipy.special import expit
 
 
 def logistic_mle(X, y, max_iter=100, tol=1e-10, ridge=1e-8):
-    """Return (beta, inverse Hessian) for logit E[y|X] = X beta."""
+    """Fit logit E[y | X] = X beta by Newton-Raphson.
+
+    Keyword arguments:
+    X -- (m, d) design; include a column of ones for an intercept (none is added).
+    y -- (m,) response in [0, 1]: binary, boolean or fractional.
+    max_iter -- Newton steps at most; no warning if it stops before
+        converging (default 100).
+    tol -- stop when every coefficient moves less than this (default 1e-10).
+    ridge -- L2 penalty (ridge / 2) |beta|^2: a number for every
+        coefficient, or a (d,) array of per-coefficient penalties (default 1e-8).
+
+    Returns:
+    (beta, cov): beta (d,) coefficients; cov (d, d) inverse of the penalized
+    Hessian at beta, the approximate covariance MI draws coefficients from.
+    """
     X = np.asarray(X, float)
     y = np.asarray(y, float)
     beta = np.zeros(X.shape[1])

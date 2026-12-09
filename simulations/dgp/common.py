@@ -3,21 +3,33 @@
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy.special import expit
 
 
 @dataclass
 class ObservedData:
     """One simulated dataset in the shape TMLEA/TMLEB expect.
 
-    Y: (n,) fully observed binary outcome.
-    A: (n,) binary exposure, np.nan where missing.
-    L_O: (n, 1) fully observed confounder.
-    L_M: (n, q) partially observed confounders, np.nan where missing. Column
-        order is the TMLE-B ordering.
-    full: the complete data and observation indicators, for debugging/truth.
-    meta: scenario facts estimators need, e.g. which L_M column is the
-        paper's L_M1 (lets a DGP reorder the L_M columns).
+    Missing values are np.nan; the observation masks R_A and R_L are read off
+    the NaNs, so a NaN must mean "not observed" and nothing else.
+
+    Keyword arguments:
+    Y -- (n,) fully observed binary outcome (0./1. floats).
+    A -- (n,) binary exposure, np.nan where missing (R_A False).
+    L_O -- (n, p) fully observed confounders (p = 1 in the paper's scenarios);
+        never NaN.
+    L_M -- (n, q) partially observed confounders, np.nan where missing. Column
+        order is the TMLE-B ordering: TMLE-B's stage k uses column k only on
+        rows with columns 0..k-1 observed (a column can be observed while an
+        earlier one is missing; the cumulative masks drop those rows).
+    full -- the complete data before masking, for debugging and truth: every
+        drawn variable by name (covariates, U's, A, Y, the indicators), plus
+        R_A (n,) and R_L (n, q) boolean masks. Empty in subsets
+        (default {}).
+    meta -- scenario facts the estimators and working models need, from
+        Scenario.meta: 'scenario', 'identification' ('joint', 'A' or 'B'),
+        'L_O_names', 'L_M_names', and 'lm1_col'/'lm2_col' (positions in L_M of
+        the paper's L_M1 and L_M2, when present), plus any family metadata
+        (default {}).
     """
     Y: np.ndarray
     A: np.ndarray
@@ -28,10 +40,20 @@ class ObservedData:
 
     @property
     def n(self):
+        """Number of rows (the sample size)."""
         return len(self.Y)
 
     def subset(self, index):
-        """Rows `index` (e.g. a bootstrap resample) as a new ObservedData."""
+        """Rows `index` as a new ObservedData, e.g. a bootstrap resample.
+
+        Keyword arguments:
+        index -- integer row positions (repeats allowed, as in a bootstrap
+            resample) or an (n,) boolean mask.
+
+        Returns:
+        ObservedData with the selected rows of Y, A, L_O and L_M, the same
+        meta, and an empty full (the complete data are not resampled).
+        """
         return ObservedData(
             Y=self.Y[index], A=self.A[index], L_O=self.L_O[index],
             L_M=self.L_M[index], full={}, meta=self.meta,
@@ -39,30 +61,11 @@ class ObservedData:
 
     @property
     def R_A(self):
+        """(n,) boolean mask: True where A is observed."""
         return ~np.isnan(self.A)
 
     @property
     def R_L(self):
+        """(n, q) boolean mask: True where each L_M column is observed (not cumulative)."""
         return ~np.isnan(self.L_M)
 
-
-def bernoulli(rng, p):
-    return (rng.random(np.shape(p)) < p).astype(float)
-
-
-def generate_covariates(rng, n):
-    """U1-U3 ~ Ber(0.5); L_M1, L_M2, L_O as in Web Appendix M."""
-    U1, U2, U3 = (bernoulli(rng, np.full(n, .5)) for _ in range(3))
-    L_M1 = bernoulli(rng, expit(1 - 4 * U1 + U2))
-    L_M2 = bernoulli(rng, expit(1 + 3 * U1 - 2 * U2))
-    L_O = bernoulli(rng, expit(U1 - U3))
-    return {'U1': U1, 'U2': U2, 'U3': U3, 'L_M1': L_M1, 'L_M2': L_M2, 'L_O': L_O}
-
-
-def outcome_probability(A, L_M1, L_M2, L_O):
-    """P(Y = 1 | A, L), the same in every scenario."""
-    return expit(-1 + A - L_M1 - L_M2 - 2 * L_M1 * L_M2 + L_O - 2 * L_M1 * L_O)
-
-
-def generate_outcome(rng, A, L_M1, L_M2, L_O):
-    return bernoulli(rng, outcome_probability(A, L_M1, L_M2, L_O))

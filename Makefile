@@ -1,66 +1,203 @@
-# Project shortcuts. Run from the repository root: `make help`.
-# Simulation commands run inside simulations/; RESULTS is relative to it.
-#
-# Override any variable on the command line, e.g.
-#   make study-small STUDY=M1 JOBS=8
-#   make ml-small LEARNER=gbm CROSSFIT=0
+.PHONY: all install test test-package test-package-slow smoke paper-replication paper-replication-boot paper-replication-boot-small paper-replication-no-mi paper-replication-no-mi-boot paper-replication-no-mi-boot-small families families-boot families-cv-boot families-cv-only-boot many-covariates many-covariates-t5 many-covariates-large-n summarize visualize tmle-learner compare-original clean clean-smoke full_clean
 
-PY       ?= python3
-JOBS     ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
-STUDY    ?= table3
-STUDIES  ?= table3
-LEARNER  ?= rf
-CROSSFIT ?= 5
-RESULTS  ?= results
-SIM      := cd simulations &&
+PY      ?= python3
+JOBS    ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
+STUDY   ?= paper_replication
+LEARNER ?= spline
 
-.PHONY: help install test smoke study-small study summarize profile ml-small clean-results
+# Code each step reads: a change reruns that step (and the steps after it).
+# CONFIG holds every study choice (studies, scales, MI, CV folds, learner
+# defaults, ...): it is a prerequisite of every run, summary and plot.
+CONFIG     := simulations/config.py
+PACKAGE    := $(wildcard python_package/src/missing_tmle/*.py)
+SIMULATION := $(CONFIG) $(PACKAGE) simulations/run_study.py simulations/_package.py $(wildcard simulations/dgp/*.py simulations/methods/*.py simulations/nuisance/*.py)
+SUMMARIZE  := $(CONFIG) simulations/summarize.py simulations/paper_values.py
+RUN        := cd simulations && $(PY) run_study.py --jobs $(JOBS) --out results --no-summarize --restart-finished
 
-help:
-	@echo "make install       install Python dependencies"
-	@echo "make test          unit tests (about 2 minutes)"
-	@echo "make smoke         4 datasets x 10 bootstraps for STUDY ($(STUDY)): checks the pipeline end to end"
-	@echo "make study-small   reduced scale: 100 datasets x 100 bootstraps for each of STUDIES ($(STUDIES))"
-	@echo "make study         the paper's scale: 1,000 datasets x 1,000 bootstraps for each of STUDIES (days on a laptop)"
-	@echo "make summarize     rebuild tables and heatmaps for every run in $(RESULTS)/"
-	@echo "make profile       cProfile each method and draw the runtime heatmap"
-	@echo "make ml-small      step 3: ML pi models (LEARNER=$(LEARNER), CROSSFIT=$(CROSSFIT)), 100 datasets, EIF-based CIs"
-	@echo "Variables: JOBS=$(JOBS) STUDY=$(STUDY) STUDIES='$(STUDIES)' LEARNER CROSSFIT RESULTS"
+# A run that finished before is rerun from scratch (its _complete file, then its folders, are removed first).
+# A run with no _complete file yet resumes from its raw.csv if it was interrupted, unless its
+# settings or code changed since; run_study.py starts it over if they changed, or if the
+# folder already holds a finished run (--restart-finished).
+FRESH = if [ -f $@ ]; then rm -f $@; rm -rf $(1); fi
+
+all: paper-replication families many-covariates many-covariates-t5 many-covariates-large-n summarize visualize
 
 install:
 	$(PY) -m pip install -r simulations/requirements.txt
 
 test:
-	$(SIM) $(PY) -m unittest discover -s tests -v
+	cd simulations && $(PY) -m unittest discover -s tests -v
 
+# Fast: the Monte Carlo tests are skipped (RUN_SLOW is cleared even if the shell sets it)
+test-package:
+	cd python_package && env -u RUN_SLOW $(PY) -m pytest
+
+test-package-slow:
+	cd python_package && RUN_SLOW=1 $(PY) -m pytest
+
+#Always run when called: a quick end-to-end check (4 datasets x 10 bootstraps of STUDY)
 smoke:
-	$(SIM) $(PY) run_study.py --study $(STUDY) --scale smoke --jobs $(JOBS) --out $(RESULTS)
-	$(SIM) $(PY) summarize.py $(RESULTS)/$(STUDY)_smoke
+	rm -rf simulations/results/*/$(STUDY)_smoke* simulations/results/$(STUDY)_smoke*
+	cd simulations && $(PY) run_study.py --study $(STUDY) --scale smoke --jobs $(JOBS) --out results
+	rm -f .summarize_complete .visualize_complete
 
-study-small:
-	@cd simulations && for s in $(STUDIES); do \
-		$(PY) run_study.py --study $$s --scale small --jobs $(JOBS) --out $(RESULTS) || exit 1; \
-		$(PY) summarize.py $(RESULTS)/$${s}_small || exit 1; \
+# ---- paper replication (Table 3) ----
+
+paper-replication: .paper_replication_complete
+
+.paper_replication_complete: $(SIMULATION)
+	$(call FRESH,simulations/results/paper_replication/paper_replication_r1000_b0)
+	$(RUN) --study paper_replication --scale r1000_b0
+	rm -f .summarize_complete .visualize_complete
+	touch .paper_replication_complete
+
+paper-replication-boot: .paper_replication_boot_complete
+
+.paper_replication_boot_complete: $(SIMULATION)
+	$(call FRESH,simulations/results/paper_replication/paper_replication_paper)
+	$(RUN) --study paper_replication --scale paper
+	rm -f .summarize_complete .visualize_complete
+	touch .paper_replication_boot_complete
+
+paper-replication-boot-small: .paper_replication_boot_small_complete
+
+.paper_replication_boot_small_complete: $(SIMULATION)
+	$(call FRESH,simulations/results/paper_replication/paper_replication_r100_b100)
+	$(RUN) --study paper_replication --scale r100_b100
+	rm -f .summarize_complete .visualize_complete
+	touch .paper_replication_boot_small_complete
+
+paper-replication-no-mi: .paper_replication_no_mi_complete
+
+.paper_replication_no_mi_complete: $(SIMULATION)
+	$(call FRESH,simulations/results/paper_replication/paper_replication_no_mi_r1000_b0)
+	$(RUN) --study paper_replication_no_mi --scale r1000_b0
+	rm -f .summarize_complete .visualize_complete
+	touch .paper_replication_no_mi_complete
+
+paper-replication-no-mi-boot: .paper_replication_no_mi_boot_complete
+
+.paper_replication_no_mi_boot_complete: $(SIMULATION)
+	$(call FRESH,simulations/results/paper_replication/paper_replication_no_mi_paper)
+	$(RUN) --study paper_replication_no_mi --scale paper
+	rm -f .summarize_complete .visualize_complete
+	touch .paper_replication_no_mi_boot_complete
+
+paper-replication-no-mi-boot-small: .paper_replication_no_mi_boot_small_complete
+
+.paper_replication_no_mi_boot_small_complete: $(SIMULATION)
+	$(call FRESH,simulations/results/paper_replication/paper_replication_no_mi_r100_b100)
+	$(RUN) --study paper_replication_no_mi --scale r100_b100
+	rm -f .summarize_complete .visualize_complete
+	touch .paper_replication_no_mi_boot_small_complete
+
+# ---- D1-D4 families ----
+
+families: .families_complete
+
+.families_complete: $(SIMULATION)
+	$(call FRESH,simulations/results/families/families_tmle_and_cv_r500_b0 simulations/results/families/families_positivity_r500_b0 simulations/results/families/families_missing_r500_b0 simulations/results/families/families_missing_shape_r500_b0 simulations/results/families/families_n_r500_b0)
+	$(RUN) --study families_tmle_and_cv --scale r500_b0
+	$(RUN) --study families_positivity --scale r500_b0
+	$(RUN) --study families_missing --scale r500_b0
+	$(RUN) --study families_n --scale r500_b0
+	$(RUN) --study families_missing_shape --scale r500_b0
+	rm -f .summarize_complete .visualize_complete
+	touch .families_complete
+
+families-boot: .families_boot_complete
+
+.families_boot_complete: $(SIMULATION)
+	$(call FRESH,simulations/results/families/families_r100_b100)
+	$(RUN) --study families --scale r100_b100
+	rm -f .summarize_complete .visualize_complete
+	touch .families_boot_complete
+
+families-cv-boot: .families_cv_boot_complete
+
+.families_cv_boot_complete: $(SIMULATION)
+	$(call FRESH,simulations/results/families/families_tmle_and_cv_r100_b100)
+	$(RUN) --study families_tmle_and_cv --scale r100_b100
+	rm -f .summarize_complete .visualize_complete
+	touch .families_cv_boot_complete
+
+families-cv-only-boot: .families_cv_only_boot_complete
+
+.families_cv_only_boot_complete: $(SIMULATION)
+	$(call FRESH,simulations/results/families/families_cv_only_r100_b100)
+	$(RUN) --study families_cv_only --scale r100_b100
+	rm -f .summarize_complete .visualize_complete
+	touch .families_cv_only_boot_complete
+
+# ---- ten covariates ----
+
+many-covariates: .many_covariates_complete
+
+.many_covariates_complete: $(SIMULATION)
+	$(call FRESH,simulations/results/many_covariates/many_covariates_r500_b0_n100)
+	$(RUN) --study many_covariates --scale r500_b0
+	rm -f .summarize_complete .visualize_complete
+	touch .many_covariates_complete
+
+many-covariates-t5: .many_covariates_t5_complete
+
+.many_covariates_t5_complete: $(SIMULATION)
+	$(call FRESH,simulations/results/many_covariates/many_covariates_t5_r500_b0)
+	$(RUN) --study many_covariates_t5 --scale r500_b0
+	rm -f .summarize_complete .visualize_complete
+	touch .many_covariates_t5_complete
+
+many-covariates-large-n: .many_covariates_large_n_complete
+
+.many_covariates_large_n_complete: $(SIMULATION)
+	$(call FRESH,simulations/results/many_covariates/many_covariates_large_n_r250_b0)
+	$(RUN) --study many_covariates_large_n --reps 250 --boot 0
+	rm -f .summarize_complete .visualize_complete
+	touch .many_covariates_large_n_complete
+
+# ---- tables, heatmaps and violin plots for every run folder ----
+
+summarize: .summarize_complete
+
+.summarize_complete: $(SUMMARIZE) $(wildcard simulations/dgp/*.py)
+	cd simulations && for f in $$(find results -name raw.csv); do \
+		$(PY) summarize.py $$(dirname $$f) || exit 1; \
 	done
+	touch .summarize_complete
 
-study:
-	@cd simulations && for s in $(STUDIES); do \
-		$(PY) run_study.py --study $$s --scale full --jobs $(JOBS) --out $(RESULTS) || exit 1; \
-		$(PY) summarize.py $(RESULTS)/$${s}_full || exit 1; \
-	done
+visualize: .visualize_complete
 
-summarize:
-	@cd simulations && for d in $(RESULTS)/*/; do \
-		if [ -f $$d/raw.csv ]; then $(PY) summarize.py $$d || exit 1; fi; \
-	done
+.visualize_complete: simulations/visualize.py $(SUMMARIZE) $(wildcard simulations/dgp/*.py)
+	cd simulations && $(PY) visualize.py
+	touch .visualize_complete
 
-profile:
-	$(SIM) $(PY) profile_methods.py --scenario III --n 2500 --repeats 20 --out $(RESULTS)/profile
+#Always run when called: TMLE with ML pi models (LEARNER) on STUDY, 100 datasets
+tmle-learner:
+	cd simulations && $(PY) run_study.py --study $(STUDY) --reps 100 --boot 0 --learner $(LEARNER) \
+		--methods TMLE --jobs $(JOBS) --out results
+	rm -f .summarize_complete .visualize_complete
 
-ml-small:
-	$(SIM) $(PY) run_study.py --study $(STUDY) --reps 100 --boot 0 --learner $(LEARNER) \
-		--crossfit $(CROSSFIT) --jobs $(JOBS) --out $(RESULTS)
-	$(SIM) $(PY) summarize.py $(RESULTS)/$(STUDY)_r100_b0_$(LEARNER)$(if $(filter-out 0,$(CROSSFIT)),_cf$(CROSSFIT),)
+# ---- the package vs the authors' R code (needs R) ----
 
-clean-results:
-	$(SIM) rm -rf $(RESULTS)/*_smoke
+compare-original: .compare_original_complete
+
+.compare_original_complete: $(SIMULATION) $(wildcard simulations/compare_to_original/*.R simulations/compare_to_original/*.py) $(shell find simulations/compare_to_original/original_R -name '*.R')
+	mkdir -p simulations/compare_to_original/data simulations/compare_to_original/results
+	cd simulations/compare_to_original && Rscript export_R.R data 1000
+	cd simulations/compare_to_original && Rscript export_R.R estimates 1000
+	cd simulations/compare_to_original && $(PY) run_package.py --reps 1000 --jobs $(JOBS)
+	cd simulations/compare_to_original && $(PY) compare.py
+	touch .compare_original_complete
+
+# ---- cleaning (clean and clean-smoke keep the study results; full_clean deletes them) ----
+
+clean:
+	rm -f .*_complete
+
+clean-smoke:
+	rm -rf simulations/results/*/*_smoke* simulations/results/*_smoke*
+
+# Deletes every run folder in simulations/results (raw.csv included, which git
+# does not keep), so the next make reruns everything from scratch.
+full_clean: clean
+	rm -rf simulations/results/*

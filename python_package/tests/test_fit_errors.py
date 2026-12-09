@@ -1,0 +1,78 @@
+"""Failed nuisance fits keep their exception and gain a note on what was being fitted."""
+
+from pathlib import Path
+import sys
+import unittest
+
+import numpy as np
+from scipy.special import expit
+from sklearn.base import BaseEstimator, ClassifierMixin
+from sklearn.linear_model import LogisticRegression
+
+SRC = Path(__file__).resolve().parents[1] / 'src'
+sys.path.insert(0, str(SRC))
+from missing_tmle import CVTMLEA, CVTMLEB, TMLEA, TMLEB  # noqa: E402
+
+
+class FailingClassifier(ClassifierMixin, BaseEstimator):
+    def fit(self, X, y):
+        raise ValueError('cannot fit')
+
+    def predict_proba(self, X):
+        raise NotImplementedError
+
+
+def simulate(n=600, seed=0):
+    rng = np.random.default_rng(seed)
+    L_O = rng.normal(size=(n, 2))
+    L_M = rng.normal(size=(n, 2))
+    A = rng.binomial(1, expit(0.3 * L_O[:, 0])).astype(float)
+    Y = rng.binomial(1, expit(-0.2 + 0.5 * A + 0.3 * L_M[:, 0])).astype(float)
+    L_M[rng.random(n) < 0.2, 0] = np.nan
+    L_M[rng.random(n) < 0.2, 1] = np.nan
+    A[rng.random(n) < 0.1] = np.nan
+    return Y, A, L_O, L_M
+
+
+def notes(error):
+    return '\n'.join(getattr(error, '__notes__', []))
+
+
+class FitErrorNoteTests(unittest.TestCase):
+    def test_error_type_and_message_are_kept(self):
+        with self.assertRaisesRegex(ValueError, 'cannot fit') as caught:
+            TMLEA(*simulate(), [0, 1], estimators={'pi_A': FailingClassifier()})
+        self.assertRegex(notes(caught.exception), r'While fitting pi_A on \d+ rows and 4 feature columns')
+        self.assertIn('class counts {0.0: ', notes(caught.exception))
+
+    def test_each_pi_model_is_named(self):
+        for key, name, method in [('pi_RA', 'pi_RA', TMLEA), ('pi_RL', 'pi_RL', TMLEA),
+                                  ('pi_RL', 'pi_RL stage 1', TMLEB)]:
+            with self.subTest(method=method.__name__, key=key):
+                with self.assertRaises(ValueError) as caught:
+                    method(*simulate(), [0, 1], estimators={key: FailingClassifier()})
+                self.assertIn(f'While fitting {name} on', notes(caught.exception))
+
+    def test_cross_fitting_names_the_fold_and_stage(self):
+        with self.assertRaises(ValueError) as caught:
+            CVTMLEA(*simulate(), [0, 1], folds=3, random_state=0,
+                    estimators={'pi_A': FailingClassifier()})
+        self.assertIn('In the training set for fold 0', notes(caught.exception))
+        with self.assertRaises(ValueError) as caught:
+            CVTMLEB(*simulate(), [0, 1], folds=3, random_state=0,
+                    estimators={'pi_RL': [LogisticRegression(), FailingClassifier()]})
+        self.assertIn('This pi_RL model is stage 2.', notes(caught.exception))
+        self.assertIn('fold 0', notes(caught.exception))
+
+    def test_backward_regression_failure_names_the_fold(self):
+        def failing(X, y):
+            raise RuntimeError('backward failed')
+        from missing_tmle import LOGISTIC_LINK_FUNCTION_SUITE
+        suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, estimate_eta_0=failing)
+        with self.assertRaisesRegex(RuntimeError, 'backward failed') as caught:
+            CVTMLEA(*simulate(), [0, 1], folds=3, random_state=0, link_function_suite=suite)
+        self.assertIn('stage 0 backward regression for target column 0', notes(caught.exception))
+
+
+if __name__ == '__main__':
+    unittest.main()

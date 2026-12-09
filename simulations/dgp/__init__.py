@@ -1,5 +1,4 @@
 from .common import ObservedData
-from .scenarios import SCENARIOS
-from .truth import TRUTH, true_mean_potential_outcome
+from .scenarios import PAPER_SCENARIOS, SCENARIOS
 
-__all__ = ['ObservedData', 'SCENARIOS', 'TRUTH', 'true_mean_potential_outcome']
+__all__ = ['ObservedData', 'PAPER_SCENARIOS', 'SCENARIOS']

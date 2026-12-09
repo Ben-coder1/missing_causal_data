@@ -1,7 +1,6 @@
 """Observation-model checks for step 1 of TMLE-B."""
 
 from pathlib import Path
-import runpy
 import sys
 import unittest
 
@@ -9,11 +8,11 @@ import numpy as np
 
 SRC = Path(__file__).resolve().parents[1] / 'src'
 sys.path.insert(0, str(SRC))
-from model_dictionaries import AlwaysObserved
+from missing_tmle.model_dictionaries import AlwaysObserved
 
-tmle_a = runpy.run_path(str(SRC / 'TMLE-A.py'))
-tmle_b = runpy.run_path(str(SRC / 'TMLE-B.py'))
-fit_pi_RL = tmle_b['fit_pi_RL']
+from missing_tmle import tmle_a  # noqa: E402
+from missing_tmle import tmle_b  # noqa: E402
+fit_pi_RL = tmle_b.fit_pi_RL
 
 
 class RecordingClassifier:
@@ -94,7 +93,7 @@ class TMLEBProbabilityTests(unittest.TestCase):
         L_O = rng.normal(size=200)
         L_M = rng.normal(size=200)
         L_M[::4] = np.nan
-        model_a = tmle_a['fit_pi_RL'](~np.isnan(L_M), L_O[:, None], 'logistic')
+        model_a = tmle_a.fit_pi_RL(~np.isnan(L_M), L_O[:, None], 'logistic')
         model_b, = fit_pi_RL(L_O, L_M)
         np.testing.assert_allclose(model_b.predict_proba(L_O[:, None]),
                                    model_a.predict_proba(L_O[:, None]))

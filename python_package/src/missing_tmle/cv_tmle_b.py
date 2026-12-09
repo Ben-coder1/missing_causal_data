@@ -1,0 +1,274 @@
+"""Cross-fitted TMLE-B (CV-TMLE version of Algorithm 2)."""
+
+import numpy as np
+from .probability_helpers import add_note, resolve_estimators
+from .link_function_suites import (
+    LOGISTIC_LINK_FUNCTION_SUITE, estimate_logistic_regression, resolve_regression,
+    estimate_epsilon_brent,
+)
+from .influence_functions import influence_cross_fitted, wald_inference
+from .cross_fitting import make_folds, default_strata, cross_fit_missing_data_tmle
+# TMLE-A's pi_RL fit takes any indicator and predictors, so it is reused
+# unchanged for each stage.
+from .tmle_a import fit_pi_RL as fit_one_pi_RL
+
+
+def columns_per_stage(lookback, q):
+    """Turn lookback into the stage layout m used by CVTMLEB.
+
+    Stage k predicts from the first m[k-1] L_M columns, with
+    m[k-1] = k - lookback[k-1] for k = 1, ..., q (lookback indexed from 0),
+    and m[q] = q.
+
+    Keyword arguments:
+    lookback -- one integer per L_M column, entry k (1-based) between 1 and k
+        and at most 1 more than the previous entry; None means all 1, TMLE-B's
+        full sequence.
+    q -- number of L_M columns.
+
+    Returns:
+    m -- list of q+1 nondecreasing column counts, e.g. [0, 1, 2, 2, 4] for
+        lookback [1, 1, 1, 2]. m[k-1] is the number of L_M columns used by the
+        stage k pi_RL model and the stage k-1 backward regression; m[q] = q
+        covers the outcome stage, which uses every column. Raises ValueError
+        for an invalid lookback.
+    """
+    if lookback is None:
+        return list(range(q + 1))
+    steps = [] if np.ndim(lookback) != 1 else list(lookback)
+    if np.ndim(lookback) != 1 or len(steps) != q or not all(
+            isinstance(step, (int, np.integer)) and not isinstance(step, bool) for step in steps):
+        raise ValueError(f'lookback must contain one integer per L_M column ({q}).')
+    m = [k - int(step) for k, step in enumerate(steps, start=1)] + [q]
+    if any(step < 1 for step in steps) or any(count < 0 for count in m):
+        raise ValueError('Entry k of lookback must lie between 1 and k.')
+    if any(later < earlier for earlier, later in zip(m, m[1:])):
+        raise ValueError('A later stage cannot use fewer L_M columns than an earlier stage: '
+                         'lookback may grow by at most 1 from one column to the next.')
+    return m
+
+
+def fit_pi_RL(L_O, L_M, C, m, estimator):
+    """Fit the q stage models P(C_k = 1 | C_(k-1) = 1, L_O, first m[k-1] columns of L_M).
+
+    With m = [0, 1, ..., q] these are exactly TMLE-B's pi_RL fits. CVTMLEB
+    calls this once per training set.
+
+    Keyword arguments:
+    L_O -- (n_train, p) fully observed confounders.
+    L_M -- (n_train, q) partially missing confounders in stage order.
+    C -- (n_train, q+1) boolean cumulative observation masks.
+    m -- list of q+1 column counts from columns_per_stage.
+    estimator -- one choice or a list of q choices, as in TMLE-B.
+
+    Returns:
+    models -- list of q fitted models; entry k-1 is stage k, fitted on rows
+        with C[:, k-1] and predicting C[:, k] from [L_O, L_M[:, :m[k-1]]]. It is
+        AlwaysObserved when C[:, k] is True on every row with C[:, k-1]; an
+        empty C[:, k-1] raises ValueError.
+    """
+    q = L_M.shape[1]
+    choices = estimator if isinstance(estimator, list) else [estimator] * q
+    if len(choices) != q:
+        raise ValueError(f'estimator must contain one choice per L_M column ({q}); got {len(choices)}.')
+    models = []
+    for k in range(1, q + 1):
+        rows = C[:, k - 1]
+        if not rows.any():
+            raise ValueError(f'No subjects have all confounders preceding stage {k} observed.')
+        try:
+            models.append(fit_one_pi_RL(
+                C[rows, k], np.column_stack((L_O[rows], L_M[rows, :m[k - 1]])), choices[k - 1]))
+        except Exception as error:
+            add_note(error, f'This pi_RL model is stage {k}.')
+            raise
+    return models
+
+
+def CVTMLEB(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
+            link_function_suite=None, tolerance=None, return_intermediates=False,
+            residual_tolerance=1e-8, return_inference=False, ci_level=0.95,
+            lookback=None, groups=None, probability_bound=None):
+    """Estimate E(Y^a) for each requested exposure with cross-fitted TMLE-B.
+
+    Inputs and options follow TMLEB, including a list-valued pi_RL estimator and
+    a list-valued estimate_eta_0. Each nuisance (pi_A, pi_RA, the q pi_RLk,
+    eta_1 and each backward regression) is fitted once per training set, K
+    times in all (observation models may be AlwaysObserved in a fold), and
+    enters targeting and inference through held-out predictions; training-row
+    predictions only build the next stage's pseudo-outcomes. Backward stage k-1
+    for fold v is fitted on fold v's training rows in C_k (train & C[:, k]), to
+    fold v's own targeted stage-k predictions. Step 3 and each backward
+    targeting step solve one pooled fluctuation per target over the eligible
+    rows of all folds; the estimate is the mean of the held-out T_0
+    predictions. The influence function and SE use each row's fold-specific
+    nuisances (influence_functions.influence_cross_fitted). With q = 1 this is
+    the same algorithm as CVTMLEA.
+
+    Keyword arguments:
+    Y -- (n,) outcome, fully observed and finite.
+    A -- (n,) exposure, np.nan where missing.
+    L_O -- (n, p) fully observed confounders; one confounder may be (n,).
+    L_M -- (n, q) partially missing confounders, np.nan where missing; the
+        column order is the stage order. One confounder may be (n,).
+    a -- (J,) distinct target exposure values, or a single value. Results
+        follow this order.
+    folds -- the number of folds K; an array of n fold labels; or a
+        scikit-learn splitter, whose test sets must cover every row exactly once
+        with each training set the rest of the rows. With an integer, folds are
+        stratified on observed A and on the cumulative observation pattern, using
+        random_state. A splitter such as StratifiedKFold(5, shuffle=True,
+        random_state=0) stratifies on the same strata; GroupKFold(5) with
+        groups keeps clusters together, though the standard errors still treat
+        rows as independent. Every training set needs complete cases with each
+        target in a (default 5).
+    random_state -- seed or numpy Generator for the stratified fold assignment,
+        used only when folds is an integer (default None).
+    estimators -- as in TMLEB; each fold fits its own copies (default None).
+    link_function_suite -- as in TMLEB (default None).
+    tolerance -- as in TMLEB (default None).
+    return_intermediates -- as in TMLEB (default False).
+    residual_tolerance -- as in TMLEB (default 1e-8).
+    return_inference -- as in TMLEB (default False).
+    ci_level -- as in TMLEB (default 0.95).
+    lookback -- one integer per L_M column; None means all 1, TMLE-B's full
+        sequence. Entry lookback[k-1] sets the stage k pi_RL model and the
+        stage k-1 backward regression to use the first k - lookback[k-1] L_M
+        columns: 1 uses columns 1, ..., k-1, 2 stops one column earlier, and so
+        on. For example, [1, 1, 1, 2] gives 0, 1, 2, 2 columns: columns 3 and 4
+        behave as one batch given columns 1 and 2. [1, 2, ..., q] treats all
+        columns as one batch. Entry k (1-based) must be in 1, ..., k and may
+        exceed the previous entry by at most 1. Each stage still has its own
+        pi_RL model and targeting step. The reduced models need
+        P(C_k = 1 | C_(k-1) = 1, all confounders) to depend only on L_O and the
+        columns kept; otherwise the estimate can be biased. TMLE-B's other
+        assumptions still apply (default None).
+    groups -- (n,) cluster labels passed to a splitter's split, as GroupKFold
+        needs; allowed only when folds is a splitter (default None).
+    probability_bound -- as in TMLEA (default None).
+
+    Returns:
+    estimates -- by default, a (J,) array in the order of a, the mean of the
+        held-out targeted T_0 predictions.
+    With return_inference=True, a dictionary with estimates, se, ci_lower,
+        ci_upper, ci_level, influence and a, as in TMLEB.
+    With return_intermediates=True, a dictionary with TMLEB's keys plus
+        folds: the (n,) fold labels;
+        columns_per_stage: list of q counts; entry k-1 is the number of L_M
+            columns used by the stage k pi_RL model and the stage k-1 backward
+            regression (m[:-1]).
+        The values that differ from TMLEB are
+        models: list of K per-fold dictionaries of fitted pi models;
+        eta_1: list of K per-fold outcome models;
+        eta_backward: dictionary from stage r = 0, ..., q-1 to a list of K
+            lists, each with one model per target;
+        T_initial, T_updated: dictionaries from stage r = 0, ..., q to (n, J)
+            held-out predictions, both filled on C_r and NaN elsewhere (unlike
+            TMLEB's initial predictions), so both stage 0 arrays are filled for
+            every subject;
+        epsilon_q and nu_backward (stages r = 0, ..., q-1): pooled
+            fluctuations.
+    """
+    Y = np.asarray(Y, dtype=float)
+    A = np.asarray(A, dtype=float)
+    L_O = np.asarray(L_O, dtype=float)
+    L_M = np.asarray(L_M, dtype=float)
+    estimator_choices, link_function_suite = resolve_estimators(
+        estimators, link_function_suite, probability_bound)
+    a = np.atleast_1d(np.asarray(a))
+    if L_O.ndim == 1:
+        L_O = L_O[:, None]
+    if L_M.ndim == 1:
+        L_M = L_M[:, None]
+
+    if Y.ndim != 1 or A.shape != Y.shape or len(Y) == 0:
+        raise ValueError('Y and A must be nonempty 1D arrays of equal length.')
+    if (L_O.ndim != 2 or L_M.ndim != 2
+            or len(L_O) != len(Y) or len(L_M) != len(Y)):
+        raise ValueError('L_O and L_M must have one row per subject.')
+    if not np.isfinite(Y).all() or not np.isfinite(L_O).all():
+        raise ValueError('Y and L_O must be fully observed and finite.')
+    if np.isinf(A).any() or np.isinf(L_M).any():
+        raise ValueError('Use np.nan for missing values, not infinity.')
+    if a.ndim != 1 or a.size == 0 or np.unique(a).size != a.size:
+        raise ValueError('a must be a nonempty 1D array of distinct targets.')
+
+    if link_function_suite is None:
+        link_function_suite = LOGISTIC_LINK_FUNCTION_SUITE.copy()
+    if not isinstance(link_function_suite, dict):
+        raise TypeError('link_function_suite must be a dictionary.')
+    link_function_suite = link_function_suite.copy()
+    link_function_suite.setdefault('estimate_epsilon', estimate_epsilon_brent)
+    link_function_suite['estimate_eta_1'] = resolve_regression(link_function_suite, 'estimate_eta_1')
+    q = L_M.shape[1]
+    backward_choices = link_function_suite.get('estimate_eta_0', link_function_suite.get('regression'))
+    if isinstance(backward_choices, list):
+        if len(backward_choices) != q:
+            raise ValueError(f'estimate_eta_0 must contain one choice per backward stage ({q}).')
+    else:
+        backward_choices = [backward_choices] * q
+    backward_regressions = [
+        resolve_regression({'estimate_eta_0': choice}, 'estimate_eta_0')
+        for choice in backward_choices
+    ]
+    link_function_suite['estimate_eta_0'] = backward_regressions
+    for name in ('g', 'g_inverse', 'estimate_epsilon'):
+        if not callable(link_function_suite.get(name)):
+            raise ValueError(f'link_function_suite must provide callable {name!r}.')
+    if (link_function_suite['estimate_eta_1'] is estimate_logistic_regression
+            and not np.isin(Y, [0, 1]).all()):
+        raise ValueError('The default logistic outcome estimator requires binary Y.')
+
+    C = np.column_stack((
+        np.ones(len(Y), dtype=bool),
+        np.logical_and.accumulate(~np.isnan(L_M), axis=1),
+    ))
+    if not np.isin(a, A[~np.isnan(A) & C[:, -1]]).all():
+        raise ValueError('Each requested target must occur among complete cases.')
+
+    m = columns_per_stage(lookback, q)
+
+    labels = make_folds(len(Y), folds, default_strata(A, C), random_state, groups)
+    fit = cross_fit_missing_data_tmle(
+        Y, A, L_O, L_M, a, C, m, labels,
+        lambda train: fit_pi_RL(L_O[train], L_M[train], C[train], m, estimator_choices['pi_RL']),
+        estimator_choices, link_function_suite, backward_regressions,
+        tolerance, residual_tolerance,
+    )
+
+    estimates = fit['estimates']
+    if not (return_intermediates or return_inference):
+        return estimates
+
+    inference = wald_inference(estimates, influence_cross_fitted(
+        Y, A, a, C, fit['T_updated'], fit['pi_A'], fit['pi_RA'],
+        fit['pi_RL_cumulative'], estimates,
+    ), ci_level)
+    if not return_intermediates:
+        return dict(inference, a=a.copy())
+
+    fold_models = fit['fold_models']
+    backward = range(q)
+    return {
+        **inference,
+        'estimates': estimates,
+        'targeting_diagnostics': {
+            'step_3': fit['diagnostics'][q],
+            'step_4': {r: fit['diagnostics'][r] for r in backward},
+        },
+        'a': a.copy(),
+        'folds': labels,
+        'columns_per_stage': m[:-1],
+        'models': [{key: f[key] for key in ('pi_A', 'pi_RA', 'pi_RL')} for f in fold_models],
+        'eta_1': [f['eta_1'] for f in fold_models],
+        'T_q_initial': fit['T_initial'][q],
+        'epsilon_q': fit['fluctuations'][q],
+        'T_q_updated': fit['T_updated'][q],
+        'eta_backward': {r: [f['eta_backward'][r] for f in fold_models] for r in backward},
+        'T_initial': fit['T_initial'],
+        'nu_backward': {r: fit['fluctuations'][r] for r in backward},
+        'T_updated': fit['T_updated'],
+        'T_0_initial': fit['T_initial'][0],
+        'T_0_updated': fit['T_updated'][0],
+        'link_function_suite': link_function_suite.copy(),
+    }
