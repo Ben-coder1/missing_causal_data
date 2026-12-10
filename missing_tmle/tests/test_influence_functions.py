@@ -147,17 +147,17 @@ class InfluenceFunctionTests(unittest.TestCase):
                                            atol=1e-8)
 
     def test_no_missing_data_gives_the_complete_data_influence(self):
-        """D = I(exposure=a) / pi_A (outcome - Q*) + Q* - psi when nothing is missing."""
+        """D = I(exposure=a) / exposure_probability (outcome - Q*) + Q* - psi when nothing is missing."""
         outcome, exposure, observed_confounders, missing_confounders = simulate(1500, 6,
                                                                                 missing=False)
         out = TMLEA(outcome, exposure, observed_confounders, missing_confounders, np.array([1]),
                     return_intermediates=True)
         confounders = np.column_stack((observed_confounders, missing_confounders))
         Q = out['T_1_updated'][:, 0]
-        pi_A = predict_class_probability(out['models']['pi_A'], confounders, 1)
-        expected = (exposure == 1) / pi_A * (outcome - Q) + Q - out['estimates'][0]
+        exposure_probability = predict_class_probability(out['models']['exposure'], confounders, 1)
+        expected = (exposure == 1) / exposure_probability * (outcome - Q) + Q - out['estimates'][0]
         # T_0 is a regression of Q on observed_confounders, so it differs from Q; the EIF terms
-        # (Q - T_0) and (T_0 - psi) telescope to Q - psi with pi_RL = 1.
+        # (Q - T_0) and (T_0 - psi) telescope to Q - psi with confounder_observed_probability = 1.
         np.testing.assert_allclose(out['influence'][:, 0], expected, atol=1e-8)
 
     def test_tmle_b_matches_a_hand_computed_influence(self):
@@ -169,9 +169,9 @@ class InfluenceFunctionTests(unittest.TestCase):
         n = len(outcome)
         C1 = ~np.isnan(missing_confounders[:, 0])
         C2 = C1 & ~np.isnan(missing_confounders[:, 1])
-        p1 = predict_class_probability(models['pi_RL'][0], observed_confounders, True)
+        p1 = predict_class_probability(models['confounder_observed'][0], observed_confounders, True)
         p2 = np.full(n, np.nan)
-        p2[C1] = predict_class_probability(models['pi_RL'][1],
+        p2[C1] = predict_class_probability(models['confounder_observed'][1],
                                            np.column_stack((observed_confounders[C1],
                                                             missing_confounders[C1, :1])), True)
         D = T[0] - out['estimates'][0]
@@ -179,9 +179,11 @@ class InfluenceFunctionTests(unittest.TestCase):
         D[C2] += (T[2][C2] - T[1][C2]) / (p1[C2] * p2[C2])
         treated = C2 & (exposure == 1)
         confounders = np.column_stack((observed_confounders, missing_confounders))
-        pi_A = predict_class_probability(models['pi_A'], confounders[treated], 1)
-        pi_RA = predict_class_probability(models['pi_RA'], confounders[treated], True)
-        D[treated] += (outcome[treated] - T[2][treated]) / (pi_A * pi_RA * p1[treated] * p2[treated])
+        exposure_probability = predict_class_probability(models['exposure'], confounders[treated],
+                                                         1)
+        exposure_observed_probability = predict_class_probability(models['exposure_observed'],
+                                                                  confounders[treated], True)
+        D[treated] += (outcome[treated] - T[2][treated]) / (exposure_probability * exposure_observed_probability * p1[treated] * p2[treated])
         np.testing.assert_allclose(out['influence'][:, 0], D, atol=1e-10)
 
     def test_contrast_uses_the_difference_of_influence_columns(self):
@@ -208,12 +210,15 @@ class InfluenceFunctionTests(unittest.TestCase):
         # all_confounders_observed = ids 1-6; complete cases complete_case = ids 1-5; targeting rows
         # (complete_case, exposure=1) = ids 1-4.
         suite = dict(LOGISTIC_LINK_FUNCTION_SUITE,
-                     # eta_1 sees X = [1, exposure, observed_confounders, missing_confounders]; the
+                     # outcome_model sees X =
+                     # [1, exposure, observed_confounders, missing_confounders]; the
                      # id is column 2.
-                     estimate_eta_1=LookUp({1: .5, 2: .5, 3: .5, 4: .5, 5: .25, 6: .1}, column=2),
-                     estimate_eta_0=Constant(.5))
-        estimators = {'pi_A': ConstantProbability(.5), 'pi_RA': ConstantProbability(.8),
-                      'pi_RL': ConstantProbability(.5)}
+                     estimate_outcome_model=LookUp({1: .5, 2: .5, 3: .5, 4: .5, 5: .25, 6: .1},
+                                                   column=2),
+                     estimate_backward_model=Constant(.5))
+        estimators = {'exposure': ConstantProbability(.5),
+                      'exposure_observed': ConstantProbability(.8),
+                      'confounder_observed': ConstantProbability(.5)}
         out = TMLEA(outcome, exposure, IDS, missing_confounders, [1], estimators=estimators,
                     link_function_suite=suite, return_intermediates=True)
 
@@ -248,16 +253,19 @@ class InfluenceFunctionTests(unittest.TestCase):
                                         [NAN, NAN]])
         # C_1 = ids 1-7, C_2 = ids 1-6; complete cases = ids 1-5; targeting rows = ids 1-4.
         suite = dict(LOGISTIC_LINK_FUNCTION_SUITE,
-                     # eta_1 sees X = [1, exposure, observed_confounders, L_M1, L_M2]; the id is
+                     # outcome_model sees X = [1, exposure, observed_confounders, L_M1, L_M2]; the
+                     # id is
                      # column 2.
-                     estimate_eta_1=LookUp({1: .5, 2: .5, 3: .5, 4: .5, 5: .25, 6: .1}, column=2),
+                     estimate_outcome_model=LookUp({1: .5, 2: .5, 3: .5, 4: .5, 5: .25, 6: .1},
+                                                   column=2),
                      # Stage 1 regression sees [1, observed_confounders]; stage 2 sees
                      # [1, observed_confounders, L_M1].
-                     estimate_eta_0=[Constant(.5),
+                     estimate_backward_model=[Constant(.5),
                                      LookUp({1: .75, 2: .75, 3: .5, 4: .5, 5: .75, 6: .5, 7: .25},
                                             column=1)])
-        estimators = {'pi_A': ConstantProbability(.5), 'pi_RA': ConstantProbability(.5),
-                      'pi_RL': [ConstantProbability(.8), ConstantProbability(.5)]}
+        estimators = {'exposure': ConstantProbability(.5),
+                      'exposure_observed': ConstantProbability(.5),
+                      'confounder_observed': [ConstantProbability(.8), ConstantProbability(.5)]}
         out = TMLEB(outcome, exposure, IDS, missing_confounders, [1], estimators=estimators,
                     link_function_suite=suite, return_intermediates=True)
 

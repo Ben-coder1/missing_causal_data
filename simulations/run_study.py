@@ -377,7 +377,7 @@ def main(argv=None, summarize=True):
     parser.add_argument('--boot', type=int)
     parser.add_argument('--jobs', type=int, default=os.cpu_count())
     parser.add_argument('--learner', choices=LEARNERS, default='spec',
-                        help="TMLE's pi models: 'spec' (the spec's own) or an ML learner; "
+                        help="TMLE's probability models: 'spec' (the spec's own) or an ML learner; "
                              "a study's 'learners' list takes precedence.")
     parser.add_argument('--methods', default=None,
                         help='comma-separated methods overriding the study list, e.g. TMLE,IPW.')

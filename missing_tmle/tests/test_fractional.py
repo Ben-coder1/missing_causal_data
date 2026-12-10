@@ -79,7 +79,8 @@ class FractionalClassifierRegressorTests(unittest.TestCase):
 
     def test_default_reproduces_tmle_estimates(self):
         data = missing_data()
-        suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, estimate_eta_0=FractionalClassifierRegressor())
+        suite = dict(LOGISTIC_LINK_FUNCTION_SUITE,
+                     estimate_backward_model=FractionalClassifierRegressor())
         for method in (TMLEA, TMLEB):
             with self.subTest(method=method.__name__):
                 np.testing.assert_allclose(method(*data, [0, 1], link_function_suite=suite),

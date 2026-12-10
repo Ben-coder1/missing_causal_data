@@ -15,7 +15,7 @@ STUDIES maps a study name (run_study.py --study) to a dict with keys:
                 FAMILY_SPECS ('main_effects', 'true_outcome') for D1-D4 and K10
     methods     names in methods.METHODS ('CC', 'MI', 'ICE', 'IPW', 'TMLE',
                 'CVTMLE'), optionally with a variant suffix ('TMLE-B')
-    learners    optional; TMLE/CVTMLE's pi models, each a built-in name
+    learners    optional; TMLE/CVTMLE's probability models, each a built-in name
                 (nuisance.learners.LEARNERS), a classifier object with fit and
                 predict_proba, or a (name, model) pair. Without it the
                 --learner option is used. Other methods always use the spec.
@@ -53,7 +53,7 @@ STUDIES = {
 STUDIES['paper_replication_no_mi'] = dict(STUDIES['paper_replication'], methods=['CC', 'ICE', 'IPW', 'TMLE'])
 
 # The D1-D4 families (dgp/families.py): TMLE only; logistic_main, spline logistic (main
-# effects, two-way and three-way interactions) pi models.
+# effects, two-way and three-way interactions) probability models.
 _FAMILY_CELLS = [f'{f}-{s}' for f in ('D1', 'D2', 'D3', 'D4') for s in ('I', 'IA', 'IB')]
 _FAMILY_STUDY = {'specs': ['main_effects', 'true_outcome'], 'methods': ['TMLE'],
                  'learners': ['logistic_main', 'spline', 'spline_int2', 'spline_int3']}
@@ -119,7 +119,7 @@ MI_IMPUTATIONS = 50
 MI_ITERATIONS = 5
 # CV-TMLE-A/B: number of cross-fitting folds.
 CV_FOLDS = 5
-# ML pi models (every learner but 'spec' and 'logistic_main'): predicted
+# ML probability models (every learner but 'spec' and 'logistic_main'): predicted
 # probabilities are bounded to [PROBABILITY_BOUND, 1 - PROBABILITY_BOUND].
 PROBABILITY_BOUND = 1e-3
 # The spline learners' defaults (nuisance/learners.py); a study's

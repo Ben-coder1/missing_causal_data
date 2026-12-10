@@ -4,7 +4,7 @@ import numpy as np
 
 
 def fit_eta_1(outcome, exposure, confounders, complete_case, link_function_suite):
-    """Fit the initial outcome model eta_1 on complete cases, with predictors
+    """Fit the initial outcome model on complete cases, with predictors
     [1, exposure, confounders].
 
     Keyword arguments:
@@ -14,20 +14,20 @@ def fit_eta_1(outcome, exposure, confounders, complete_case, link_function_suite
         [observed_confounders, missing_confounders], np.nan where missing.
     complete_case -- (n,) boolean complete-case mask: exposure observed and every confounder
         observed. Only these rows are used.
-    link_function_suite -- resolved link function suite; its estimate_eta_1
+    link_function_suite -- resolved link function suite; its estimate_outcome_model
         fitting function (X, y) is called.
 
     Returns:
-    eta_1 -- fitted model whose predict(X) gives
+    outcome_model -- fitted model whose predict(X) gives
         E(outcome | exposure, confounders, complete_case = 1) on the outcome-mean scale for X with
         columns [1, exposure, confounders].
     """
     X = np.column_stack((np.ones(complete_case.sum()), exposure[complete_case],
                          confounders[complete_case]))
-    return link_function_suite['estimate_eta_1'](X, outcome[complete_case])
+    return link_function_suite['estimate_outcome_model'](X, outcome[complete_case])
 
 
-def predict_T_1_initial(eta_1, confounders, all_confounders_observed, target_exposures):
+def predict_T_1_initial(outcome_model, confounders, all_confounders_observed, target_exposures):
     """Predict E(outcome | exposure = a_j, confounders, complete_case = 1) for each target wherever
     all confounders are observed.
 
@@ -36,7 +36,7 @@ def predict_T_1_initial(eta_1, confounders, all_confounders_observed, target_exp
     This is T_1_initial for TMLE-A and T_q_initial for TMLE-B.
 
     Keyword arguments:
-    eta_1 -- fitted outcome model from fit_eta_1.
+    outcome_model -- fitted outcome model from fit_eta_1.
     confounders -- (n, n_observed_confounders+n_missing_confounders) all confounders
         [observed_confounders, missing_confounders], np.nan where missing.
     all_confounders_observed -- (n,) boolean mask of the rows to predict on, normally the rows with
@@ -55,5 +55,5 @@ def predict_T_1_initial(eta_1, confounders, all_confounders_observed, target_exp
             np.full(all_confounders_observed.sum(), target_exposure),
             confounders[all_confounders_observed],
         ))
-        T_1_initial[all_confounders_observed, target_index] = eta_1.predict(X)
+        T_1_initial[all_confounders_observed, target_index] = outcome_model.predict(X)
     return T_1_initial

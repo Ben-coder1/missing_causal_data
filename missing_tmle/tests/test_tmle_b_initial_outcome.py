@@ -74,9 +74,9 @@ class InitialOutcomeTests(unittest.TestCase):
             return result
 
         suite = {
-            'regression': unused_shared_regression, 'estimate_eta_1': fit_outcome,
-            'estimate_eta_0': DummyRegressor(),
-            'g': lambda x: x, 'g_inverse': lambda x: x,
+            'regression': unused_shared_regression, 'estimate_outcome_model': fit_outcome,
+            'estimate_backward_model': DummyRegressor(),
+            'link': lambda x: x, 'inverse_link': lambda x: x,
         }
         with patch.dict(TMLEB.__globals__, {'predict_T_1_initial': capture_predictions}):
             TMLEB(outcome, exposure, observed_confounders, missing_confounders, [2, 0],
@@ -97,7 +97,7 @@ class InitialOutcomeTests(unittest.TestCase):
         np.testing.assert_allclose(predictions[0][observed_l, 0], .5)
         np.testing.assert_allclose(predictions[0][observed_l, 1], .1)
         self.assertTrue(np.isnan(predictions[0][~observed_l]).all())
-        self.assertIs(suite['estimate_eta_1'], fit_outcome)
+        self.assertIs(suite['estimate_outcome_model'], fit_outcome)
         self.assertIs(suite['regression'], unused_shared_regression)
 
     def test_default_outcome_regression_requires_binary_y(self):

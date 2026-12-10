@@ -28,7 +28,7 @@ def fit_classifier(template, X, y):
     Returns:
     the fitted copy; or, when every response is True/1 (e.g. nothing
     missing at a stage), the package's AlwaysObserved, which predicts
-    P(1) = 1 exactly and has classes_ [0, 1]. For pi_A that means every
+    P(1) = 1 exactly and has classes_ [0, 1]. For exposure_probability that means every
     fitted row is exposed, and P(exposure = 1) is set to 1.
     """
     y = np.asarray(y, dtype=bool)
@@ -48,7 +48,7 @@ def prob(model, X, value):
     Keyword arguments:
     model -- fitted classifier with classes_ and predict_proba.
     X -- (m, d) design.
-    value -- the class label: the exposure level a for pi_A, True for an
+    value -- the class label: the exposure level a for the exposure model, True for an
         observation model (fitted on boolean responses).
 
     Returns:
@@ -81,7 +81,7 @@ def masks(data):
 
 
 def outcome_X(exposure_values, observed_confounders, missing_confounders):
-    """Package layout for eta_1: (m, 1 + 1 + p + q) array
+    """Package layout for the outcome model: (m, 1 + 1 + p + q) array
     [1, exposure, observed_confounders, missing_confounders].
 
     exposure_values is (m,): the observed exposure when fitting, a constant array of the

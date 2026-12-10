@@ -9,8 +9,8 @@ import numpy as np
 class AlwaysObserved:
     """Stand-in observation model whose probability of being observed is exactly one.
 
-    Used for pi_RA or a pi_RL stage when every eligible row is observed, so no
-    regression is fitted. Its classes_ are [0, 1], so class True (== 1) is
+    Used for the exposure_observed model or a confounder_observed stage model when every eligible
+    row is observed, so no regression is fitted. Its classes_ are [0, 1], so class True (== 1) is
     found by predict_class_probability.
 
     Keyword arguments:
@@ -32,10 +32,10 @@ class AlwaysObserved:
         """
         return np.column_stack((np.zeros(len(X)), np.ones(len(X))))
 
-DEFAULT_PI_ESTIMATORS = {
-    'pi_A': 'multinomial_logistic',
-    'pi_RA': 'logistic',
-    'pi_RL': 'logistic',
+DEFAULT_PROBABILITY_ESTIMATORS = {
+    'exposure': 'multinomial_logistic',
+    'exposure_observed': 'logistic',
+    'confounder_observed': 'logistic',
 }
 
 # lbfgs uses multinomial logistic regression for more than two classes,

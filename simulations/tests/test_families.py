@@ -128,7 +128,9 @@ class FamilySpecTests(unittest.TestCase):
         d = SCENARIOS['D3-IB'](np.random.default_rng(1), 400)
         for specs_name in ('main_effects', 'true_outcome'):
             models = choose_models(specs_name, d.meta)
-            self.assertEqual(set(models), {'outcome', 'backward', 'pi_A', 'pi_RA', 'pi_RL'})
+            self.assertEqual(set(models),
+                             {'outcome', 'backward', 'exposure', 'exposure_observed',
+                              'confounder_observed'})
         design = choose_models('true_outcome', d.meta)['outcome'].design
         X = np.column_stack((np.ones(3), [1, 0, 1], [0, 1, 1], [1, 1, 0], [-1., .5, 2.]))
         Z = design(X)          # columns: 1, exposure, observed_confounders, L_M2, L_M1
@@ -182,11 +184,11 @@ class FamilySpecTests(unittest.TestCase):
         same = choose_models('correct', d.meta, 'spec', 'TMLE')
         self.assertEqual({k: type(v) for k, v in same.items()}, {k: type(v) for k, v in spec_models.items()})
         spline = choose_models('correct', d.meta, 'spline', 'TMLE', {'spline': {'n_knots': 6}})
-        self.assertEqual(spline['pi_A'].n_knots, 6)
+        self.assertEqual(spline['exposure'].n_knots, 6)
         self.assertEqual(spline['probability_bound'], 1e-3)          # ML learners are bounded
         self.assertNotIn('probability_bound', choose_models('correct', d.meta, 'logistic_main', 'TMLE'))
         self.assertNotIn('probability_bound', spec_models)
-        for key in ('outcome', 'backward'):          # only the pi models change
+        for key in ('outcome', 'backward'):          # only the probability models change
             self.assertEqual(type(spline[key].design), type(spec_models[key].design))
             self.assertEqual(vars(spline[key].design), vars(spec_models[key].design))
         for method in ('IPW', None):
@@ -203,9 +205,9 @@ class FamilySpecTests(unittest.TestCase):
         for learner, name in ((model, 'LogisticRegression'), (('lr_half', model), 'lr_half')):
             self.assertEqual(learner_name(learner), name)
             models = choose_models('correct', d.meta, learner, 'TMLE')
-            self.assertIsNot(models['pi_A'], model)            # a copy for each fit
-            self.assertEqual(models['pi_A'].C, .5)
-        seeded = choose_models('correct', d.meta, LogisticRegression(), 'TMLE')['pi_A']
+            self.assertIsNot(models['exposure'], model)            # a copy for each fit
+            self.assertEqual(models['exposure'].C, .5)
+        seeded = choose_models('correct', d.meta, LogisticRegression(), 'TMLE')['exposure']
         self.assertEqual(seeded.random_state, 0)                    # seeded when left unset
         with self.assertRaises(TypeError):
             choose_models('correct', d.meta, object(), 'TMLE')

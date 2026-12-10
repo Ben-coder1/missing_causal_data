@@ -46,11 +46,11 @@ def main():
     # A model object can replace any named estimator. These three fits use
     # independent clones even though we supply the same network template.
     estimators = {
-        'pi_A': probability_network,   # Multiclass exposure probabilities.
-        'pi_RA': probability_network,  # Binary exposure-observation probability.
-        'pi_RL': probability_network,  # Binary confounder-observation probability.
+        'exposure': probability_network,   # Multiclass exposure probabilities.
+        'exposure_observed': probability_network,  # Binary exposure-observation probability.
+        'confounder_observed': probability_network,  # Binary confounder-observation probability.
     }
-    # First run: ordinary logistic GLMs for eta_1 and eta_0.
+    # First run: ordinary logistic GLMs for the outcome and backward models.
     # Second run: one shared neural regression choice for both stages.
     logistic_suite = LOGISTIC_LINK_FUNCTION_SUITE.copy()
     neural_suite = LOGISTIC_LINK_FUNCTION_SUITE.copy()

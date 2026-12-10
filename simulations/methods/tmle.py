@@ -10,9 +10,9 @@ from .common import MethodNotAvailable
 
 
 def _estimators(models):
-    """The package's estimators dict: pi_A, pi_RA, pi_RL, eta_1 (outcome) and eta_0 (backward)."""
-    return dict({k: models[k] for k in ('pi_A', 'pi_RA', 'pi_RL')},
-                eta_1=models['outcome'], eta_0=models['backward'])
+    """The package's estimators dict: exposure, exposure_observed, confounder_observed, outcome and backward."""
+    return dict({k: models[k] for k in ('exposure', 'exposure_observed', 'confounder_observed')},
+                outcome=models['outcome'], backward=models['backward'])
 
 
 def _bound(models):
@@ -29,7 +29,7 @@ def complete_data_tmle(outcome, exposure, observed_confounders, missing_confound
     exposure -- (m,) exposure, no NaN.
     observed_confounders -- (m, p) always-observed confounders.
     missing_confounders -- (m, q) confounders, no NaN (complete cases or imputed).
-    models -- working models (uses outcome, backward, pi_A, probability_bound).
+    models -- working models (uses outcome, backward, exposure, probability_bound).
     target_exposure -- exposure level (default 1).
 
     Returns:
@@ -37,8 +37,8 @@ def complete_data_tmle(outcome, exposure, observed_confounders, missing_confound
     """
     return float(TMLEA(outcome, exposure, observed_confounders, missing_confounders,
                        target_exposure,
-                       estimators={'pi_A': models['pi_A'], 'eta_1': models['outcome'],
-                                   'eta_0': models['backward']},
+                       estimators={'exposure': models['exposure'], 'outcome': models['outcome'],
+                                   'backward': models['backward']},
                        probability_bound=_bound(models))[0])
 
 

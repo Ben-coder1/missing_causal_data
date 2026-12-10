@@ -10,7 +10,7 @@ from .common import backward_X, fit_regression, masks, outcome_X
 
 
 def _initial_outcome(data, models, complete_case, predict_rows, target_exposure):
-    """Fit eta_1 on complete cases complete_case and predict it at exposure = a.
+    """Fit the outcome model on complete cases and predict it at exposure = a.
 
     Keyword arguments:
     data -- dgp.ObservedData.
@@ -23,14 +23,14 @@ def _initial_outcome(data, models, complete_case, predict_rows, target_exposure)
     Returns:
     (n,) array: E(outcome | exposure = a, confounders) on predict_rows, NaN elsewhere.
     """
-    eta_1 = fit_regression(models['outcome'],
+    outcome_model = fit_regression(models['outcome'],
                            outcome_X(data.exposure[complete_case],
                                      data.observed_confounders[complete_case],
                                      data.missing_confounders[complete_case]),
                            data.outcome[complete_case])
     T = np.full(data.n, np.nan)
     rows = predict_rows
-    T[rows] = eta_1.predict(outcome_X(np.full(rows.sum(), target_exposure),
+    T[rows] = outcome_model.predict(outcome_X(np.full(rows.sum(), target_exposure),
                                       data.observed_confounders[rows],
                                       data.missing_confounders[rows]))
     return T
@@ -52,11 +52,11 @@ def ice(data, models, target_exposure=1, rng=None):
         each_confounder_observed = observed_through_stage[:, -1]
         T1 = _initial_outcome(data, models, complete_case, each_confounder_observed,
                               target_exposure)
-        eta_0 = fit_regression(models['backward'],
+        baseline_model = fit_regression(models['backward'],
                                backward_X(observed_confounders[each_confounder_observed],
                                           missing_confounders[each_confounder_observed, :0]),
                                T1[each_confounder_observed])
-        T0 = eta_0.predict(backward_X(observed_confounders, missing_confounders[:, :0]))
+        T0 = baseline_model.predict(backward_X(observed_confounders, missing_confounders[:, :0]))
         return {'estimate': float(T0.mean())}
 
     if ident == 'B':

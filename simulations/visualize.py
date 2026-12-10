@@ -62,8 +62,8 @@ SPEC_NAMES = {
     'correct': 'all working models correctly specified',
     'misspecified_outcome': 'outcome model misspecified, the others correct',
     'misspecified_exposure': 'exposure model misspecified, the others correct',
-    'main_effects': 'outcome model: main-effects logistic; pi models fitted by each learner',
-    'true_outcome': 'outcome model: the generating terms (correct); pi models fitted by each learner',
+    'main_effects': 'outcome model: main-effects logistic; probability models fitted by each learner',
+    'true_outcome': 'outcome model: the generating terms (correct); probability models fitted by each learner',
 }
 PAPER_SCENARIOS = {
     'I': 'exposure and missing_confounders missing together, MAR given observed_confounders',

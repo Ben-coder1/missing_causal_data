@@ -81,7 +81,7 @@ class SpecLayoutTests(unittest.TestCase):
         X = np.array([[1., 0., 1.], [0., 1., 1.]])  # [observed_confounders, L_M1, L_M2]
         for s, expected in (('I', 7), ('II', 2), ('III', 7)):
             d = SCENARIOS[s](np.random.default_rng(30), 200)
-            design = choose_models('misspecified_exposure', d.meta)['pi_RA'].design
+            design = choose_models('misspecified_exposure', d.meta)['exposure_observed'].design
             with self.subTest(scenario=s):
                 self.assertEqual(design(X).shape[1], expected)
 

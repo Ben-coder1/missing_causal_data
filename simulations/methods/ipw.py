@@ -3,6 +3,7 @@
 Each solves P_n{w (outcome - psi)} = 0, i.e. psi = sum(w outcome) / sum(w), with
     joint/A: w = I(exposure=a, complete_case=1) / {pi_A pi_RA pi_RL(observed_confounders)}  (G.2, G.4)
     B:       w = I(exposure=a, complete_case=1) / {pi_A pi_RA prod_k pi_RLk}               (G.6)
+with pi_A, pi_RA and pi_RL the exposure, exposure_observed and confounder_observed models.
 Probability models are fitted exactly where the package fits them.
 """
 
@@ -14,9 +15,9 @@ from .common import fit_classifier, masks, prob
 def ipw(data, models, target_exposure=1, rng=None):
     """IPW estimate (Hajek form): IPW-A for 'joint' and 'A', IPW-B for 'B'.
 
-    pi_A is fitted on complete cases, pi_RA on rows with all of missing_confounders observed,
-    and pi_RL on everyone (A) or stage by stage on rows with the earlier missing_confounders
-    columns observed (B).
+    exposure_model is fitted on complete cases, exposure_observed_model on rows with all of
+    missing_confounders observed, and confounder_observed_model on everyone (A) or stage by stage on
+    rows with the earlier missing_confounders columns observed (B).
 
     Keyword arguments: as methods.run_method; rng is unused.
 
@@ -31,20 +32,24 @@ def ipw(data, models, target_exposure=1, rng=None):
     treated = complete_case & (exposure == target_exposure)
     Lt = confounders[treated]
 
-    pi_A = fit_classifier(models['pi_A'], confounders[complete_case], exposure[complete_case])
-    pi_RA = fit_classifier(models['pi_RA'], confounders[all_confounders_observed],
+    exposure_model = fit_classifier(models['exposure'], confounders[complete_case],
+                                    exposure[complete_case])
+    exposure_observed_model = fit_classifier(models['exposure_observed'],
+                                             confounders[all_confounders_observed],
                            exposure_observed[all_confounders_observed])
-    denominator = prob(pi_A, Lt, target_exposure) * prob(pi_RA, Lt, True)
+    denominator = prob(exposure_model, Lt, target_exposure) * prob(exposure_observed_model, Lt,
+                                                                   True)
 
     if ident in ('joint', 'A'):
-        pi_RL = fit_classifier(models['pi_RL'], observed_confounders, all_confounders_observed)
-        denominator *= prob(pi_RL, observed_confounders[treated], True)
+        confounder_observed_model = fit_classifier(models['confounder_observed'],
+                                                   observed_confounders, all_confounders_observed)
+        denominator *= prob(confounder_observed_model, observed_confounders[treated], True)
         w = 1 / denominator
     elif ident == 'B':
         eligible = np.ones(data.n, bool)
         for stage in range(missing_confounders.shape[1]):
             X = np.column_stack((observed_confounders, missing_confounders[:, :stage]))
-            model = fit_classifier(models['pi_RL'], X[eligible],
+            model = fit_classifier(models['confounder_observed'], X[eligible],
                                    data.each_confounder_observed[eligible, stage])
             denominator *= prob(model, X[treated], True)
             eligible &= data.each_confounder_observed[:, stage]

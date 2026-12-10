@@ -1,16 +1,16 @@
 """Probability-estimator construction and fits shared by TMLE-A and TMLE-B."""
 
 import numpy as np
-from .model_dictionaries import AlwaysObserved, DEFAULT_PI_ESTIMATORS, ESTIMATORS, copy_estimator
+from .model_dictionaries import AlwaysObserved, DEFAULT_PROBABILITY_ESTIMATORS, ESTIMATORS, copy_estimator
 
-PI_KEYS = ('pi_A', 'pi_RA', 'pi_RL')
-REGRESSION_KEYS = ('eta_1', 'eta_0')
+PROBABILITY_MODEL_KEYS = ('exposure', 'exposure_observed', 'confounder_observed')
+REGRESSION_KEYS = {'outcome': 'estimate_outcome_model', 'backward': 'estimate_backward_model'}
 
 
 def make_estimator(choice):
     """Build the probability estimator to fit from a registered name or a model.
 
-    User objects are copied, so passing the same model for several pi models
+    User objects are copied, so passing the same model for several probability models
     is safe. Fitted models must expose classes_.
 
     Keyword arguments:
@@ -53,7 +53,7 @@ def add_note(error, note):
 
 
 def fit_probability_model(model, X, y, name):
-    """Fit a pi model, noting which model and what data it saw if fitting fails.
+    """Fit a probability model, noting which model and what data it saw if fitting fails.
 
     The estimator's own exception propagates unchanged, with (on Python 3.11
     and later) a note giving the
@@ -64,9 +64,9 @@ def fit_probability_model(model, X, y, name):
     Keyword arguments:
     model -- estimator with fit and predict_proba, from make_estimator.
     X -- (n_fit, d) predictors for the fitting rows.
-    y -- (n_fit,) class labels: exposure values for pi_A, or True/False
-        observation indicators for pi_RA and pi_RL.
-    name -- label used in the note, such as 'pi_A' or 'pi_RL stage 2'.
+    y -- (n_fit,) class labels: exposure values for the exposure model, or True/False
+        observation indicators for the exposure_observed and confounder_observed models.
+    name -- label used in the note, such as 'exposure model' or 'confounder_observed model stage 2'.
 
     Returns:
     model -- the same object, now fitted.
@@ -83,7 +83,7 @@ def fit_probability_model(model, X, y, name):
 
 
 def fit_pi_A(exposure, confounders, complete_case, estimator):
-    """Fit the exposure model pi_A, P(exposure = a | confounders, complete_case = 1), on complete
+    """Fit the exposure model, P(exposure = a | confounders, complete_case = 1), on complete
     cases.
 
     One model is fitted across the exposure classes present among complete
@@ -98,16 +98,16 @@ def fit_pi_A(exposure, confounders, complete_case, estimator):
     estimator -- registered name or model object with fit and predict_proba.
 
     Returns:
-    pi_A -- fitted model whose predict_proba columns follow its classes_,
+    exposure_model -- fitted model whose predict_proba columns follow its classes_,
         the exposure values in exposure[complete_case]; it predicts on rows with every confounder
         observed.
     """
     return fit_probability_model(make_estimator(estimator), confounders[complete_case],
-                                 exposure[complete_case], 'pi_A')
+                                 exposure[complete_case], 'exposure_model')
 
 
 def fit_pi_RA(exposure_observed, confounders, all_confounders_observed, estimator):
-    """Fit the exposure-observation model pi_RA,
+    """Fit the exposure-observation model exposure_observed_probability,
     P(exposure_observed = 1 | confounders, all_confounders_observed = 1).
 
     The model is fitted on subjects with every confounder observed. If there
@@ -123,14 +123,15 @@ def fit_pi_RA(exposure_observed, confounders, all_confounders_observed, estimato
     estimator -- registered name or model object with fit and predict_proba.
 
     Returns:
-    pi_RA -- model fitted to boolean observation labels (or AlwaysObserved),
+    exposure_observed_model -- model fitted to boolean observation labels (or AlwaysObserved),
         predicting from confounders; predict_class_probability finds class True by
         label.
     """
     if all_confounders_observed.any() and exposure_observed[all_confounders_observed].all():
         return AlwaysObserved()
     return fit_probability_model(make_estimator(estimator), confounders[all_confounders_observed],
-                                 exposure_observed[all_confounders_observed], 'pi_RA')
+                                 exposure_observed[all_confounders_observed],
+                                 'exposure_observed_model')
 
 
 def predict_class_probability(model, X, value):
@@ -140,7 +141,7 @@ def predict_class_probability(model, X, value):
     model -- fitted probability model exposing classes_ and predict_proba.
     X -- (n_rows, d) predictors laid out as when the model was fitted.
     value -- the class label whose probability is wanted, such as an exposure
-        value a_j for pi_A or True for an observation model.
+        value a_j for the exposure model or True for an observation model.
 
     Returns:
     probabilities -- (n_rows,) predicted probabilities of value. Raises
@@ -232,24 +233,24 @@ class BoundedClassifier:
 
 
 def resolve_estimators(estimators, link_function_suite, probability_bound=None):
-    """Split the user's estimators into pi model choices and the link function suite.
+    """Split the user's estimators into probability model choices and the link function suite.
 
-    The outcome and backward regressions may be given in estimators as eta_1
-    and eta_0, or as estimate_eta_1 and estimate_eta_0 in link_function_suite,
-    but not in both places. With probability_bound, every pi model choice is
-    wrapped in BoundedClassifier.
+    The outcome and backward regressions may be given in estimators as outcome and
+    backward, or as estimate_outcome_model and estimate_backward_model in
+    link_function_suite, but not in both places. With probability_bound, every probability model
+    choice is wrapped in BoundedClassifier.
 
     Keyword arguments:
-    estimators -- None or a dictionary with any of the keys pi_A, pi_RA,
-        pi_RL, eta_1 and eta_0.
+    estimators -- None or a dictionary with any of the keys exposure, exposure_observed,
+        confounder_observed, outcome and backward.
     link_function_suite -- None or a link function suite dictionary.
     probability_bound -- None, or a number with 0 < bound < 0.5 (default None).
 
     Returns:
-    pi_choices -- dictionary pi_A, pi_RA, pi_RL of names or models, with
-        defaults for omitted keys.
+    probability_choices -- dictionary exposure, exposure_observed, confounder_observed of
+        names or models, with defaults for omitted keys.
     link_function_suite -- a copy of the suite (LOGISTIC_LINK_FUNCTION_SUITE
-        when None), with estimate_eta_1 and estimate_eta_0 set from
+        when None), with estimate_outcome_model and estimate_backward_model set from
         estimators when given there.
     """
     from .link_function_suites import LOGISTIC_LINK_FUNCTION_SUITE
@@ -257,30 +258,30 @@ def resolve_estimators(estimators, link_function_suite, probability_bound=None):
         estimators = {}
     if not isinstance(estimators, dict):
         raise TypeError('estimators must be a dictionary.')
-    unknown = estimators.keys() - set(PI_KEYS) - set(REGRESSION_KEYS)
+    unknown = estimators.keys() - set(PROBABILITY_MODEL_KEYS) - set(REGRESSION_KEYS)
     if unknown:
-        raise ValueError(f'Unknown estimator keys {sorted(unknown)}; use pi_A, pi_RA, pi_RL, '
-                         'eta_1 or eta_0.')
+        raise ValueError(f'Unknown estimator keys {sorted(unknown)}; use exposure, exposure_observed, confounder_observed, '
+                         'outcome or backward.')
     if link_function_suite is None:
         link_function_suite = LOGISTIC_LINK_FUNCTION_SUITE
     if not isinstance(link_function_suite, dict):
         raise TypeError('link_function_suite must be a dictionary.')
     link_function_suite = link_function_suite.copy()
-    for key in REGRESSION_KEYS:
+    for key, suite_key in REGRESSION_KEYS.items():
         if key in estimators:
-            if f'estimate_{key}' in link_function_suite:
-                raise ValueError(f'Give {key} in estimators or estimate_{key} in '
+            if suite_key in link_function_suite:
+                raise ValueError(f'Give {key} in estimators or {suite_key} in '
                                  'link_function_suite, not both.')
-            link_function_suite[f'estimate_{key}'] = estimators[key]
-    pi_choices = DEFAULT_PI_ESTIMATORS.copy()
-    pi_choices.update({key: estimators[key] for key in PI_KEYS if key in estimators})
+            link_function_suite[suite_key] = estimators[key]
+    probability_choices = DEFAULT_PROBABILITY_ESTIMATORS.copy()
+    probability_choices.update({key: estimators[key] for key in PROBABILITY_MODEL_KEYS if key in estimators})
     if probability_bound is not None:
         if not (isinstance(probability_bound, (int, float, np.floating))
                 and 0 < probability_bound < .5):
             raise ValueError('probability_bound must be None or a number in (0, 0.5).')
-        pi_choices = {
+        probability_choices = {
             key: ([BoundedClassifier(c, float(probability_bound)) for c in choice]
                   if isinstance(choice, list) else BoundedClassifier(choice, float(probability_bound)))
-            for key, choice in pi_choices.items()
+            for key, choice in probability_choices.items()
         }
-    return pi_choices, link_function_suite
+    return probability_choices, link_function_suite

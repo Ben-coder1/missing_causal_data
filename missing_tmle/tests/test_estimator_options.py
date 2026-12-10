@@ -1,8 +1,8 @@
 """Tests of three conveniences shared by TMLEA, TMLEB, CVTMLEA and CVTMLEB:
 
-- eta_1 and eta_0 can be given in estimators instead of link_function_suite,
+- outcome_model and baseline_models can be given in estimators instead of link_function_suite,
 - a can be a single value,
-- probability_bound clips every pi model's probabilities.
+- probability_bound clips every probability model's probabilities.
 """
 
 import sys
@@ -76,22 +76,24 @@ class TestEstimatorOptions(unittest.TestCase):
     def test_regressions_in_estimators_match_the_suite(self):
         outcome = FractionalClassifierRegressor(LogisticRegression(C=.5))
         backward = FractionalClassifierRegressor(LogisticRegression(C=2.))
-        suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, estimate_eta_1=outcome, estimate_eta_0=backward)
+        suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, estimate_outcome_model=outcome,
+                     estimate_backward_model=backward)
         for name, fit in ESTIMATORS.items():
             with self.subTest(name):
                 via_suite = fit(*self.data, [1, 0], link_function_suite=suite)
                 via_estimators = fit(*self.data, [1, 0],
-                                     estimators={'eta_1': outcome, 'eta_0': backward})
+                                     estimators={'outcome': outcome, 'backward': backward})
                 np.testing.assert_allclose(via_estimators, via_suite, rtol=1e-12)
 
     def test_regression_given_twice_or_unknown_key_is_refused(self):
-        suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, estimate_eta_1='logistic')
+        suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, estimate_outcome_model='logistic')
         for name, fit in ESTIMATORS.items():
             with self.subTest(name):
                 with self.assertRaisesRegex(ValueError, 'not both'):
-                    fit(*self.data, [1], estimators={'eta_1': 'logistic'}, link_function_suite=suite)
+                    fit(*self.data, [1], estimators={'outcome': 'logistic'},
+                        link_function_suite=suite)
                 with self.assertRaisesRegex(ValueError, 'Unknown estimator keys'):
-                    fit(*self.data, [1], estimators={'outcome': 'logistic'})
+                    fit(*self.data, [1], estimators={'outcome_regression': 'logistic'})
 
     def test_single_target_value(self):
         for name, fit in ESTIMATORS.items():
@@ -104,20 +106,20 @@ class TestEstimatorOptions(unittest.TestCase):
                 np.testing.assert_array_equal(single['target_exposures'], [1])
 
     def test_probability_bound_clips_every_pi_model(self):
-        # Each pi model in turn predicts 0, which stops the fit; with
+        # Each probability model in turn predicts 0, which stops the fit; with
         # probability_bound it becomes exactly the model that predicts the
         # bound. The data have exposure and missing_confounders missing, so every model is fitted.
         bound = .05
         self.assertTrue(np.isnan(self.data[1]).any())
         self.assertTrue(np.isnan(self.data[3]).any())
-        for key in ('pi_A', 'pi_RA', 'pi_RL'):
+        for key in ('exposure', 'exposure_observed', 'confounder_observed'):
             for name, fit in ESTIMATORS.items():
                 with self.subTest(key=key, estimator=name):
                     with self.assertRaises(ValueError):
                         fit(*self.data, [1], estimators={key: ConstantProbability(0.)})
                     clipped = fit(*self.data, [1], estimators={key: ConstantProbability(0.)},
                                   probability_bound=bound, return_inference=True)
-                    # The bound also clips the other (default) pi models, so
+                    # The bound also clips the other (default) probability models, so
                     # the comparison run uses it too; it leaves .05 unchanged.
                     at_bound = fit(*self.data, [1], estimators={key: ConstantProbability(bound)},
                                    probability_bound=bound, return_inference=True)
@@ -130,7 +132,8 @@ class TestEstimatorOptions(unittest.TestCase):
             for name, fit in ESTIMATORS.items():
                 with self.subTest(p=p, estimator=name):
                     with self.assertRaisesRegex(ValueError, 'probabilit'):
-                        fit(*self.data, [1], estimators={'pi_RL': ConstantProbability(p)},
+                        fit(*self.data, [1],
+                            estimators={'confounder_observed': ConstantProbability(p)},
                             probability_bound=.05)
 
     def test_bounded_classifier_renormalizes_more_than_two_classes(self):

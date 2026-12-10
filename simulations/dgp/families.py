@@ -1,6 +1,6 @@
 """Data-generating families D1-D4 and the stress dials.
 
-Four families cross {linear, nonlinear} pi models with {linear, nonlinear}
+Four families cross {linear, nonlinear} probability models with {linear, nonlinear}
 outcome, on one set of covariates with a continuous confounder:
 
     family   generating predictors    outcome
@@ -50,7 +50,7 @@ Missingness shape (IA and IB): D1 with nonlinear missingness ('D1-IA-nlmiss',
 'D2-IB-linmiss'), so exposure and missingness shapes can be crossed.
 
 "Linear" describes the generating logits given L and the U's. In IA and IB
-the pi models the methods fit average over U4-U6 (and selection), so they
+the probability models the methods fit average over U4-U6 (and selection), so they
 are not exactly linear in L even in D1 and D3.
 
 Names: 'D2-I', 'D2-IA', 'D2-IB'; dials 'D2-I-pos2', 'D2-I-pos3',

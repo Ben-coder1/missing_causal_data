@@ -2,12 +2,12 @@
 
 Each method is f(data, models, a=1, rng=None) -> dict with 'estimate' (and
 optionally 'if_se'), where data is a dgp.ObservedData, models the dict from
-nuisance.choose_models (keys outcome, backward, pi_A, pi_RA, pi_RL, and
-optionally probability_bound), a the exposure level, and rng a numpy
-Generator for methods that draw random numbers (MI, CVTMLE's folds). A bare name ('ICE') uses the variant matching the
-scenario's identifying assumption; a suffixed name ('ICE-A', 'TMLE-B')
-forces that variant. Add a method by adding it to
-METHODS.
+nuisance.choose_models (keys outcome, backward, exposure, exposure_observed,
+confounder_observed, and optionally probability_bound), a the exposure level,
+and rng a numpy Generator for methods that draw random numbers (MI, CVTMLE's
+folds). A bare name ('ICE') uses the variant matching the scenario's
+identifying assumption; a suffixed name ('ICE-A', 'TMLE-B') forces that
+variant. Add a method by adding it to METHODS.
 """
 
 from dataclasses import replace

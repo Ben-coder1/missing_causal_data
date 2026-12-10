@@ -54,8 +54,9 @@ class BackwardStepTests(unittest.TestCase):
         outcome, exposure, observed_confounders, missing_confounders = self.make_data(3)
         observed_through_stage = np.column_stack((np.ones(len(outcome), dtype=bool),
                                np.logical_and.accumulate(~np.isnan(missing_confounders), axis=1)))
-        pi_RL = tmle_b.fit_pi_RL(observed_confounders, missing_confounders)
-        fit_regression = resolve_regression({'regression': 'logistic'}, 'estimate_eta_0')
+        confounder_observed_probability = tmle_b.fit_pi_RL(observed_confounders,
+                                                           missing_confounders)
+        fit_regression = resolve_regression({'regression': 'logistic'}, 'estimate_backward_model')
         for stage in (2, 1):
             with self.subTest(stage=stage):
                 selected = observed_through_stage[:, stage]
@@ -67,7 +68,7 @@ class BackwardStepTests(unittest.TestCase):
                     fit_regression,
                 )
                 # Only the first k observation models should be evaluated.
-                models = {'pi_RL': pi_RL[:stage] + [ForbiddenProbability()] * (3-stage)}
+                models = {'confounder_observed': confounder_observed_probability[:stage] + [ForbiddenProbability()] * (3-stage)}
                 nu, updated, diagnostics = tmle_b.target_T_k_minus_1(
                     T_k, initial, eta, observed_confounders, missing_confounders,
                     observed_through_stage, stage, models,
@@ -77,7 +78,7 @@ class BackwardStepTests(unittest.TestCase):
                 for earlier_stage in range(stage):
                     X = np.column_stack((observed_confounders[selected],
                                          missing_confounders[selected, :earlier_stage]))
-                    denominator *= pi_RL[earlier_stage].predict_proba(X)[:, 1]
+                    denominator *= confounder_observed_probability[earlier_stage].predict_proba(X)[:, 1]
                 weights = 1 / denominator
                 self.assertTrue(np.isnan(initial[~selected]).all())
                 self.assertTrue(np.isfinite(updated[observed_through_stage[:, stage-1]]).all())
@@ -104,7 +105,7 @@ class BackwardStepTests(unittest.TestCase):
 
         choices = [stage_zero, 'logistic', fit_stage_two]
         suite = dict(LOGISTIC_LINK_FUNCTION_SUITE,
-                     estimate_eta_1=initial_model, estimate_eta_0=choices)
+                     estimate_outcome_model=initial_model, estimate_backward_model=choices)
         events = []
         updated = {}
         fitted = {}
@@ -150,7 +151,7 @@ class BackwardStepTests(unittest.TestCase):
         self.assertEqual(len({id(model) for stage in fitted.values() for model in stage}), 6)
         self.assertFalse(hasattr(initial_model, 'y_'))
         self.assertFalse(hasattr(stage_zero, 'y_'))
-        self.assertIs(suite['estimate_eta_0'], choices)
+        self.assertIs(suite['estimate_backward_model'], choices)
 
     def test_one_confounder_matches_complete_tmle_a_predictions(self):
         outcome, exposure, observed_confounders, missing_confounders = self.make_data(1)
@@ -177,7 +178,7 @@ class BackwardStepTests(unittest.TestCase):
         self.assertTrue(np.isfinite(result['T_0_updated']).all())
         self.assertEqual(set(result['T_updated']), {0, 1, 2, 3})
         self.assertEqual(set(result['T_initial']), {0, 1, 2, 3})
-        self.assertEqual(set(result['eta_backward']), {0, 1, 2})
+        self.assertEqual(set(result['backward_models']), {0, 1, 2})
         self.assertEqual(set(result['nu_backward']), {0, 1, 2})
         self.assertEqual(set(result['targeting_diagnostics']['step_4']), {0, 1, 2})
         self.assertFalse(np.shares_memory(result['target_exposures'], targets))
@@ -188,17 +189,17 @@ class BackwardStepTests(unittest.TestCase):
             self.assertTrue(np.isnan(result['T_initial'][r][~initial_rows]).all())
             self.assertTrue(np.isfinite(result['T_updated'][r][updated_rows]).all())
             self.assertTrue(np.isnan(result['T_updated'][r][~updated_rows]).all())
-            self.assertEqual(len(result['link_function_suite']['estimate_eta_0']), 3)
+            self.assertEqual(len(result['link_function_suite']['estimate_backward_model']), 3)
             self.assertTrue(all(d['converged'] for d in result['targeting_diagnostics']['step_4'][r]))
 
     def test_no_partially_observed_confounders_skips_backward_stages(self):
         outcome, exposure, observed_confounders, missing_confounders = self.make_data(0)
         result = TMLEB(outcome, exposure, observed_confounders, missing_confounders, [2, 0],
                        return_intermediates=True)
-        self.assertEqual(result['eta_backward'], {})
+        self.assertEqual(result['backward_models'], {})
         self.assertEqual(result['nu_backward'], {})
         self.assertEqual(result['targeting_diagnostics']['step_4'], {})
-        self.assertEqual(result['models']['pi_RL'], [])
+        self.assertEqual(result['models']['confounder_observed'], [])
         np.testing.assert_allclose(result['estimates'], result['T_q_updated'].mean(axis=0))
 
     def test_shared_estimator_and_incorrect_backward_list_length(self):
@@ -211,7 +212,8 @@ class BackwardStepTests(unittest.TestCase):
         self.assertFalse(hasattr(shared, 'y_'))
         for length in (0, 1, 3):
             with self.subTest(length=length):
-                bad_suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, estimate_eta_0=['logistic'] * length)
+                bad_suite = dict(LOGISTIC_LINK_FUNCTION_SUITE,
+                                 estimate_backward_model=['logistic'] * length)
                 with self.assertRaisesRegex(ValueError, 'one choice per backward stage'):
                     TMLEB(outcome, exposure, observed_confounders, missing_confounders, [2, 0],
                           link_function_suite=bad_suite)

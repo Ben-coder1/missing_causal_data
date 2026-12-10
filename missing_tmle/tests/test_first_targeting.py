@@ -34,16 +34,17 @@ class FirstTargetingTests(unittest.TestCase):
         outcome_regression = DummyRegressor()
         suite = link_function_suites.LOGISTIC_LINK_FUNCTION_SUITE.copy()
         suite['regression'] = outcome_regression
-        choices = {'pi_A': classifier, 'pi_RA': classifier, 'pi_RL': 'logistic'}
+        choices = {'exposure': classifier, 'exposure_observed': classifier,
+                   'confounder_observed': 'logistic'}
         result = tmle.TMLEA(outcome, exposure, observed_confounders, missing_confounders, [2, 0],
                             estimators=choices,
                                link_function_suite=suite, return_intermediates=True)
         self.assertTrue(np.isfinite(result['estimates']).all())
         self.assertFalse(hasattr(classifier, 'classes_'))
         self.assertFalse(hasattr(outcome_regression, 'constant_'))
-        self.assertIsNot(result['models']['pi_A'], result['models']['pi_RA'])
-        self.assertIsNot(result['eta_1'], result['eta_0'][0])
-        self.assertIsNot(result['eta_0'][0], result['eta_0'][1])
+        self.assertIsNot(result['models']['exposure'], result['models']['exposure_observed'])
+        self.assertIsNot(result['outcome_model'], result['baseline_models'][0])
+        self.assertIsNot(result['baseline_models'][0], result['baseline_models'][1])
 
     def test_inverse_link_boundary_warnings(self):
         warn = link_function_suites.warn_inverse_link_boundaries
@@ -75,11 +76,11 @@ class FirstTargetingTests(unittest.TestCase):
                                     [2, 0], return_intermediates=True)
                 self.assertTrue(np.isfinite(result['estimates']).all())
                 if not missing_a:
-                    p = tmle.predict_class_probability(result['models']['pi_RA'],
+                    p = tmle.predict_class_probability(result['models']['exposure_observed'],
                                                          np.zeros((3, 2)), True)
                     np.testing.assert_array_equal(p, np.ones(3))
                 if not missing_l:
-                    p = tmle.predict_class_probability(result['models']['pi_RL'],
+                    p = tmle.predict_class_probability(result['models']['confounder_observed'],
                                                        observed_confounders, True)
                     np.testing.assert_array_equal(p, np.ones(n))
                 for stage in ('step_3', 'step_5'):
@@ -118,7 +119,7 @@ class FirstTargetingTests(unittest.TestCase):
         result = tmle.TMLEA(outcome, exposure, observed_confounders, missing_confounders, targets,
                             link_function_suite=suite,
                                return_intermediates=True)
-        self.assertEqual(shared.call_count, 3)  # One pooled eta_1, two eta_0.
+        self.assertEqual(shared.call_count, 3)  # One pooled outcome_model, two baseline_models.
         np.testing.assert_array_equal(shared.call_args_list[0].args[1], outcome[complete_case])
         X = np.column_stack((np.ones(all_confounders_observed.sum()),
                              observed_confounders[all_confounders_observed]))
@@ -132,11 +133,11 @@ class FirstTargetingTests(unittest.TestCase):
             np.testing.assert_allclose(result['T_0_initial'][all_confounders_observed, target_index],
                                        reference.predict(X))
         self.assertTrue(np.isnan(result['T_0_initial'][~all_confounders_observed]).all())
-        self.assertNotIn('estimate_eta_0', suite)
+        self.assertNotIn('estimate_backward_model', suite)
 
         shared.reset_mock()
         override = unittest.mock.Mock(wraps=link_function_suites.estimate_logistic_regression)
-        suite['estimate_eta_0'] = override
+        suite['estimate_backward_model'] = override
         tmle.TMLEA(outcome, exposure, observed_confounders, missing_confounders, targets,
                    link_function_suite=suite)
         self.assertEqual(shared.call_count, 1)
@@ -238,9 +239,9 @@ class FirstTargetingTests(unittest.TestCase):
             models = result['models']
             predict = tmle.predict_class_probability
             weights = 1 / (
-                predict(models['pi_A'], confounders[selected], target_exposure)
-                * predict(models['pi_RA'], confounders[selected], True)
-                * predict(models['pi_RL'], observed_confounders[selected], True)
+                predict(models['exposure'], confounders[selected], target_exposure)
+                * predict(models['exposure_observed'], confounders[selected], True)
+                * predict(models['confounder_observed'], observed_confounders[selected], True)
             )
             residual = np.average(outcome[selected] - updated[selected, target_index],
                                   weights=weights)
@@ -255,7 +256,7 @@ class FirstTargetingTests(unittest.TestCase):
         updated_0 = result['T_0_updated']
         self.assertEqual(updated_0.shape, (n, 3))
         self.assertTrue(np.isfinite(updated_0).all())
-        weights_0 = 1 / predict(result['models']['pi_RL'],
+        weights_0 = 1 / predict(result['models']['confounder_observed'],
                                 observed_confounders[all_confounders_observed], True)
         X_all = np.column_stack((np.ones(n), observed_confounders))
         for target_index in range(len(targets)):
@@ -268,7 +269,7 @@ class FirstTargetingTests(unittest.TestCase):
                                offset=offset, freq_weights=weights_0,
                                family=sm.families.Binomial()).fit()
             self.assertAlmostEqual(result['epsilon_0'][target_index], reference.params[0], places=7)
-            expected = expit(logit(result['eta_0'][target_index].predict(X_all))
+            expected = expit(logit(result['baseline_models'][target_index].predict(X_all))
                              + reference.params[0])
             np.testing.assert_allclose(updated_0[:, target_index], expected, atol=1e-8)
 
@@ -314,7 +315,7 @@ class FirstTargetingTests(unittest.TestCase):
 
         result = tmle.TMLEA(outcome, exposure, observed_confounders, missing_confounders, [0, 1],
                             return_intermediates=True)
-        fitted = result['models']['pi_RL']
+        fitted = result['models']['confounder_observed']
         reference = LogisticRegression(C=np.inf, solver='lbfgs',
                                        max_iter=2000).fit(observed_confounders,
                                                           all_confounders_observed)

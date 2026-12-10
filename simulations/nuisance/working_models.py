@@ -4,20 +4,23 @@ The package fits models on the columns it is given, without interactions,
 so each specification is a model object that builds its own design matrix
 from the package's column layout:
 
-    outcome (eta_1):      [1, exposure, observed_confounders, missing_confounders...]
-                          -> regression object
-    backward (eta_0 ...): [1, observed_confounders, missing_confounders[:k-1]]
-                          -> regression object
-    pi_A, pi_RA:          [observed_confounders, missing_confounders...]  -> classifier object
-    pi_RL (stage k):      [observed_confounders, missing_confounders[:k-1]]  -> classifier object
+    outcome:                    [1, exposure, observed_confounders, missing_confounders...]
+                                -> regression object
+    backward:                   [1, observed_confounders, missing_confounders[:k-1]]
+                                -> regression object
+    exposure, exposure_observed: [observed_confounders, missing_confounders...]
+                                -> classifier object
+    confounder_observed (stage k): [observed_confounders, missing_confounders[:k-1]]
+                                -> classifier object
 
 Specifications (the specs_name argument):
-    'correct'                 outcome = data-generating model; pi models
+    'correct'                 outcome = data-generating model; probability models
                               saturated ("cannot be misspecified").
     'misspecified_outcome'    logit T1 = k0 + k1 exposure + k2 observed_confounders + k3 L_M1 L_M2.
-    'misspecified_exposure'   logit pi_A = a0 + a1 observed_confounders + a2 L_M2; in Scenario II
-                              also logit pi_RA = b0 + b1 L_O + b2 L_M2, as in the
-                              authors' MNAR2_simulation_study/misspecify scripts.
+    'misspecified_exposure'   logit exposure_probability = a0 + a1 observed_confounders + a2 L_M2;
+    in Scenario II
+                              also logit exposure_observed_probability = b0 + b1 L_O + b2 L_M2, as
+                              in the authors' MNAR2_simulation_study/misspecify scripts.
 Backward regressions are always saturated in their (binary) predictors.
 ICE, IPW, CC and MI reuse the same objects so all methods share one spec.
 """
@@ -176,10 +179,11 @@ class DesignGLMRegressor:
 def choose_models(specs_name, meta, learner='spec', method=None, learner_params=None):
     """Every working model one method fits, for one scenario, spec and learner.
 
-    The spec gives the outcome, backward and pi models: the D1-D4 models
+    The spec gives the outcome, backward and probability models: the D1-D4 models
     for a D1-D4 family or a ten-covariate scenario, the paper's models for
-    everything else. A learner other than 'spec' then replaces the three pi
-    models (pi_A, pi_RA, pi_RL); only TMLE and CVTMLE take a learner, so with another method it must be
+    everything else. A learner other than 'spec' then replaces the three
+    probability models (exposure, exposure_observed, confounder_observed);
+    only TMLE and CVTMLE take a learner, so with another method it must be
     'spec', and method is required whenever learner is not 'spec'.
 
     Keyword arguments:
@@ -198,7 +202,7 @@ def choose_models(specs_name, meta, learner='spec', method=None, learner_params=
         this learner is used (default None).
 
     Returns:
-    dict with keys outcome, backward, pi_A, pi_RA, pi_RL, plus
+    dict with keys outcome, backward, exposure, exposure_observed, confounder_observed, plus
     probability_bound for ML learners. Objects are unfitted templates; the
     package and the methods copy them per fit.
     """
@@ -225,15 +229,16 @@ def build_paper_models(specs_name, meta):
     Keyword arguments:
     specs_name -- one of PAPER_SPECS; others raise ValueError.
     meta -- the scenario's meta: needs 'lm1_col' and 'lm2_col'; 'scenario'
-        == 'II' also misspecifies pi_RA under 'misspecified_exposure'.
+        == 'II' also misspecifies exposure_observed_probability under 'misspecified_exposure'.
 
     Returns:
-    dict with keys outcome, backward, pi_A, pi_RA, pi_RL (unfitted).
+    dict with keys outcome, backward, exposure, exposure_observed, confounder_observed (unfitted).
     """
     if specs_name not in PAPER_SPECS:
         raise ValueError(f'Unknown spec {specs_name!r}; choose from {PAPER_SPECS}.')
     lm1, lm2 = meta['lm1_col'], meta['lm2_col']
-    # eta_1 columns: 0 intercept, 1 exposure, 2 observed_confounders, 3 + j for missing_confounders
+    # Outcome model columns: 0 intercept, 1 exposure, 2 observed_confounders, 3 + j for
+    # missing_confounders
     # column j.
     o_lm1, o_lm2, o_lo = 3 + lm1, 3 + lm2, 2
     if specs_name == 'misspecified_outcome':
@@ -241,12 +246,13 @@ def build_paper_models(specs_name, meta):
     else:
         outcome = Columns([0, 1, 2, 3, 4], products=[(o_lm1, o_lm2), (o_lm1, o_lo)])
     if specs_name == 'misspecified_exposure':
-        # pi_A columns: 0 observed_confounders, 1 + j for missing_confounders column j.
+        # Exposure model columns: 0 observed_confounders, 1 + j for missing_confounders column j.
         exposure = Columns([0, 1 + lm2])
     else:
         exposure = Saturated()
     if specs_name == 'misspecified_exposure' and meta.get('scenario') == 'II':
-        # pi_RA columns: 0 observed_confounders, 1 + j for missing_confounders column j
+        # Exposure-observed model columns: 0 observed_confounders, 1 + j for missing_confounders
+        # column j
         # (RA ~ LO + LM2).
         exposure_observed = Columns([0, 1 + lm2])
     else:
@@ -254,9 +260,9 @@ def build_paper_models(specs_name, meta):
     return {
         'outcome': DesignGLMRegressor(outcome),
         'backward': DesignGLMRegressor(Saturated(intercept_col=0)),
-        'pi_A': DesignLogisticClassifier(exposure),
-        'pi_RA': DesignLogisticClassifier(exposure_observed),
-        'pi_RL': DesignLogisticClassifier(Saturated()),
+        'exposure': DesignLogisticClassifier(exposure),
+        'exposure_observed': DesignLogisticClassifier(exposure_observed),
+        'confounder_observed': DesignLogisticClassifier(Saturated()),
     }
 
 
@@ -339,8 +345,9 @@ def build_family_models(specs_name, meta):
     ten-covariate scenarios (dgp/many_covariates.py).
 
     main_effects   what a practitioner would fit: every GLM on main effects
-                   (outcome on [1, exposure, observed_confounders, missing_confounders]; pi_A, pi_RA
-                   and pi_RL on their inputs).
+                   (outcome on [1, exposure, observed_confounders, missing_confounders];
+                   exposure_probability, exposure_observed_probability and
+                   confounder_observed_probability on their inputs).
     true_outcome   as main_effects, but the outcome uses the generating terms,
                    which is exactly correct in every structure (each R is
                    independent of outcome given exposure and confounders).
@@ -356,7 +363,7 @@ def build_family_models(specs_name, meta):
         'many_covariates' (the shape).
 
     Returns:
-    dict with keys outcome, backward, pi_A, pi_RA, pi_RL (unfitted).
+    dict with keys outcome, backward, exposure, exposure_observed, confounder_observed (unfitted).
     """
     if specs_name not in FAMILY_SPECS:
         raise ValueError(f'Unknown spec {specs_name!r} for a D1-D4 family; choose from {FAMILY_SPECS}.')
@@ -371,7 +378,7 @@ def build_family_models(specs_name, meta):
     return {
         'outcome': DesignGLMRegressor(outcome, ridge=ridge),
         'backward': DesignGLMRegressor(Saturated(intercept_col=0)),
-        'pi_A': DesignLogisticClassifier(None),
-        'pi_RA': DesignLogisticClassifier(None),
-        'pi_RL': DesignLogisticClassifier(None),
+        'exposure': DesignLogisticClassifier(None),
+        'exposure_observed': DesignLogisticClassifier(None),
+        'confounder_observed': DesignLogisticClassifier(None),
     }

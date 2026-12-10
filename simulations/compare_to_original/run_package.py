@@ -8,7 +8,8 @@ each dataset and specification, fits the package's TMLE with exactly the glm
 formulas of the authors' scripts (original_R/.../tmle.R, tmle_mis_out.R,
 tmle_mis_ipw.R). Writes results/package_estimates.csv.
 
-Package column layouts: pi_A and pi_RA see [LO, LM1, LM2]; pi_RL sees [LO]
+Package column layouts: the exposure and exposure_observed models see [LO, LM1, LM2]; the
+confounder_observed model sees [LO]
 (TMLE-A) or [LO, LM1[:k-1]] (TMLE-B stage k); the outcome model sees
 [1, A, LO, LM1, LM2]; backward regressions see [1, LO, ...].
 """
@@ -47,24 +48,24 @@ def their_models(scenario, spec):
     spec -- one of SPECS.
 
     Returns:
-    dict with keys pi_A, pi_RA, pi_RL, outcome, backward (unfitted).
+    dict with keys exposure, exposure_observed, confounder_observed, outcome, backward (unfitted).
     """
     if spec == 'misspecified_exposure':
-        pi_A = Columns([0, 2])                       # A ~ LO+LM2
+        exposure_design = Columns([0, 2])                       # A ~ LO+LM2
     elif scenario == 'I':
-        pi_A = Columns([0, 1, 2])                    # A ~ LO+LM1+LM2
+        exposure_design = Columns([0, 1, 2])                    # A ~ LO+LM1+LM2
     else:
-        pi_A = Columns([0, 1, 2], products=[(0, 1)])  # A ~ LO+LM1+LM2+LO*LM1
+        exposure_design = Columns([0, 1, 2], products=[(0, 1)])  # A ~ LO+LM1+LM2+LO*LM1
     if scenario == 'II' and spec == 'misspecified_exposure':
-        pi_RA = Columns([0, 2])                      # RA ~ LO+LM2
+        exposure_observed_design = Columns([0, 2])                      # RA ~ LO+LM2
     else:
-        pi_RA = Saturated()                          # RA ~ LO*LM1*LM2 (unused in I)
+        exposure_observed_design = Saturated()                          # RA ~ LO*LM1*LM2 (unused in I)
     outcome = OUTCOME['misspecified' if spec == 'misspecified_outcome' else 'full']
     return {
-        'pi_A': DesignLogisticClassifier(pi_A),
-        'pi_RA': DesignLogisticClassifier(pi_RA),
+        'exposure': DesignLogisticClassifier(exposure_design),
+        'exposure_observed': DesignLogisticClassifier(exposure_observed_design),
         # R(L)~LO; RL1~LO and RL2~LO+LM1+LO*LM1 (Scenario III): saturated in each stage.
-        'pi_RL': DesignLogisticClassifier(Saturated()),
+        'confounder_observed': DesignLogisticClassifier(Saturated()),
         'outcome': DesignGLMRegressor(outcome),
         # pred1 ~ LO;  pred1 ~ LO+LM1+LO*LM1, pred0 ~ LO (III): saturated.
         'backward': DesignGLMRegressor(Saturated(intercept_col=0)),
@@ -115,8 +116,9 @@ def estimate(args):
             warnings.simplefilter('ignore')
             try:
                 out = fit(outcome, exposure, observed_confounders, missing_confounders, 1,
-                          estimators=dict({k: models[k] for k in ('pi_A', 'pi_RA', 'pi_RL')},
-                                          eta_1=models['outcome'], eta_0=models['backward']),
+                          estimators=dict({k: models[k] for k in ('exposure', 'exposure_observed',
+                                                                  'confounder_observed')},
+                                          outcome=models['outcome'], backward=models['backward']),
                           return_inference=True)
                 est, se, err = float(out['estimates'][0]), float(out['se'][0]), ''
             except Exception as exc:  # record and continue

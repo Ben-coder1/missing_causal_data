@@ -18,11 +18,12 @@ def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target
             groups=None, probability_bound=None):
     """Estimate E(Y^a) for each requested exposure with cross-fitted TMLE-A.
 
-    Inputs and options follow TMLEA. Each nuisance (pi_A, pi_RA, pi_RL, eta_1
-    and one eta_0 per target) is fitted once per training set, n_folds times in all
-    (pi_RA and pi_RL may be AlwaysObserved in a fold), and enters targeting and
-    inference through held-out predictions. eta_0 for fold v is fitted to fold
-    v's own targeted outcome predictions on its training rows. Steps 3 and 5
+    Inputs and options follow TMLEA. Each nuisance
+    (the exposure, exposure_observed and confounder_observed models, the outcome model and one
+    baseline model per target) is fitted once per training set, n_folds times in all
+    (the exposure_observed and confounder_observed models may be AlwaysObserved in a fold), and
+    enters targeting and inference through held-out predictions. The baseline models for fold v is
+    fitted to fold v's own targeted outcome predictions on its training rows. Steps 3 and 5
     each solve one pooled epsilon per target over the eligible rows of all
     folds, and the estimate is the mean of the held-out T_0 predictions. The
     influence function and SE use each row's fold-specific nuisances
@@ -66,9 +67,9 @@ def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target
         ci_upper, ci_level, influence and a, as in TMLEA.
     With return_intermediates=True, a dictionary with TMLEA's keys plus folds,
         the (n,) fold labels. The values that differ from TMLEA are
-        models: list of n_folds per-fold dictionaries of fitted pi models;
-        eta_1: list of n_folds per-fold outcome models;
-        eta_0: list of n_folds lists, each with one model per target;
+        models: list of n_folds per-fold dictionaries of fitted probability models;
+        outcome_model: list of n_folds per-fold outcome models;
+        baseline_models: list of n_folds lists, each with one model per target;
         T_1_initial, T_1_updated: (n, n_targets) held-out predictions, filled on
             all_confounders_observed and NaN elsewhere;
         T_0_initial, T_0_updated: (n, n_targets) held-out predictions, filled for every
@@ -89,12 +90,12 @@ def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target
         raise TypeError('link_function_suite must be a dictionary.')
     link_function_suite = link_function_suite.copy()
     link_function_suite.setdefault('estimate_epsilon', estimate_epsilon_brent)
-    for name in ('estimate_eta_1', 'estimate_eta_0'):
+    for name in ('estimate_outcome_model', 'estimate_backward_model'):
         link_function_suite[name] = resolve_regression(link_function_suite, name)
-    for name in ('g', 'g_inverse', 'estimate_epsilon'):
+    for name in ('link', 'inverse_link', 'estimate_epsilon'):
         if not callable(link_function_suite.get(name)):
             raise ValueError(f'link_function_suite must provide callable {name!r}.')
-    if (link_function_suite['estimate_eta_1'] is estimate_logistic_regression
+    if (link_function_suite['estimate_outcome_model'] is estimate_logistic_regression
             and not np.isin(outcome, [0, 1]).all()):
         raise ValueError('The default logistic outcome estimator requires binary outcome.')
 
@@ -129,9 +130,9 @@ def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target
         outcome, exposure, observed_confounders, missing_confounders, target_exposures,
         observed_through_stage, [0, missing_confounders.shape[1]], labels,
         lambda train: [fit_pi_RL(all_confounders_observed[train], observed_confounders[train],
-                                 estimator_choices['pi_RL'])],
+                                 estimator_choices['confounder_observed'])],
         estimator_choices, link_function_suite,
-        [link_function_suite['estimate_eta_0']], tolerance, residual_tolerance,
+        [link_function_suite['estimate_backward_model']], tolerance, residual_tolerance,
     )
 
     estimates = fit['estimates']
@@ -139,9 +140,10 @@ def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target
         return estimates
 
     inference = wald_inference(estimates, influence_cross_fitted(
-        outcome, exposure, target_exposures, observed_through_stage, fit['T_updated'], fit['pi_A'],
-        fit['pi_RA'],
-        fit['pi_RL_cumulative'], estimates,
+        outcome, exposure, target_exposures, observed_through_stage, fit['T_updated'],
+        fit['exposure'],
+        fit['exposure_observed'],
+        fit['cumulative_confounder_observed_probability'], estimates,
     ), ci_level)
     if not return_intermediates:
         return dict(inference, target_exposures=target_exposures.copy())
@@ -154,13 +156,14 @@ def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target
                                   'step_5': fit['diagnostics'][0]},
         'target_exposures': target_exposures.copy(),
         'folds': labels,
-        'models': [{key: f[key] for key in ('pi_A', 'pi_RA')} | {'pi_RL': f['pi_RL'][0]}
+        'models': [{key: f[key] for key in ('exposure',
+                                            'exposure_observed')} | {'confounder_observed': f['confounder_observed'][0]}
                    for f in fold_models],
-        'eta_1': [f['eta_1'] for f in fold_models],
+        'outcome_model': [f['outcome_model'] for f in fold_models],
         'T_1_initial': fit['T_initial'][1],
         'epsilon_1': fit['fluctuations'][1],
         'T_1_updated': fit['T_updated'][1],
-        'eta_0': [f['eta_backward'][0] for f in fold_models],
+        'baseline_models': [f['backward_models'][0] for f in fold_models],
         'T_0_initial': fit['T_initial'][0],
         'epsilon_0': fit['fluctuations'][0],
         'T_0_updated': fit['T_updated'][0],

@@ -6,18 +6,22 @@ formula as influence function (Wen and McGee, Theorems 1-2), so
 where D is evaluated at the targeted fit. For one target a the EIF is
 
 TMLE-A (Algorithm 1, joint all_confounders_observed):
-    D = I(complete_case=1, exposure=a) / (pi_A pi_RA pi_RL) * (outcome - T_1*)
-        + all_confounders_observed / pi_RL * (T_1* - T_0*) + T_0* - psi
+    D = I(complete_case=1, exposure=a) /
+    (exposure_probability exposure_observed_probability confounder_observed_probability) *
+    (outcome - T_1*)
+        + all_confounders_observed / confounder_observed_probability * (T_1* - T_0*) + T_0* - psi
 
 TMLE-B (Algorithm 2, ordered L_M1, ..., L_Mq, cumulative C_k):
-    D = I(complete_case=1, exposure=a) / (pi_A pi_RA prod_{h<=n_missing_confounders} pi_RLh) *
+    D = I(complete_case=1, exposure=a) /
+    (exposure_probability exposure_observed_probability prod_{h<=n_missing_confounders} pi_RLh) *
     (outcome - T_q*)
         + sum_{k=1}^q C_k / prod_{h<=k} pi_RLh * (T_k* - T_{k-1}*)
         + T_0* - psi
 
-where pi_A = P(exposure=a | confounders, complete_case=1), pi_RA =
-P(exposure_observed=1 | confounders, all_confounders_observed=1) and the pi_RL terms are the
-confounder-observation probabilities, all as fitted by
+where exposure_probability = P(exposure=a | confounders, complete_case=1),
+exposure_observed_probability =
+P(exposure_observed=1 | confounders, all_confounders_observed=1) and the
+confounder_observed_probability terms are the confounder-observation probabilities, all as fitted by
 TMLE-A or TMLE-B. Each targeting step solves one term's estimating equation, so the
 empirical mean of D is zero up to the solver tolerance.
 
@@ -34,24 +38,30 @@ from scipy.stats import norm
 from .probability_helpers import predict_class_probability
 
 
-def _treated_weight(models, confounders, treated, target_exposure, pi_RL_product):
-    """Compute the step 3 weight 1 / (pi_A pi_RA prod pi_RL) on complete cases with exposure = a.
+def _treated_weight(models, confounders, treated, target_exposure,
+                    confounder_observed_probability_product):
+    """Compute the step 3 weight 1 /
+    (exposure_probability exposure_observed_probability prod confounder_observed_probability) on
+    complete cases with exposure = a.
 
     Keyword arguments:
-    models -- fitted pi models; pi_A and pi_RA are evaluated here.
+    models -- fitted probability models; the exposure and exposure_observed models are
+        evaluated here.
     confounders -- (n, n_observed_confounders+n_missing_confounders) all confounders
         [observed_confounders, missing_confounders].
     treated -- (n,) boolean mask of complete cases with exposure equal to target_exposure.
     target_exposure -- the target exposure value.
-    pi_RL_product -- (n,) product of the confounder-observation probabilities,
-        filled at least on the treated rows.
+    confounder_observed_probability_product -- (n,) product of the confounder-observation
+        probabilities, filled at least on the treated rows.
 
     Returns:
     weights -- (treated.sum(),) inverse-probability weights on the treated rows.
     """
-    pi_A = predict_class_probability(models['pi_A'], confounders[treated], target_exposure)
-    pi_RA = predict_class_probability(models['pi_RA'], confounders[treated], True)
-    return 1 / (pi_A * pi_RA * pi_RL_product[treated])
+    exposure_probability = predict_class_probability(models['exposure'], confounders[treated],
+                                                     target_exposure)
+    exposure_observed_probability = predict_class_probability(models['exposure_observed'],
+                                                              confounders[treated], True)
+    return 1 / (exposure_probability * exposure_observed_probability * confounder_observed_probability_product[treated])
 
 
 def influence_tmle_a(outcome, exposure, observed_confounders, missing_confounders, target_exposures,
@@ -69,7 +79,8 @@ def influence_tmle_a(outcome, exposure, observed_confounders, missing_confounder
     missing_confounders -- (n, n_missing_confounders) partially missing confounders,
         two-dimensional, np.nan where missing.
     target_exposures -- (n_targets,) target exposure values.
-    models -- TMLEA's fitted pi models, with keys pi_A, pi_RA and pi_RL.
+    models -- TMLEA's fitted probability models, with keys exposure, exposure_observed and
+        confounder_observed.
     T_1_updated -- (n, n_targets) targeted step 3 predictions, filled where every
         confounder is observed.
     T_0_updated -- (n, n_targets) targeted final predictions, filled for every row.
@@ -83,15 +94,16 @@ def influence_tmle_a(outcome, exposure, observed_confounders, missing_confounder
     all_confounders_observed = ~np.isnan(missing_confounders).any(axis=1)
     complete_case = exposure_observed & all_confounders_observed
     confounders = np.column_stack((observed_confounders, missing_confounders))
-    pi_RL = np.full(len(outcome), np.nan)
-    pi_RL[all_confounders_observed] = predict_class_probability(models['pi_RL'],
+    confounder_observed_probability = np.full(len(outcome), np.nan)
+    confounder_observed_probability[all_confounders_observed] = predict_class_probability(models['confounder_observed'],
                                                                 observed_confounders[all_confounders_observed], True)
 
     D = T_0_updated - estimates[None, :]
     for target_index, target_exposure in enumerate(target_exposures):
-        D[all_confounders_observed, target_index] += (T_1_updated[all_confounders_observed, target_index] - T_0_updated[all_confounders_observed, target_index]) / pi_RL[all_confounders_observed]
+        D[all_confounders_observed, target_index] += (T_1_updated[all_confounders_observed, target_index] - T_0_updated[all_confounders_observed, target_index]) / confounder_observed_probability[all_confounders_observed]
         treated = complete_case & (exposure == target_exposure)
-        weight = _treated_weight(models, confounders, treated, target_exposure, pi_RL)
+        weight = _treated_weight(models, confounders, treated, target_exposure,
+                                 confounder_observed_probability)
         D[treated, target_index] += weight * (outcome[treated] - T_1_updated[treated, target_index])
     return D
 
@@ -109,7 +121,8 @@ def influence_tmle_b(outcome, exposure, observed_confounders, missing_confounder
     missing_confounders -- (n, n_missing_confounders) partially missing confounders in stage order,
         two-dimensional, np.nan where missing.
     target_exposures -- (n_targets,) target exposure values.
-    models -- TMLEB's fitted pi models; pi_RL is the list of n_missing_confounders stage models.
+    models -- TMLEB's fitted probability models; models['confounder_observed'] is the list of
+        n_missing_confounders stage models.
     T_updated -- TMLEB's dictionary from stage r = 0, ..., n_missing_confounders to the
         (n, n_targets) targeted predictions, filled on C_r.
     estimates -- (n_targets,) TMLE-B estimates.
@@ -133,7 +146,8 @@ def influence_tmle_b(outcome, exposure, observed_confounders, missing_confounder
         eligible = observed_through_stage[:, stage - 1]
         X = np.column_stack((observed_confounders[eligible],
                              missing_confounders[eligible, :stage - 1]))
-        cumulative[eligible] *= predict_class_probability(models['pi_RL'][stage - 1], X, True)
+        cumulative[eligible] *= predict_class_probability(models['confounder_observed'][stage - 1],
+                                                          X, True)
         cumulative[~eligible] = np.nan
         rows = observed_through_stage[:, stage]
         D[rows] += (T_updated[stage][rows] - T_updated[stage - 1][rows]) / cumulative[rows, None]
@@ -146,7 +160,8 @@ def influence_tmle_b(outcome, exposure, observed_confounders, missing_confounder
 
 
 def influence_cross_fitted(outcome, exposure, target_exposures, observed_through_stage, T_updated,
-                           pi_A, pi_RA, pi_RL_cumulative, estimates):
+                           exposure_probability, exposure_observed_probability,
+                           cumulative_confounder_observed_probability, estimates):
     """Evaluate the efficient influence function for cross-fitted TMLE-A or TMLE-B.
 
     Same formula as influence_tmle_a and influence_tmle_b, but every row uses
@@ -163,11 +178,13 @@ def influence_cross_fitted(outcome, exposure, target_exposures, observed_through
         [all, all_confounders_observed]).
     T_updated -- dictionary from stage r = 0, ..., n_stages to the (n, n_targets) held-out
         targeted predictions, filled on C_r.
-    pi_A -- (n, n_targets) held-out P(exposure = a_j | confounders, complete_case = 1), filled on
-        complete cases with exposure = a[j].
-    pi_RA -- (n,) held-out P(exposure_observed = 1 | confounders, C_s), filled on complete cases.
-    pi_RL_cumulative -- (n, n_stages+1) held-out prod_{h <= k} pi_RLh in column k,
-        filled on observed_through_stage[:, k-1]; column 0 is 1.
+    exposure_probability -- (n, n_targets) held-out
+        P(exposure = a_j | confounders, complete_case = 1), filled on complete cases with exposure =
+        a[j].
+    exposure_observed_probability -- (n,) held-out P(exposure_observed = 1 | confounders, C_s),
+        filled on complete cases.
+    cumulative_confounder_observed_probability -- (n, n_stages+1) held-out prod_{h <= k} pi_RLh in
+        column k, filled on observed_through_stage[:, k-1]; column 0 is 1.
     estimates -- (n_targets,) cross-fitted estimates.
 
     Returns:
@@ -180,10 +197,10 @@ def influence_cross_fitted(outcome, exposure, target_exposures, observed_through
     for stage in range(1, n_stages + 1):
         rows = observed_through_stage[:, stage]
         D[rows] += ((T_updated[stage][rows] - T_updated[stage - 1][rows])
-                    / pi_RL_cumulative[rows, stage, None])
+                    / cumulative_confounder_observed_probability[rows, stage, None])
     for target_index, target_exposure in enumerate(target_exposures):
         treated = complete_case & (exposure == target_exposure)
-        weight = 1 / (pi_A[treated, target_index] * pi_RA[treated] * pi_RL_cumulative[treated, n_stages])
+        weight = 1 / (exposure_probability[treated, target_index] * exposure_observed_probability[treated] * cumulative_confounder_observed_probability[treated, n_stages])
         D[treated, target_index] += weight * (outcome[treated] - T_updated[n_stages][treated, target_index])
     return D
 

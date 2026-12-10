@@ -77,7 +77,7 @@ def fit_pi_RL(observed_confounders, missing_confounders, estimator='logistic'):
             X = np.column_stack((observed_confounders[eligible],
                                  missing_confounders[eligible, :stage]))
             model = fit_probability_model(make_estimator(choices[stage]), X, observed,
-                                          f'pi_RL stage {stage + 1}')
+                                          f'confounder_observed_model stage {stage + 1}')
         models.append(model)
         eligible = eligible & each_confounder_observed[:, stage]
     return models
@@ -90,10 +90,10 @@ def target_T_q(outcome, exposure, confounders, observed_confounders, missing_con
 
     For target a_j the fluctuation is fitted only on complete cases with
     exposure = a_j, with offset g(T_q_initial) and weight
-    1 / (pi_A * pi_RA * prod_k pi_RLk); each pi_RLk sees observed_confounders and only the
-    preceding missing_confounders columns. It then updates every row with all confounders
-    observed, including rows with exposure missing or different from a_j; other rows
-    remain NaN.
+    1 / (exposure_probability * exposure_observed_probability * prod_k pi_RLk); each pi_RLk sees
+    observed_confounders and only the preceding missing_confounders columns. It then updates every
+    row with all confounders observed, including rows with exposure missing or different from a_j;
+    other rows remain NaN.
 
     Keyword arguments:
     outcome -- (n,) outcome.
@@ -107,10 +107,11 @@ def target_T_q(outcome, exposure, confounders, observed_confounders, missing_con
     all_confounders_observed -- (n,) boolean mask observed_through_stage[:, n_missing_confounders]
         of rows with all confounders observed; the rows updated.
     target_exposures -- (n_targets,) target exposure values.
-    models -- fitted pi models; pi_RL is the list of n_missing_confounders stage models.
+    models -- fitted probability models; models['confounder_observed'] is the list of
+        n_missing_confounders stage models.
     T_q_initial -- (n, n_targets) initial predictions from predict_T_1_initial, filled
         on all_confounders_observed.
-    link_function_suite -- resolved link function suite; uses g, g_inverse and
+    link_function_suite -- resolved link function suite; uses g, inverse_link and
         estimate_epsilon.
     tolerance -- absolute tolerance on each epsilon, passed to the solver;
         None lets the built-in solvers use 1e-8 (default None).
@@ -123,8 +124,8 @@ def target_T_q(outcome, exposure, confounders, observed_confounders, missing_con
         elsewhere.
     diagnostics -- list of n_targets dictionaries from check_epsilon_solution.
     """
-    if len(models['pi_RL']) != missing_confounders.shape[1]:
-        raise ValueError('There must be one fitted pi_RL model per missing_confounders column.')
+    if len(models['confounder_observed']) != missing_confounders.shape[1]:
+        raise ValueError('There must be one fitted confounder_observed_model per missing_confounders column.')
     epsilon_q = np.empty(len(target_exposures))
     T_q_updated = np.full_like(T_q_initial, np.nan)
     diagnostics = []
@@ -133,10 +134,12 @@ def target_T_q(outcome, exposure, confounders, observed_confounders, missing_con
         selected = complete_case & (exposure == target_exposure)
         if not selected.any():
             raise ValueError(f'No complete cases for target {target_exposure!r}.')
-        pi_A = predict_class_probability(models['pi_A'], confounders[selected], target_exposure)
-        pi_RA = predict_class_probability(models['pi_RA'], confounders[selected], True)
-        denominator = pi_A * pi_RA
-        for stage, model in enumerate(models['pi_RL']):
+        exposure_probability = predict_class_probability(models['exposure'], confounders[selected],
+                                                         target_exposure)
+        exposure_observed_probability = predict_class_probability(models['exposure_observed'],
+                                                                  confounders[selected], True)
+        denominator = exposure_probability * exposure_observed_probability
+        for stage, model in enumerate(models['confounder_observed']):
             X = np.column_stack((observed_confounders[selected],
                                  missing_confounders[selected, :stage]))
             denominator *= predict_class_probability(model, X, True)
@@ -147,27 +150,28 @@ def target_T_q(outcome, exposure, confounders, observed_confounders, missing_con
         if not np.isfinite(weights).all():
             raise ValueError('Targeting weights must be finite; inverse probabilities overflowed.')
 
-        all_offsets = link_function_suite['g'](T_q_initial[all_confounders_observed, target_index])
+        all_offsets = link_function_suite['link'](T_q_initial[all_confounders_observed, target_index])
         if not np.isfinite(all_offsets).all():
             raise ValueError('Initial predictions must have finite link values; no clipping is applied.')
-        offset = link_function_suite['g'](T_q_initial[selected, target_index])
+        offset = link_function_suite['link'](T_q_initial[selected, target_index])
         weighted_y_sum = np.sum(weights * outcome[selected])
         epsilon_q[target_index] = link_function_suite['estimate_epsilon'](
-            weighted_y_sum, offset, weights, link_function_suite['g_inverse'],
+            weighted_y_sum, offset, weights, link_function_suite['inverse_link'],
             tolerance=tolerance,
         )
         diagnostics.append(check_epsilon_solution(
             weighted_y_sum, offset, weights, epsilon_q[target_index],
-            link_function_suite['g_inverse'], tolerance, residual_tolerance,
+            link_function_suite['inverse_link'], tolerance, residual_tolerance,
         ))
 
-        T_q_updated[all_confounders_observed, target_index] = link_function_suite['g_inverse'](
+        T_q_updated[all_confounders_observed, target_index] = link_function_suite['inverse_link'](
             all_offsets + epsilon_q[target_index]
         )
         if not np.isfinite(T_q_updated[all_confounders_observed, target_index]).all():
             raise ValueError('The inverse link overflowed or produced nonfinite T_q predictions.')
         warn_inverse_link_boundaries(
-            T_q_updated[all_confounders_observed, target_index], link_function_suite['g_inverse'],
+            T_q_updated[all_confounders_observed, target_index],
+            link_function_suite['inverse_link'],
             f'T_q update for exposure {target_exposure!r}',
         )
     return epsilon_q, T_q_updated, diagnostics
@@ -193,10 +197,11 @@ def fit_T_k_minus_1(T_k_updated, observed_confounders, missing_confounders, obse
         whose predict(X) gives means.
 
     Returns:
-    eta_previous -- list of n_targets fitted stage k-1 models, one per target.
+    previous_stage_models -- list of n_targets fitted stage k-1 models, one per target.
     T_previous_initial -- (n, n_targets) initial stage k-1 predictions on the fitting
         sample observed_through_stage[:, k] and NaN elsewhere. target_T_k_minus_1 evaluates
-        eta_previous on observed_through_stage[:, k-1] and returns the updated predictions there.
+        previous_stage_models on observed_through_stage[:, k-1] and returns the updated predictions
+        there.
     """
     if not 1 <= stage <= missing_confounders.shape[1]:
         raise ValueError('k must be between 1 and the number of missing_confounders columns.')
@@ -209,16 +214,16 @@ def fit_T_k_minus_1(T_k_updated, observed_confounders, missing_confounders, obse
         np.ones(selected.sum()), observed_confounders[selected],
         missing_confounders[selected, :stage-1],
     ))
-    eta_previous = []
+    previous_stage_models = []
     T_previous_initial = np.full_like(T_k_updated, np.nan)
     for target_index in range(T_k_updated.shape[1]):
         model = estimate_regression(X, T_k_updated[selected, target_index])
-        eta_previous.append(model)
+        previous_stage_models.append(model)
         T_previous_initial[selected, target_index] = model.predict(X)
-    return eta_previous, T_previous_initial
+    return previous_stage_models, T_previous_initial
 
 
-def target_T_k_minus_1(T_k_updated, T_previous_initial, eta_previous,
+def target_T_k_minus_1(T_k_updated, T_previous_initial, previous_stage_models,
                        observed_confounders, missing_confounders, observed_through_stage, stage,
                        models,
                        link_function_suite,
@@ -236,14 +241,14 @@ def target_T_k_minus_1(T_k_updated, T_previous_initial, eta_previous,
         observed_through_stage[:, k].
     T_previous_initial -- (n, n_targets) initial stage k-1 predictions from
         fit_T_k_minus_1, filled on observed_through_stage[:, k].
-    eta_previous -- list of n_targets fitted stage k-1 models from fit_T_k_minus_1.
+    previous_stage_models -- list of n_targets fitted stage k-1 models from fit_T_k_minus_1.
     observed_confounders -- (n, n_observed_confounders) fully observed confounders.
     missing_confounders -- (n, n_missing_confounders) partially missing confounders in stage order.
     observed_through_stage -- (n, n_missing_confounders+1) boolean cumulative masks.
     stage -- the stage whose updated predictions are the response, 1, ..., n_missing_confounders.
-    models -- fitted pi models; pi_RL must hold all n_missing_confounders stage models, of which
-        the first k are used.
-    link_function_suite -- resolved link function suite; uses g, g_inverse and
+    models -- fitted probability models; models['confounder_observed'] must hold all
+        n_missing_confounders stage models, of which the first k are used.
+    link_function_suite -- resolved link function suite; uses g, inverse_link and
         estimate_epsilon.
     tolerance -- absolute tolerance on each epsilon, passed to the solver;
         None lets the built-in solvers use 1e-8 (default None).
@@ -258,8 +263,8 @@ def target_T_k_minus_1(T_k_updated, T_previous_initial, eta_previous,
     """
     if not 1 <= stage <= missing_confounders.shape[1]:
         raise ValueError('k must be between 1 and the number of missing_confounders columns.')
-    if len(models['pi_RL']) != missing_confounders.shape[1]:
-        raise ValueError('There must be one fitted pi_RL model per missing_confounders column.')
+    if len(models['confounder_observed']) != missing_confounders.shape[1]:
+        raise ValueError('There must be one fitted confounder_observed_model per missing_confounders column.')
     selected = observed_through_stage[:, stage]
     predict_on = observed_through_stage[:, stage-1]
     if not selected.any():
@@ -271,7 +276,8 @@ def target_T_k_minus_1(T_k_updated, T_previous_initial, eta_previous,
     for earlier_stage in range(stage):
         X = np.column_stack((observed_confounders[selected],
                              missing_confounders[selected, :earlier_stage]))
-        denominator *= predict_class_probability(models['pi_RL'][earlier_stage], X, True)
+        denominator *= predict_class_probability(models['confounder_observed'][earlier_stage], X,
+                                                 True)
     if np.any(denominator == 0):
         raise ValueError('Targeting probability product underflowed to zero.')
     with np.errstate(over='ignore'):
@@ -283,30 +289,30 @@ def target_T_k_minus_1(T_k_updated, T_previous_initial, eta_previous,
         np.ones(predict_on.sum()), observed_confounders[predict_on],
         missing_confounders[predict_on, :stage-1],
     ))
-    nu_previous = np.empty(len(eta_previous))
+    nu_previous = np.empty(len(previous_stage_models))
     T_previous_updated = np.full_like(T_previous_initial, np.nan)
     diagnostics = []
-    for target_index, model in enumerate(eta_previous):
-        offset = link_function_suite['g'](T_previous_initial[selected, target_index])
-        all_offsets = link_function_suite['g'](model.predict(X_predict))
+    for target_index, model in enumerate(previous_stage_models):
+        offset = link_function_suite['link'](T_previous_initial[selected, target_index])
+        all_offsets = link_function_suite['link'](model.predict(X_predict))
         if not np.isfinite(offset).all() or not np.isfinite(all_offsets).all():
             raise ValueError('Initial predictions must have finite link values; no clipping is applied.')
         weighted_outcome_sum = np.sum(weights * T_k_updated[selected, target_index])
         nu_previous[target_index] = link_function_suite['estimate_epsilon'](
-            weighted_outcome_sum, offset, weights, link_function_suite['g_inverse'],
+            weighted_outcome_sum, offset, weights, link_function_suite['inverse_link'],
             tolerance=tolerance,
         )
         diagnostics.append(check_epsilon_solution(
             weighted_outcome_sum, offset, weights, nu_previous[target_index],
-            link_function_suite['g_inverse'], tolerance, residual_tolerance,
+            link_function_suite['inverse_link'], tolerance, residual_tolerance,
         ))
-        T_previous_updated[predict_on, target_index] = link_function_suite['g_inverse'](
+        T_previous_updated[predict_on, target_index] = link_function_suite['inverse_link'](
             all_offsets + nu_previous[target_index]
         )
         if not np.isfinite(T_previous_updated[predict_on, target_index]).all():
             raise ValueError('The inverse link overflowed or produced nonfinite backward predictions.')
         warn_inverse_link_boundaries(
-            T_previous_updated[predict_on, target_index], link_function_suite['g_inverse'],
+            T_previous_updated[predict_on, target_index], link_function_suite['inverse_link'],
             f'T_{stage-1} update for target column {target_index}',
         )
     return nu_previous, T_previous_updated, diagnostics
@@ -329,10 +335,10 @@ def TMLEB(outcome, exposure, observed_confounders, missing_confounders, target_e
     target wherever observed_through_stage[:, n_missing_confounders] is True, including rows with
     missing exposure. Step
     3 targets these predictions with one epsilon per target and weights from
-    pi_A, pi_RA and all n_missing_confounders pi_RL models. Step 4 is a backward loop over
-    k = n_missing_confounders, ..., 1, alternating regression (A) and targeting (B); each A step
-    uses the preceding updated predictions, and B expands predictions from C_k
-    to C_(k-1). Step 5 averages the final T_0 predictions over all subjects.
+    the exposure, exposure_observed and all n_missing_confounders confounder_observed models. Step 4
+    is a backward loop over k = n_missing_confounders, ..., 1, alternating regression (A) and
+    targeting (B); each A step uses the preceding updated predictions, and B expands predictions
+    from C_k to C_(k-1). Step 5 averages the final T_0 predictions over all subjects.
 
     Keyword arguments:
     outcome -- (n,) outcome, fully observed and finite.
@@ -343,14 +349,15 @@ def TMLEB(outcome, exposure, observed_confounders, missing_confounders, target_e
         missing; the column order is the stage order. One confounder may be (n,).
     target_exposures -- (n_targets,) distinct target exposure values, or a single value; each must
         occur among complete cases. Results follow this order.
-    estimators -- dictionary with any of the keys pi_A, pi_RA, pi_RL, eta_1 and
-        eta_0, as in TMLEA. pi_RL may be one name or model, refitted
-        independently for all n_missing_confounders stages, or a list of n_missing_confounders names
-        or models in missing_confounders column order. eta_0 takes what link_function_suite's
-        estimate_eta_0 takes, including a list of n_missing_confounders choices. Omitted keys use
-        logistic models, regardless of n_missing_confounders (default None).
-    link_function_suite -- dictionary as in TMLEA; estimate_eta_1 takes
-        precedence over regression for the outcome model. estimate_eta_0
+    estimators -- dictionary with any of the keys exposure, exposure_observed,
+        confounder_observed, outcome and backward, as in TMLEA. confounder_observed may be one name
+        or model, refitted independently for all n_missing_confounders stages, or a list of
+        n_missing_confounders names or models in missing_confounders column order. backward takes
+        what link_function_suite's estimate_backward_model takes, including a list of
+        n_missing_confounders choices. Omitted keys use logistic models, regardless of
+        n_missing_confounders (default None).
+    link_function_suite -- dictionary as in TMLEA; estimate_outcome_model takes
+        precedence over regression for the outcome model. estimate_backward_model
         optionally overrides the backward regressions: one name, model or
         fitting function for every backward stage, or a list of n_missing_confounders such choices,
         where entry r estimates T_r for r = 0, ..., n_missing_confounders-1 (so the list is used in
@@ -379,12 +386,13 @@ def TMLEB(outcome, exposure, observed_confounders, missing_confounders, target_e
         targeting_diagnostics: step_3 (one diagnostic per target) and step_4
             (a dictionary keyed by the updated stage r, one diagnostic per
             target);
-        models: the fitted pi models, with pi_RL the list of n_missing_confounders stage models;
-        eta_1: the fitted outcome model;
+        models: the fitted probability models, with confounder_observed the list of
+            n_missing_confounders stage models;
+        outcome_model: the fitted outcome model;
         T_q_initial, T_q_updated: (n, n_targets) step 2 and step 3 predictions, NaN
             outside C_q;
         epsilon_q: (n_targets,) step 3 fluctuations;
-        eta_backward: dictionary from stage r = 0, ..., n_missing_confounders-1 to its list of
+        backward_models: dictionary from stage r = 0, ..., n_missing_confounders-1 to its list of
             n_targets backward models;
         nu_backward: dictionary from stage r = 0, ..., n_missing_confounders-1 to its (n_targets,)
             fluctuations;
@@ -396,7 +404,7 @@ def TMLEB(outcome, exposure, observed_confounders, missing_confounders, target_e
             targeted predictions, filled on C_r and NaN elsewhere;
         T_0_initial, T_0_updated: T_initial[0] and T_updated[0]; T_0_updated
             is filled for every subject;
-        link_function_suite: a copy of the resolved suite, with estimate_eta_0
+        link_function_suite: a copy of the resolved suite, with estimate_backward_model
             the list of n_missing_confounders backward fitting functions.
     """
     outcome = np.asarray(outcome, dtype=float)
@@ -429,23 +437,25 @@ def TMLEB(outcome, exposure, observed_confounders, missing_confounders, target_e
         raise TypeError('link_function_suite must be a dictionary.')
     link_function_suite = link_function_suite.copy()
     link_function_suite.setdefault('estimate_epsilon', estimate_epsilon_brent)
-    link_function_suite['estimate_eta_1'] = resolve_regression(link_function_suite, 'estimate_eta_1')
+    link_function_suite['estimate_outcome_model'] = resolve_regression(link_function_suite,
+                                                                       'estimate_outcome_model')
     n_missing_confounders = missing_confounders.shape[1]
-    backward_choices = link_function_suite.get('estimate_eta_0', link_function_suite.get('regression'))
+    backward_choices = link_function_suite.get('estimate_backward_model',
+                                               link_function_suite.get('regression'))
     if isinstance(backward_choices, list):
         if len(backward_choices) != n_missing_confounders:
-            raise ValueError(f'estimate_eta_0 must contain one choice per backward stage ({n_missing_confounders}).')
+            raise ValueError(f'estimate_backward_model must contain one choice per backward stage ({n_missing_confounders}).')
     else:
         backward_choices = [backward_choices] * n_missing_confounders
     backward_regressions = [
-        resolve_regression({'estimate_eta_0': choice}, 'estimate_eta_0')
+        resolve_regression({'estimate_backward_model': choice}, 'estimate_backward_model')
         for choice in backward_choices
     ]
-    link_function_suite['estimate_eta_0'] = backward_regressions
-    for name in ('g', 'g_inverse', 'estimate_epsilon'):
+    link_function_suite['estimate_backward_model'] = backward_regressions
+    for name in ('link', 'inverse_link', 'estimate_epsilon'):
         if not callable(link_function_suite.get(name)):
             raise ValueError(f'link_function_suite must provide callable {name!r}.')
-    if (link_function_suite['estimate_eta_1'] is estimate_logistic_regression
+    if (link_function_suite['estimate_outcome_model'] is estimate_logistic_regression
             and not np.isin(outcome, [0, 1]).all()):
         raise ValueError('The default logistic outcome estimator requires binary outcome.')
 
@@ -462,15 +472,17 @@ def TMLEB(outcome, exposure, observed_confounders, missing_confounders, target_e
 
 
     models = {
-        'pi_A': fit_pi_A(exposure, confounders, complete_case, estimator_choices['pi_A']),
-        'pi_RA': fit_pi_RA(exposure_observed, confounders, observed_through_stage[:, -1],
-                           estimator_choices['pi_RA']),
-        'pi_RL': fit_pi_RL(observed_confounders, missing_confounders, estimator_choices['pi_RL']),
+        'exposure': fit_pi_A(exposure, confounders, complete_case, estimator_choices['exposure']),
+        'exposure_observed': fit_pi_RA(exposure_observed, confounders,
+                                       observed_through_stage[:, -1],
+                           estimator_choices['exposure_observed']),
+        'confounder_observed': fit_pi_RL(observed_confounders, missing_confounders,
+                                         estimator_choices['confounder_observed']),
     }
 
     # Step 2: one complete-case outcome fit, with predictions for each target.
-    eta_1 = fit_eta_1(outcome, exposure, confounders, complete_case, link_function_suite)
-    T_q_initial = predict_T_1_initial(eta_1, confounders, observed_through_stage[:, -1],
+    outcome_model = fit_eta_1(outcome, exposure, confounders, complete_case, link_function_suite)
+    T_q_initial = predict_T_1_initial(outcome_model, confounders, observed_through_stage[:, -1],
                                       target_exposures)
 
     # Step 3: target the outcome predictions with sequential observation weights.
@@ -481,19 +493,19 @@ def TMLEB(outcome, exposure, observed_confounders, missing_confounders, target_e
     )
 
     # Step 4: alternate exposure and B, feeding each updated stage into the next fit.
-    eta_backward = {}
+    backward_models = {}
     T_initial = {n_missing_confounders: T_q_initial}
     T_updated = {n_missing_confounders: T_q_updated}
     nu_backward = {}
     diagnostics_backward = {}
     for stage in range(n_missing_confounders, 0, -1):
-        eta_backward[stage-1], T_initial[stage-1] = fit_T_k_minus_1(
+        backward_models[stage-1], T_initial[stage-1] = fit_T_k_minus_1(
             T_updated[stage], observed_confounders, missing_confounders, observed_through_stage,
             stage,
             backward_regressions[stage-1],
         )
         nu_backward[stage-1], T_updated[stage-1], diagnostics_backward[stage-1] = target_T_k_minus_1(
-            T_updated[stage], T_initial[stage-1], eta_backward[stage-1],
+            T_updated[stage], T_initial[stage-1], backward_models[stage-1],
             observed_confounders, missing_confounders, observed_through_stage, stage, models,
             link_function_suite,
             tolerance, residual_tolerance,
@@ -517,11 +529,11 @@ def TMLEB(outcome, exposure, observed_confounders, missing_confounders, target_e
         'targeting_diagnostics': {'step_3': diagnostics_q, 'step_4': diagnostics_backward},
         'target_exposures': target_exposures.copy(),
         'models': models,
-        'eta_1': eta_1,
+        'outcome_model': outcome_model,
         'T_q_initial': T_q_initial,
         'epsilon_q': epsilon_q,
         'T_q_updated': T_q_updated,
-        'eta_backward': eta_backward,
+        'backward_models': backward_models,
         'T_initial': T_initial,
         'nu_backward': nu_backward,
         'T_updated': T_updated,

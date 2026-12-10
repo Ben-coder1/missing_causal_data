@@ -42,13 +42,16 @@ def notes(error):
 class FitErrorNoteTests(unittest.TestCase):
     def test_error_type_and_message_are_kept(self):
         with self.assertRaisesRegex(ValueError, 'cannot fit') as caught:
-            TMLEA(*simulate(), [0, 1], estimators={'pi_A': FailingClassifier()})
-        self.assertRegex(notes(caught.exception), r'While fitting pi_A on \d+ rows and 4 feature columns')
+            TMLEA(*simulate(), [0, 1], estimators={'exposure': FailingClassifier()})
+        self.assertRegex(notes(caught.exception),
+                         r'While fitting exposure_model on \d+ rows and 4 feature columns')
         self.assertIn('class counts {0.0: ', notes(caught.exception))
 
     def test_each_pi_model_is_named(self):
-        for key, name, method in [('pi_RA', 'pi_RA', TMLEA), ('pi_RL', 'pi_RL', TMLEA),
-                                  ('pi_RL', 'pi_RL stage 1', TMLEB)]:
+        for key, name, method in [('exposure_observed', 'exposure_observed_model', TMLEA),
+                                  ('confounder_observed', 'confounder_observed_model', TMLEA),
+                                  ('confounder_observed', 'confounder_observed_model stage 1',
+                                   TMLEB)]:
             with self.subTest(method=method.__name__, key=key):
                 with self.assertRaises(ValueError) as caught:
                     method(*simulate(), [0, 1], estimators={key: FailingClassifier()})
@@ -57,19 +60,19 @@ class FitErrorNoteTests(unittest.TestCase):
     def test_cross_fitting_names_the_fold_and_stage(self):
         with self.assertRaises(ValueError) as caught:
             CVTMLEA(*simulate(), [0, 1], folds=3, random_state=0,
-                    estimators={'pi_A': FailingClassifier()})
+                    estimators={'exposure': FailingClassifier()})
         self.assertIn('In the training set for fold 0', notes(caught.exception))
         with self.assertRaises(ValueError) as caught:
             CVTMLEB(*simulate(), [0, 1], folds=3, random_state=0,
-                    estimators={'pi_RL': [LogisticRegression(), FailingClassifier()]})
-        self.assertIn('This pi_RL model is stage 2.', notes(caught.exception))
+                    estimators={'confounder_observed': [LogisticRegression(), FailingClassifier()]})
+        self.assertIn('This confounder_observed_model is stage 2.', notes(caught.exception))
         self.assertIn('fold 0', notes(caught.exception))
 
     def test_backward_regression_failure_names_the_fold(self):
         def failing(X, y):
             raise RuntimeError('backward failed')
         from missing_tmle import LOGISTIC_LINK_FUNCTION_SUITE
-        suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, estimate_eta_0=failing)
+        suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, estimate_backward_model=failing)
         with self.assertRaisesRegex(RuntimeError, 'backward failed') as caught:
             CVTMLEA(*simulate(), [0, 1], folds=3, random_state=0, link_function_suite=suite)
         self.assertIn('stage 0 backward regression for target column 0', notes(caught.exception))

@@ -46,10 +46,12 @@ class FirstTargetingTests(unittest.TestCase):
         initial = expit(.2 + .1 * observed_confounders[:, :1] + .15 * targets[None, :])
         initial[~all_confounders_observed] = np.nan
         models = {
-            'pi_A': tmle_b.fit_pi_A(exposure, confounders, complete_case, 'multinomial_logistic'),
-            'pi_RA': tmle_b.fit_pi_RA(exposure_observed, confounders, all_confounders_observed,
+            'exposure': tmle_b.fit_pi_A(exposure, confounders, complete_case,
+                                        'multinomial_logistic'),
+            'exposure_observed': tmle_b.fit_pi_RA(exposure_observed, confounders,
+                                                  all_confounders_observed,
                                       'logistic'),
-            'pi_RL': tmle_b.fit_pi_RL(observed_confounders, missing_confounders),
+            'confounder_observed': tmle_b.fit_pi_RL(observed_confounders, missing_confounders),
         }
         args = (outcome, exposure, confounders, observed_confounders, missing_confounders,
                 complete_case, all_confounders_observed, targets, models, initial)
@@ -74,10 +76,10 @@ class FirstTargetingTests(unittest.TestCase):
         self.assertTrue((all_confounders_observed & np.isnan(exposure)).any())
         for target_index, target_exposure in enumerate(targets):
             selected = complete_case & (exposure == target_exposure)
-            exposure_column = list(models['pi_A'].classes_).index(target_exposure)
-            denominator = models['pi_A'].predict_proba(confounders[selected])[:, exposure_column]
-            denominator *= models['pi_RA'].predict_proba(confounders[selected])[:, 1]
-            for stage, model in enumerate(models['pi_RL']):
+            exposure_column = list(models['exposure'].classes_).index(target_exposure)
+            denominator = models['exposure'].predict_proba(confounders[selected])[:, exposure_column]
+            denominator *= models['exposure_observed'].predict_proba(confounders[selected])[:, 1]
+            for stage, model in enumerate(models['confounder_observed']):
                 X = np.column_stack((observed_confounders[selected],
                                      missing_confounders[selected, :stage]))
                 denominator *= model.predict_proba(X)[:, 1]
@@ -102,7 +104,8 @@ class FirstTargetingTests(unittest.TestCase):
         expected = tmle_a.target_T_1(
             outcome, exposure, confounders, observed_confounders, complete_case,
             all_confounders_observed, targets,
-            dict(models, pi_RL=models['pi_RL'][0]), initial, LOGISTIC_LINK_FUNCTION_SUITE,
+            dict(models, confounder_observed=models['confounder_observed'][0]), initial,
+            LOGISTIC_LINK_FUNCTION_SUITE,
         )
         actual = tmle_b.target_T_q(*args, LOGISTIC_LINK_FUNCTION_SUITE)
         np.testing.assert_allclose(actual[0], expected[0])
@@ -113,13 +116,13 @@ class FirstTargetingTests(unittest.TestCase):
         models = args[-2]
         for probability in (0, np.nan, 1.1):
             with self.subTest(probability=probability):
-                models['pi_RL'] = [ConstantProbability(probability)]
+                models['confounder_observed'] = [ConstantProbability(probability)]
                 with self.assertRaisesRegex(ValueError, 'probabilities in'):
                     tmle_b.target_T_q(*args, LOGISTIC_LINK_FUNCTION_SUITE)
-        models['pi_RA'] = ConstantProbability(1e-200)
+        models['exposure_observed'] = ConstantProbability(1e-200)
         for probability, message in ((1e-200, 'underflowed'), (1e-110, 'overflowed')):
             with self.subTest(probability=probability):
-                models['pi_RL'] = [ConstantProbability(probability)]
+                models['confounder_observed'] = [ConstantProbability(probability)]
                 with self.assertRaisesRegex(ValueError, message):
                     tmle_b.target_T_q(*args, LOGISTIC_LINK_FUNCTION_SUITE)
 

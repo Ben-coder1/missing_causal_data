@@ -1,4 +1,4 @@
-"""Checks for the default pi models in model_dictionaries."""
+"""Checks for the default probability models in model_dictionaries."""
 
 from pathlib import Path
 import sys

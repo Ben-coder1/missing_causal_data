@@ -12,7 +12,7 @@ def estimate_logistic_regression(X, outcome):
     """Fit a logistic mean model for binary or fractional responses in [0, 1].
 
     With fractional pseudo-outcomes this solves the binomial quasi-score rather
-    than classifying response labels, so it serves both eta_1 and the backward
+    than classifying response labels, so it serves both the outcome model and the backward
     regressions.
 
     Keyword arguments:
@@ -38,14 +38,14 @@ REGRESSIONS = {'logistic': estimate_logistic_regression}
 def resolve_regression(link_function_suite, name):
     """Turn a suite's regression choice for one stage into a fitting function (X, y).
 
-    A stage-specific entry (such as estimate_eta_1) overrides the shared
+    A stage-specific entry (such as estimate_outcome_model) overrides the shared
     regression entry.
 
     Keyword arguments:
     link_function_suite -- link function suite dictionary, as supplied by the
         user.
-    name -- the stage-specific key to look up first, 'estimate_eta_1' or
-        'estimate_eta_0'.
+    name -- the stage-specific key to look up first, 'estimate_outcome_model' or
+        'estimate_backward_model'.
 
     Returns:
     fit -- a function fit(X, y) returning a fitted model with predict(X).
@@ -71,7 +71,7 @@ def resolve_regression(link_function_suite, name):
     return regression
 
 
-def warn_inverse_link_boundaries(predictions, g_inverse, context):
+def warn_inverse_link_boundaries(predictions, inverse_link, context):
     """Warn when updated predictions round to a boundary of the inverse link.
 
     Nonfinite checks cannot catch finite boundary rounding: expit giving
@@ -81,21 +81,21 @@ def warn_inverse_link_boundaries(predictions, g_inverse, context):
 
     Keyword arguments:
     predictions -- array of updated predictions on the outcome-mean scale.
-    g_inverse -- the suite's inverse link; only expit and np.exp are checked.
+    inverse_link -- the suite's inverse link; only expit and np.exp are checked.
     context -- label naming the update in the warning, such as
         'T_1 update for exposure 1'.
 
     Returns:
     None; a RuntimeWarning is issued when a boundary value is found.
     """
-    if g_inverse is expit and np.any((predictions == 0) | (predictions == 1)):
+    if inverse_link is expit and np.any((predictions == 0) | (predictions == 1)):
         warnings.warn(
             f'{context}: logistic inverse-link predictions rounded to exactly '
             '0 or 1. Extreme link values can cause this; applying logit to '
             'these predictions gives infinity.',
             RuntimeWarning, stacklevel=2,
         )
-    elif g_inverse is np.exp and np.any(predictions == 0):
+    elif inverse_link is np.exp and np.any(predictions == 0):
         warnings.warn(
             f'{context}: exponential inverse-link predictions underflowed to '
             'zero. Applying the log link to them gives negative infinity.',
@@ -103,8 +103,8 @@ def warn_inverse_link_boundaries(predictions, g_inverse, context):
         )
 
 
-def _solve_epsilon(k, offset, weights, g_inverse, tolerance, solver):
-    """Numerically solve sum(weights * g_inverse(offset + epsilon)) = k for epsilon.
+def _solve_epsilon(k, offset, weights, inverse_link, tolerance, solver):
+    """Numerically solve sum(weights * inverse_link(offset + epsilon)) = k for epsilon.
 
     Assumes a continuous, increasing inverse link. Both the weights and k are
     rescaled, first by the largest weight and then by the sum of the rescaled
@@ -116,7 +116,7 @@ def _solve_epsilon(k, offset, weights, g_inverse, tolerance, solver):
         fitting rows.
     offset -- (n_fit,) finite initial predictions on the link scale.
     weights -- (n_fit,) finite positive weights.
-    g_inverse -- the inverse link function.
+    inverse_link -- the inverse link function.
     tolerance -- absolute error allowed in epsilon (plus SciPy's floating-point
         relative tolerance), not in the residual sum; None uses 1e-8.
     solver -- SciPy root finder with signature (f, a, b, xtol, maxiter), such
@@ -148,11 +148,11 @@ def _solve_epsilon(k, offset, weights, g_inverse, tolerance, solver):
     weights = weights / scaled_weight_sum
     if not np.isfinite(target):
         raise ValueError('The normalized weighted-sum target is not finite.')
-    if g_inverse is expit and not 0 < target < 1:
+    if inverse_link is expit and not 0 < target < 1:
         raise ValueError('No finite logistic epsilon exists unless 0 < k < sum(weights).')
 
     def weighted_sum_difference(epsilon):
-        difference = np.sum(weights * g_inverse(offset + epsilon)) - target
+        difference = np.sum(weights * inverse_link(offset + epsilon)) - target
         if not np.isfinite(difference):
             raise ValueError('The inverse link produced a nonfinite weighted-sum difference.')
         return difference
@@ -174,7 +174,7 @@ def _solve_epsilon(k, offset, weights, g_inverse, tolerance, solver):
     raise ValueError('Could not bracket a finite targeting solution.')
 
 
-def estimate_epsilon_bisection(k, offset, weights, g_inverse, tolerance=None):
+def estimate_epsilon_bisection(k, offset, weights, inverse_link, tolerance=None):
     """Solve for the fluctuation epsilon by bisection.
 
     An explicitly selectable alternative to the Brent default; pass it as the
@@ -185,18 +185,18 @@ def estimate_epsilon_bisection(k, offset, weights, g_inverse, tolerance=None):
         fitting rows; the targeting steps build it.
     offset -- (n_fit,) finite initial predictions on the link scale.
     weights -- (n_fit,) finite positive weights.
-    g_inverse -- the inverse link function, continuous and increasing.
+    inverse_link -- the inverse link function, continuous and increasing.
     tolerance -- absolute error allowed in epsilon; None uses 1e-8
         (default None).
 
     Returns:
     epsilon -- scalar fluctuation on the link scale solving
-        sum(weights * g_inverse(offset + epsilon)) = k.
+        sum(weights * inverse_link(offset + epsilon)) = k.
     """
-    return _solve_epsilon(k, offset, weights, g_inverse, tolerance, bisect)
+    return _solve_epsilon(k, offset, weights, inverse_link, tolerance, bisect)
 
 
-def estimate_epsilon_brent(k, offset, weights, g_inverse, tolerance=None):
+def estimate_epsilon_brent(k, offset, weights, inverse_link, tolerance=None):
     """Solve for the fluctuation epsilon by Brent's method (the default solver).
 
     Used when a link function suite supplies no estimate_epsilon.
@@ -206,21 +206,21 @@ def estimate_epsilon_brent(k, offset, weights, g_inverse, tolerance=None):
         fitting rows; the targeting steps build it.
     offset -- (n_fit,) finite initial predictions on the link scale.
     weights -- (n_fit,) finite positive weights.
-    g_inverse -- the inverse link function, continuous and increasing.
+    inverse_link -- the inverse link function, continuous and increasing.
     tolerance -- absolute error allowed in epsilon; None uses 1e-8
         (default None).
 
     Returns:
     epsilon -- scalar fluctuation on the link scale solving
-        sum(weights * g_inverse(offset + epsilon)) = k.
+        sum(weights * inverse_link(offset + epsilon)) = k.
     """
-    return _solve_epsilon(k, offset, weights, g_inverse, tolerance, brentq)
+    return _solve_epsilon(k, offset, weights, inverse_link, tolerance, brentq)
 
 
-def estimate_logistic_epsilon(k, offset, weights, g_inverse, tolerance=None):
+def estimate_logistic_epsilon(k, offset, weights, inverse_link, tolerance=None):
     """Solve for epsilon by Brent's method; the default logistic suite's solver.
 
-    It forwards the supplied g_inverse to estimate_epsilon_brent. With the
+    It forwards the supplied inverse_link to estimate_epsilon_brent. With the
     logistic inverse link a finite root needs 0 < k < sum(weights).
     This is a numerical solver; it does not receive responses or fit a model.
 
@@ -229,18 +229,18 @@ def estimate_logistic_epsilon(k, offset, weights, g_inverse, tolerance=None):
         fitting rows; the targeting steps build it.
     offset -- (n_fit,) finite initial predictions on the link scale.
     weights -- (n_fit,) finite positive weights.
-    g_inverse -- the inverse link function, continuous and increasing.
+    inverse_link -- the inverse link function, continuous and increasing.
     tolerance -- absolute error allowed in epsilon; None uses 1e-8
         (default None).
 
     Returns:
     epsilon -- scalar fluctuation on the link scale solving
-        sum(weights * g_inverse(offset + epsilon)) = k.
+        sum(weights * inverse_link(offset + epsilon)) = k.
     """
-    return estimate_epsilon_brent(k, offset, weights, g_inverse, tolerance)
+    return estimate_epsilon_brent(k, offset, weights, inverse_link, tolerance)
 
 
-def check_epsilon_solution(k, offset, weights, epsilon, g_inverse,
+def check_epsilon_solution(k, offset, weights, epsilon, inverse_link,
                            tolerance=None, residual_tolerance=1e-8):
     """Check a solved fluctuation against its equation, whichever solver produced it.
 
@@ -249,11 +249,11 @@ def check_epsilon_solution(k, offset, weights, epsilon, g_inverse,
     offset -- (n_fit,) initial predictions on the link scale.
     weights -- (n_fit,) positive weights.
     epsilon -- the solver's returned fluctuation.
-    g_inverse -- the inverse link function.
+    inverse_link -- the inverse link function.
     tolerance -- the solver's epsilon tolerance, recorded in the diagnostic
         only; None records 1e-8 (default None).
     residual_tolerance -- largest allowed weighted-mean error
-        |sum(w * g_inverse(offset + epsilon)) - k| / sum(w), separate from the
+        |sum(w * inverse_link(offset + epsilon)) - k| / sum(w), separate from the
         solver's epsilon tolerance (default 1e-8).
 
     Returns:
@@ -271,7 +271,7 @@ def check_epsilon_solution(k, offset, weights, epsilon, g_inverse,
     if not np.isfinite(offset).all():
         raise ValueError('Offsets must be finite to check the epsilon solution.')
     with np.errstate(over='ignore', invalid='ignore'):
-        predictions = np.asarray(g_inverse(offset + epsilon))
+        predictions = np.asarray(inverse_link(offset + epsilon))
     if predictions.shape != offset.shape or not np.isfinite(predictions).all():
         raise ValueError('The inverse link produced invalid or overflowing predictions.')
     scale = weights.max()
@@ -293,8 +293,8 @@ def check_epsilon_solution(k, offset, weights, epsilon, g_inverse,
 
 
 LOGISTIC_LINK_FUNCTION_SUITE = {
-    'g': logit,
-    'g_inverse': expit,
+    'link': logit,
+    'inverse_link': expit,
     'regression': 'logistic',
     'estimate_epsilon': estimate_logistic_epsilon,
 }

@@ -8,7 +8,7 @@ from .link_function_suites import (
 )
 from .influence_functions import influence_cross_fitted, wald_inference
 from .cross_fitting import make_folds, default_strata, cross_fit_missing_data_tmle
-# TMLE-A's pi_RL fit takes any indicator and predictors, so it is reused
+# TMLE-A's confounder_observed model fit takes any indicator and predictors, so it is reused
 # unchanged for each stage.
 from .tmle_a import fit_pi_RL as fit_one_pi_RL
 
@@ -30,9 +30,10 @@ def columns_per_stage(lookback, n_missing_confounders):
     Returns:
     stage_column_counts -- list of n_missing_confounders+1 nondecreasing column counts, e.g.
         [0, 1, 2, 2, 4] for lookback [1, 1, 1, 2]. stage_column_counts[k-1] is the number of
-        missing_confounders columns used by the stage k pi_RL model and the stage k-1 backward
-        regression; stage_column_counts[n_missing_confounders] = n_missing_confounders covers the
-        outcome stage, which uses every column. Raises ValueError for an invalid lookback.
+        missing_confounders columns used by the stage k confounder_observed_model and the stage k-1
+        backward regression; stage_column_counts[n_missing_confounders] = n_missing_confounders
+        covers the outcome stage, which uses every column. Raises ValueError for an invalid
+        lookback.
     """
     if lookback is None:
         return list(range(n_missing_confounders + 1))
@@ -56,8 +57,8 @@ def fit_pi_RL(observed_confounders, missing_confounders, observed_through_stage,
     P(C_k = 1 | C_(k-1) = 1, observed_confounders, first stage_column_counts[k-1] columns of
     missing_confounders).
 
-    With stage_column_counts = [0, 1, ..., n_missing_confounders] these are exactly TMLE-B's pi_RL
-    fits. CVTMLEB calls this once per training set.
+    With stage_column_counts = [0, 1, ..., n_missing_confounders] these are exactly TMLE-B's
+    confounder_observed model fits. CVTMLEB calls this once per training set.
 
     Keyword arguments:
     observed_confounders -- (n_train, n_observed_confounders) fully observed confounders.
@@ -91,7 +92,7 @@ def fit_pi_RL(observed_confounders, missing_confounders, observed_through_stage,
                                  missing_confounders[rows, :stage_column_counts[stage - 1]])),
                 choices[stage - 1]))
         except Exception as error:
-            add_note(error, f'This pi_RL model is stage {stage}.')
+            add_note(error, f'This confounder_observed_model is stage {stage}.')
             raise
     return models
 
@@ -103,15 +104,15 @@ def CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, target
             lookback=None, groups=None, probability_bound=None):
     """Estimate E(Y^a) for each requested exposure with cross-fitted TMLE-B.
 
-    Inputs and options follow TMLEB, including a list-valued pi_RL estimator and
-    a list-valued estimate_eta_0. Each nuisance (pi_A, pi_RA, the n_missing_confounders pi_RLk,
-    eta_1 and each backward regression) is fitted once per training set, n_folds
-    times in all (observation models may be AlwaysObserved in a fold), and
-    enters targeting and inference through held-out predictions; training-row
-    predictions only build the next stage's pseudo-outcomes. Backward stage k-1
-    for fold v is fitted on fold v's training rows in C_k (train & observed_through_stage[:, k]), to
-    fold v's own targeted stage-k predictions. Step 3 and each backward
-    targeting step solve one pooled fluctuation per target over the eligible
+    Inputs and options follow TMLEB, including a list-valued confounder_observed estimator and
+    a list-valued estimate_backward_model. Each nuisance
+    (the exposure and exposure_observed models, the n_missing_confounders confounder_observed
+    models, the outcome model and each backward regression) is fitted once per training set, n_folds
+    times in all (observation models may be AlwaysObserved in a fold), and enters targeting and
+    inference through held-out predictions; training-row predictions only build the next stage's
+    pseudo-outcomes. Backward stage k-1 for fold v is fitted on fold v's training rows in C_k
+    (train & observed_through_stage[:, k]), to fold v's own targeted stage-k predictions. Step 3 and
+    each backward targeting step solve one pooled fluctuation per target over the eligible
     rows of all folds; the estimate is the mean of the held-out T_0
     predictions. The influence function and SE use each row's fold-specific
     nuisances (influence_functions.influence_cross_fitted). With n_missing_confounders = 1 this is
@@ -145,14 +146,14 @@ def CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, target
     return_inference -- as in TMLEB (default False).
     ci_level -- as in TMLEB (default 0.95).
     lookback -- one integer per missing_confounders column; None means all 1, TMLE-B's full
-        sequence. Entry lookback[k-1] sets the stage k pi_RL model and the
+        sequence. Entry lookback[k-1] sets the stage k confounder_observed_model and the
         stage k-1 backward regression to use the first k - lookback[k-1] missing_confounders
         columns: 1 uses columns 1, ..., k-1, 2 stops one column earlier, and so
         on. For example, [1, 1, 1, 2] gives 0, 1, 2, 2 columns: columns 3 and 4
         behave as one batch given columns 1 and 2. [1, 2, ..., n_missing_confounders] treats all
         columns as one batch. Entry k (1-based) must be in 1, ..., k and may
         exceed the previous entry by at most 1. Each stage still has its own
-        pi_RL model and targeting step. The reduced models need
+        confounder_observed_model and targeting step. The reduced models need
         P(C_k = 1 | C_(k-1) = 1, all confounders) to depend only on observed_confounders and the
         columns kept; otherwise the estimate can be biased. TMLE-B's other
         assumptions still apply (default None).
@@ -168,13 +169,13 @@ def CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, target
     With return_intermediates=True, a dictionary with TMLEB's keys plus
         folds: the (n,) fold labels;
         columns_per_stage: list of n_missing_confounders counts; entry k-1 is the number of
-            missing_confounders columns used by the stage k pi_RL model and the stage k-1 backward
-            regression (stage_column_counts[:-1]).
+            missing_confounders columns used by the stage k confounder_observed_model and the stage
+            k-1 backward regression (stage_column_counts[:-1]).
         The values that differ from TMLEB are
-        models: list of n_folds per-fold dictionaries of fitted pi models;
-        eta_1: list of n_folds per-fold outcome models;
-        eta_backward: dictionary from stage r = 0, ..., n_missing_confounders-1 to a list of n_folds
-            lists, each with one model per target;
+        models: list of n_folds per-fold dictionaries of fitted probability models;
+        outcome_model: list of n_folds per-fold outcome models;
+        backward_models: dictionary from stage r = 0, ..., n_missing_confounders-1 to a list of
+            n_folds lists, each with one model per target;
         T_initial, T_updated: dictionaries from stage r = 0, ..., n_missing_confounders to
             (n, n_targets) held-out predictions, both filled on C_r and NaN elsewhere (unlike
             TMLEB's initial predictions), so both stage 0 arrays are filled for
@@ -212,23 +213,25 @@ def CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, target
         raise TypeError('link_function_suite must be a dictionary.')
     link_function_suite = link_function_suite.copy()
     link_function_suite.setdefault('estimate_epsilon', estimate_epsilon_brent)
-    link_function_suite['estimate_eta_1'] = resolve_regression(link_function_suite, 'estimate_eta_1')
+    link_function_suite['estimate_outcome_model'] = resolve_regression(link_function_suite,
+                                                                       'estimate_outcome_model')
     n_missing_confounders = missing_confounders.shape[1]
-    backward_choices = link_function_suite.get('estimate_eta_0', link_function_suite.get('regression'))
+    backward_choices = link_function_suite.get('estimate_backward_model',
+                                               link_function_suite.get('regression'))
     if isinstance(backward_choices, list):
         if len(backward_choices) != n_missing_confounders:
-            raise ValueError(f'estimate_eta_0 must contain one choice per backward stage ({n_missing_confounders}).')
+            raise ValueError(f'estimate_backward_model must contain one choice per backward stage ({n_missing_confounders}).')
     else:
         backward_choices = [backward_choices] * n_missing_confounders
     backward_regressions = [
-        resolve_regression({'estimate_eta_0': choice}, 'estimate_eta_0')
+        resolve_regression({'estimate_backward_model': choice}, 'estimate_backward_model')
         for choice in backward_choices
     ]
-    link_function_suite['estimate_eta_0'] = backward_regressions
-    for name in ('g', 'g_inverse', 'estimate_epsilon'):
+    link_function_suite['estimate_backward_model'] = backward_regressions
+    for name in ('link', 'inverse_link', 'estimate_epsilon'):
         if not callable(link_function_suite.get(name)):
             raise ValueError(f'link_function_suite must provide callable {name!r}.')
-    if (link_function_suite['estimate_eta_1'] is estimate_logistic_regression
+    if (link_function_suite['estimate_outcome_model'] is estimate_logistic_regression
             and not np.isin(outcome, [0, 1]).all()):
         raise ValueError('The default logistic outcome estimator requires binary outcome.')
 
@@ -249,7 +252,7 @@ def CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, target
         observed_through_stage, stage_column_counts, labels,
         lambda train: fit_pi_RL(observed_confounders[train], missing_confounders[train],
                                 observed_through_stage[train], stage_column_counts,
-                                estimator_choices['pi_RL']),
+                                estimator_choices['confounder_observed']),
         estimator_choices, link_function_suite, backward_regressions,
         tolerance, residual_tolerance,
     )
@@ -259,9 +262,10 @@ def CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, target
         return estimates
 
     inference = wald_inference(estimates, influence_cross_fitted(
-        outcome, exposure, target_exposures, observed_through_stage, fit['T_updated'], fit['pi_A'],
-        fit['pi_RA'],
-        fit['pi_RL_cumulative'], estimates,
+        outcome, exposure, target_exposures, observed_through_stage, fit['T_updated'],
+        fit['exposure'],
+        fit['exposure_observed'],
+        fit['cumulative_confounder_observed_probability'], estimates,
     ), ci_level)
     if not return_intermediates:
         return dict(inference, target_exposures=target_exposures.copy())
@@ -278,12 +282,13 @@ def CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, target
         'target_exposures': target_exposures.copy(),
         'folds': labels,
         'columns_per_stage': stage_column_counts[:-1],
-        'models': [{key: f[key] for key in ('pi_A', 'pi_RA', 'pi_RL')} for f in fold_models],
-        'eta_1': [f['eta_1'] for f in fold_models],
+        'models': [{key: f[key] for key in ('exposure', 'exposure_observed',
+                                            'confounder_observed')} for f in fold_models],
+        'outcome_model': [f['outcome_model'] for f in fold_models],
         'T_q_initial': fit['T_initial'][n_missing_confounders],
         'epsilon_q': fit['fluctuations'][n_missing_confounders],
         'T_q_updated': fit['T_updated'][n_missing_confounders],
-        'eta_backward': {r: [f['eta_backward'][r] for f in fold_models] for r in backward},
+        'backward_models': {r: [f['backward_models'][r] for f in fold_models] for r in backward},
         'T_initial': fit['T_initial'],
         'nu_backward': {r: fit['fluctuations'][r] for r in backward},
         'T_updated': fit['T_updated'],

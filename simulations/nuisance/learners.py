@@ -1,12 +1,12 @@
 """Machine-learning learners for the pi (exposure/missingness) models.
 
-Only pi_A, pi_RA and pi_RL change; the outcome and backward regressions stay
-as the spec defines them, so e.g. specs_name='misspecified_outcome' with an ML
-learner tests whether flexible pi models rescue TMLE. Only TMLE gets the
-learner; CC, MI, ICE and IPW always use the spec's own models.
+Only exposure_probability, exposure_observed_probability and confounder_observed_probability change;
+the outcome and backward regressions stay as the spec defines them, so e.g.
+specs_name='misspecified_outcome' with an ML learner tests whether flexible probability models
+rescue TMLE. Only TMLE gets the learner; CC, MI, ICE and IPW always use the spec's own models.
 
 Learners:
-    spec           the spec's own pi models (no change)
+    spec           the spec's own probability models (no change)
     logistic_main  main-effects logistic regression (no interactions)
     spline         spline logistic regression (additive cubic splines on
                    continuous columns, binary columns as they are, L2 penalty)
@@ -44,7 +44,7 @@ from sklearn.preprocessing import SplineTransformer, StandardScaler
 from config import LEARNER_DEFAULTS as DEFAULT_PARAMS, PROBABILITY_BOUND  # noqa: F401
 from .working_models import DesignLogisticClassifier
 
-PI_KEYS = ('pi_A', 'pi_RA', 'pi_RL')
+PROBABILITY_MODEL_KEYS = ('exposure', 'exposure_observed', 'confounder_observed')
 LEARNERS = ('spec', 'logistic_main', 'spline', 'spline_int2', 'spline_int3')
 
 
@@ -206,7 +206,7 @@ def uses_pi(method_name):
 
 
 def apply_learner(models, learner, seed=0, params=None):
-    """Return a copy of models with the pi models swapped for a learner.
+    """Return a copy of models with the probability models swapped for a learner.
 
     With learner 'spec' the models are returned unchanged. Every learner but
     'spec' and 'logistic_main' also sets models['probability_bound'] to
@@ -220,12 +220,13 @@ def apply_learner(models, learner, seed=0, params=None):
     params -- overrides of a built-in learner's DEFAULT_PARAMS (default None).
 
     Returns:
-    a new dict; pi_A, pi_RA and pi_RL each get their own fresh learner.
+    a new dict; exposure_probability, exposure_observed_probability and
+    confounder_observed_probability each get their own fresh learner.
     """
     models = dict(models)
     name = learner_name(learner)
     if name != 'spec':
-        for key in PI_KEYS:
+        for key in PROBABILITY_MODEL_KEYS:
             models[key] = make_learner(learner, seed, params)
         if name != 'logistic_main':
             models['probability_bound'] = PROBABILITY_BOUND

@@ -1,4 +1,4 @@
-"""Ten covariates at small n: room for flexible pi models to overfit.
+"""Ten covariates at small n: room for flexible probability models to overfit.
 
 Three shapes, the same in the exposure and the outcome:
 

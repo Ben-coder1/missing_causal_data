@@ -124,12 +124,14 @@ class CrossFittedTMLETests(unittest.TestCase):
             labels = make_folds(len(outcome), 3, random_state=0)
             ids = np.round(observed_confounders[:, 0], 12)
             suite = dict(LOGISTIC_LINK_FUNCTION_SUITE,
-                         estimate_eta_1=RecordingRegression(id_column=2),
-                         estimate_eta_0=RecordingRegression(id_column=1))
+                         estimate_outcome_model=RecordingRegression(id_column=2),
+                         estimate_backward_model=RecordingRegression(id_column=1))
             FIT_LOG.clear()
             out = fit(outcome, exposure, observed_confounders, missing_confounders,
                       np.array([1, 0]), folds=labels,
-                      estimators={key: RecordingClassifier() for key in ('pi_A', 'pi_RA', 'pi_RL')},
+                      estimators={key: RecordingClassifier() for key in ('exposure',
+                                                                         'exposure_observed',
+                                                                         'confounder_observed')},
                       link_function_suite=suite, return_intermediates=True)
             np.testing.assert_array_equal(out['folds'], labels)
             self.assertGreater(len(FIT_LOG), 3 * 4)
@@ -206,7 +208,7 @@ class CrossFittedTMLETests(unittest.TestCase):
             make_folds(10, 1)
 
     def test_changing_a_fold_does_not_change_its_own_models(self):
-        # Change outcome in fold 0 only. Fold 0's eta_1 must not move; fold 1's must.
+        # Change outcome in fold 0 only. Fold 0's outcome_model must not move; fold 1's must.
         outcome, exposure, observed_confounders, missing_confounders = simulate(900, 8)
         labels = make_folds(len(outcome), 3, random_state=0)
         changed = np.where(labels == 0, 1 - outcome, outcome)
@@ -218,17 +220,17 @@ class CrossFittedTMLETests(unittest.TestCase):
         other = (labels == 1) & ~np.isnan(missing_confounders).any(axis=1)
         self.assertGreater(np.abs(first['T_q_initial'][other] - second['T_q_initial'][other]).max(), .01)
 
-        # The same for the pi models: drop missing_confounders in half of fold 0.
+        # The same for the probability models: drop missing_confounders in half of fold 0.
         changed = missing_confounders.copy()
         changed[np.flatnonzero(labels == 0)[::2], 0] = np.nan
         second = CVTMLEB(outcome, exposure, observed_confounders, changed, [1], folds=labels,
                          return_intermediates=True)
         for fold, same in ((0, True), (1, False)):
-            for key in ('pi_A', 'pi_RA'):
+            for key in ('exposure', 'exposure_observed'):
                 left, right = (out['models'][fold][key].predict_proba(np.column_stack((observed_confounders, np.zeros((len(outcome), 2)))))
                                for out in (first, second))
                 self.assertEqual(np.array_equal(left, right), same)
-            left, right = (out['models'][fold]['pi_RL'][0].predict_proba(observed_confounders) for out in (first, second))
+            left, right = (out['models'][fold]['confounder_observed'][0].predict_proba(observed_confounders) for out in (first, second))
             self.assertEqual(np.array_equal(left, right), same)
 
     def test_default_lookback_is_tmle_b(self):
@@ -258,7 +260,8 @@ class CrossFittedTMLETests(unittest.TestCase):
         self.assertEqual(out['columns_per_stage'], [0, 1, 2, 2])
         # 2 observed_confounders columns plus the known missing_confounders columns.
         for models in out['models']:
-            self.assertEqual([model.n_features_in_ for model in models['pi_RL']], [2, 3, 4, 4])
+            self.assertEqual([model.n_features_in_ for model in models['confounder_observed']],
+                             [2, 3, 4, 4])
         np.testing.assert_allclose(out['influence'].mean(axis=0), 0, atol=1e-7)
         # Stages 2 and 3 have the same regression target, so logistic nu is zero.
         np.testing.assert_allclose(out['nu_backward'][2], 0, atol=1e-8)
@@ -285,7 +288,8 @@ class CrossFittedTMLETests(unittest.TestCase):
                         lookback=lookback)
 
     def test_lookback_weights_match_direct_fits(self):
-        # Oracle: refit every pi_RL stage by hand with exactly the allowed columns.
+        # Oracle: refit every confounder_observed_model stage by hand with exactly the allowed
+        # columns.
         outcome, exposure, observed_confounders, missing_confounders = simulate(2500, 14,
                                                                                 n_missing_confounders=4)
         labels = make_folds(len(outcome), 3, random_state=0)
@@ -302,7 +306,7 @@ class CrossFittedTMLETests(unittest.TestCase):
                 rows = (labels == fold) & observed_through_stage[:, stage - 1]
                 direct = LogisticRegression(C=np.inf, max_iter=2000).fit(X[train],
                                                                          observed_through_stage[train, stage])
-                fitted = out['models'][fold]['pi_RL'][stage - 1].predict_proba(X[rows])[:, 1]
+                fitted = out['models'][fold]['confounder_observed'][stage - 1].predict_proba(X[rows])[:, 1]
                 np.testing.assert_allclose(fitted, direct.predict_proba(X[rows])[:, 1], atol=1e-3)
 
     def test_lookback_regressions_and_weights_use_only_allowed_columns(self):
@@ -317,7 +321,7 @@ class CrossFittedTMLETests(unittest.TestCase):
             log.append(np.array(X))
             return estimate_logistic_regression(X, y)
 
-        suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, estimate_eta_0=record)
+        suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, estimate_backward_model=record)
         out = CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, [1],
                       folds=labels, lookback=[1, 1, 1, 2],
                       link_function_suite=suite, return_intermediates=True)
@@ -339,7 +343,7 @@ class CrossFittedTMLETests(unittest.TestCase):
                 for earlier_stage, kept in enumerate([0, 1, 2, 2][:stage]):
                     X = np.column_stack((observed_confounders[rows],
                                          missing_confounders[rows, :kept]))
-                    product *= out['models'][fold]['pi_RL'][earlier_stage].predict_proba(X)[:, -1]
+                    product *= out['models'][fold]['confounder_observed'][earlier_stage].predict_proba(X)[:, -1]
                 weight[rows] = 1 / product
             rows = observed_through_stage[:, stage]
             residual = out['T_updated'][stage][rows, 0] - out['T_updated'][stage - 1][rows, 0]
@@ -372,7 +376,8 @@ class CrossFittedTMLETests(unittest.TestCase):
         psi = np.array([truth(1), truth(0)])
         forest = Bounded(RandomForestClassifier(n_estimators=100, min_samples_leaf=5, random_state=0))
         regressor = Bounded(RandomForestRegressor(n_estimators=100, min_samples_leaf=5, random_state=0))
-        estimators = {key: forest for key in ('pi_A', 'pi_RA', 'pi_RL')}
+        estimators = {key: forest for key in ('exposure', 'exposure_observed',
+                                              'confounder_observed')}
         suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, regression=regressor)
         results = {'CVTMLEB': [], 'TMLEB': []}
         for rep in range(reps):
