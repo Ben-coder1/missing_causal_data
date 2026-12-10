@@ -4,6 +4,7 @@ import numpy as np
 from .model_dictionaries import AlwaysObserved
 from .probability_helpers import (
     make_estimator, fit_exposure_model, fit_exposure_observed_model, fit_probability_model,
+    inverse_targeting_weights,
     predict_class_probability,
     resolve_estimators,
 )
@@ -157,9 +158,7 @@ def target_outcome_predictions(outcome, exposure, confounders, observed_confound
         denominator = (
             exposure_probability * exposure_observed_probability * confounder_observed_probability
         )
-        if np.any(denominator == 0):
-            raise ValueError('Targeting probability product underflowed to zero.')
-        weights = 1 / denominator
+        weights = inverse_targeting_weights(denominator)
         offset = link_function_suite['link'](initial_outcome_predictions[selected, target_index])
         weighted_outcome_sum = np.sum(weights * outcome[selected])
 
@@ -233,8 +232,10 @@ def target_baseline_predictions(targeted_outcome_predictions, initial_baseline_p
     targeted_baseline_predictions -- (n, n_targets) targeted final predictions for every subject.
     diagnostics -- list of n_targets dictionaries from check_fluctuation_solution.
     """
-    weights = 1 / predict_class_probability(models['confounder_observed'],
-                                            observed_confounders[all_confounders_observed], True)
+    confounder_observed_probability = predict_class_probability(
+        models['confounder_observed'], observed_confounders[all_confounders_observed], True,
+    )
+    weights = inverse_targeting_weights(confounder_observed_probability)
     X_all = np.column_stack((np.ones(len(observed_confounders)), observed_confounders))
     baseline_fluctuation = np.empty(len(baseline_models))
     targeted_baseline_predictions = np.empty((len(observed_confounders), len(baseline_models)))

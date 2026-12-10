@@ -181,6 +181,17 @@ def check_probabilities(probabilities, allow_zero):
         raise ValueError('Targeting requires predicted probabilities in (0, 1]; no clipping is applied.')
 
 
+def inverse_targeting_weights(denominator):
+    """Invert targeting probability products, rejecting zero products and nonfinite weights."""
+    if np.any(denominator == 0):
+        raise ValueError('Targeting probability product underflowed to zero.')
+    with np.errstate(over='ignore'):
+        weights = 1 / denominator
+    if not np.isfinite(weights).all():
+        raise ValueError('Targeting weights must be finite; inverse probabilities overflowed.')
+    return weights
+
+
 class BoundedClassifier:
     """A probability model whose predicted probabilities are clipped to [bound, 1 - bound].
 

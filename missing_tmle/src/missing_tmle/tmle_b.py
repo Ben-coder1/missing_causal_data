@@ -4,6 +4,7 @@ import numpy as np
 from .model_dictionaries import AlwaysObserved
 from .probability_helpers import (
     make_estimator, fit_exposure_model, fit_exposure_observed_model, fit_probability_model,
+    inverse_targeting_weights,
     predict_class_probability,
     resolve_estimators,
 )
@@ -152,12 +153,7 @@ def target_outcome_predictions(outcome, exposure, confounders, observed_confound
             X = np.column_stack((observed_confounders[selected],
                                  missing_confounders[selected, :stage]))
             denominator *= predict_class_probability(model, X, True)
-        if np.any(denominator == 0):
-            raise ValueError('Targeting probability product underflowed to zero.')
-        with np.errstate(over='ignore'):
-            weights = 1 / denominator
-        if not np.isfinite(weights).all():
-            raise ValueError('Targeting weights must be finite; inverse probabilities overflowed.')
+        weights = inverse_targeting_weights(denominator)
 
         all_offsets = link_function_suite['link'](
             initial_outcome_predictions[all_confounders_observed, target_index]
@@ -292,12 +288,7 @@ def target_previous_stage(targeted_current_stage, initial_previous_stage, previo
                              missing_confounders[selected, :earlier_stage]))
         denominator *= predict_class_probability(models['confounder_observed'][earlier_stage], X,
                                                  True)
-    if np.any(denominator == 0):
-        raise ValueError('Targeting probability product underflowed to zero.')
-    with np.errstate(over='ignore'):
-        weights = 1 / denominator
-    if not np.isfinite(weights).all():
-        raise ValueError('Targeting weights must be finite; inverse probabilities overflowed.')
+    weights = inverse_targeting_weights(denominator)
 
     X_predict = np.column_stack((
         np.ones(predict_on.sum()), observed_confounders[predict_on],

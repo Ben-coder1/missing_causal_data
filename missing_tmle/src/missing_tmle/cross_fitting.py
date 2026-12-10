@@ -36,6 +36,7 @@ from .probability_helpers import (
     add_note,
     fit_exposure_model,
     fit_exposure_observed_model,
+    inverse_targeting_weights,
     predict_class_probability,
 )
 from .outcome_helpers import fit_outcome_model, predict_initial_outcome
@@ -247,28 +248,6 @@ def _update(link_function_suite, initial, fluctuation, context):
         raise ValueError('The inverse link overflowed or produced nonfinite predictions.')
     warn_inverse_link_boundaries(updated, link_function_suite['inverse_link'], context)
     return updated
-
-
-def _inverse_weights(denominator):
-    """Turn probability products into finite targeting weights.
-
-    Keyword arguments:
-    denominator -- 1D array of probability products on the fitting rows:
-        exposure_probability[rows, j] * exposure_observed_probability[rows] *
-        cumulative[rows, n_stages] with rows = complete_case & (exposure == a_j) in step 3, or
-        cumulative[observed_through_stage[:, k], k] in step 4(B).
-
-    Returns:
-    weights -- 1 / denominator, all finite. Raises ValueError if any product
-        is zero or any weight is nonfinite.
-    """
-    if np.any(denominator == 0):
-        raise ValueError('Targeting probability product underflowed to zero.')
-    with np.errstate(over='ignore'):
-        weights = 1 / denominator
-    if not np.isfinite(weights).all():
-        raise ValueError('Targeting weights must be finite; inverse probabilities overflowed.')
-    return weights
 
 
 def _shift_chains(chains, labels, observed, stage, target_index, fluctuation, link_function_suite):
@@ -566,7 +545,7 @@ def target_outcome_predictions_cross_fitted(outcome, exposure, complete_case,
     diagnostics = []
     for target_index, target_exposure in enumerate(target_exposures):
         selected = complete_case & (exposure == target_exposure)
-        weights = _inverse_weights(
+        weights = inverse_targeting_weights(
             exposure_probability[selected, target_index]
             * exposure_observed_probability[selected]
             * cumulative[selected, n_stages]
@@ -699,7 +678,7 @@ def target_previous_stage(targeted_current_stage, initial_stage_predictions, obs
     """
     previous_stage = stage - 1
     selected = observed_through_stage[:, stage]
-    weights = _inverse_weights(cumulative[selected, stage])
+    weights = inverse_targeting_weights(cumulative[selected, stage])
     if not np.isfinite(targeted_current_stage[selected]).all():
         raise ValueError('Updated pseudo-outcomes must be finite on the fitting sample.')
     targeted_stage_predictions = np.full_like(initial_stage_predictions, np.nan)
