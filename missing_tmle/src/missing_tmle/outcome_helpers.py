@@ -10,8 +10,8 @@ def fit_eta_1(outcome, exposure, confounders, complete_case, link_function_suite
     Keyword arguments:
     outcome -- (n,) outcome.
     exposure -- (n,) exposure, np.nan where missing.
-    confounders -- (n, p+q) all confounders [observed_confounders, missing_confounders], np.nan
-        where missing.
+    confounders -- (n, n_observed_confounders+n_missing_confounders) all confounders
+        [observed_confounders, missing_confounders], np.nan where missing.
     complete_case -- (n,) boolean complete-case mask: exposure observed and every confounder
         observed. Only these rows are used.
     link_function_suite -- resolved link function suite; its estimate_eta_1
@@ -37,23 +37,23 @@ def predict_T_1_initial(eta_1, confounders, all_confounders_observed, target_exp
 
     Keyword arguments:
     eta_1 -- fitted outcome model from fit_eta_1.
-    confounders -- (n, p+q) all confounders [observed_confounders, missing_confounders], np.nan
-        where missing.
+    confounders -- (n, n_observed_confounders+n_missing_confounders) all confounders
+        [observed_confounders, missing_confounders], np.nan where missing.
     all_confounders_observed -- (n,) boolean mask of the rows to predict on, normally the rows with
         every confounder observed (TMLE-B passes observed_through_stage[:, -1]; the cross-fitted
         versions pass a fold's rows within that mask).
-    target_exposures -- (J,) target exposure values.
+    target_exposures -- (n_targets,) target exposure values.
 
     Returns:
-    T_1_initial -- (n, J) array; column j holds the predictions at exposure = a[j] on
+    T_1_initial -- (n, n_targets) array; column j holds the predictions at exposure = a[j] on
         the all_confounders_observed rows and NaN elsewhere.
     """
     T_1_initial = np.full((len(confounders), len(target_exposures)), np.nan)
-    for j, target_exposure in enumerate(target_exposures):
+    for target_index, target_exposure in enumerate(target_exposures):
         X = np.column_stack((
             np.ones(all_confounders_observed.sum()),
             np.full(all_confounders_observed.sum(), target_exposure),
             confounders[all_confounders_observed],
         ))
-        T_1_initial[all_confounders_observed, j] = eta_1.predict(X)
+        T_1_initial[all_confounders_observed, target_index] = eta_1.predict(X)
     return T_1_initial

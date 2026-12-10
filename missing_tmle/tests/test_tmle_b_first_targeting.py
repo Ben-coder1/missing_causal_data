@@ -29,11 +29,11 @@ class ConstantProbability:
 
 
 class FirstTargetingTests(unittest.TestCase):
-    def make_case(self, q):
+    def make_case(self, n_missing_confounders):
         rng = np.random.default_rng(72)
         n = 600
         observed_confounders = rng.normal(size=(n, 2))
-        missing_confounders = rng.normal(size=(n, q))
+        missing_confounders = rng.normal(size=(n, n_missing_confounders))
         exposure = rng.integers(0, 3, n).astype(float)
         outcome = rng.binomial(1, expit(-.3 + .3 * exposure + .2 * observed_confounders[:, 0]))
         exposure[::5] = np.nan
@@ -72,29 +72,29 @@ class FirstTargetingTests(unittest.TestCase):
         self.assertEqual(epsilon.shape, (2,))
         self.assertTrue(np.isnan(updated[~all_confounders_observed]).all())
         self.assertTrue((all_confounders_observed & np.isnan(exposure)).any())
-        for j, target_exposure in enumerate(targets):
+        for target_index, target_exposure in enumerate(targets):
             selected = complete_case & (exposure == target_exposure)
             exposure_column = list(models['pi_A'].classes_).index(target_exposure)
             denominator = models['pi_A'].predict_proba(confounders[selected])[:, exposure_column]
             denominator *= models['pi_RA'].predict_proba(confounders[selected])[:, 1]
-            for k, model in enumerate(models['pi_RL']):
+            for stage, model in enumerate(models['pi_RL']):
                 X = np.column_stack((observed_confounders[selected],
-                                     missing_confounders[selected, :k]))
+                                     missing_confounders[selected, :stage]))
                 denominator *= model.predict_proba(X)[:, 1]
             weights = 1 / denominator
             fit = sm.GLM(
                 outcome[selected], np.ones((selected.sum(), 1)),
-                family=sm.families.Binomial(), offset=logit(initial[selected, j]),
+                family=sm.families.Binomial(), offset=logit(initial[selected, target_index]),
                 freq_weights=weights,
             ).fit()
-            self.assertAlmostEqual(epsilon[j], fit.params[0], places=7)
-            residual = np.sum(weights * (outcome[selected] - updated[selected, j])) / weights.sum()
+            self.assertAlmostEqual(epsilon[target_index], fit.params[0], places=7)
+            residual = np.sum(weights * (outcome[selected] - updated[selected, target_index])) / weights.sum()
             self.assertLess(abs(residual), 1e-9)
             np.testing.assert_allclose(
-                updated[all_confounders_observed, j],
-                expit(logit(initial[all_confounders_observed, j]) + epsilon[j]),
+                updated[all_confounders_observed, target_index],
+                expit(logit(initial[all_confounders_observed, target_index]) + epsilon[target_index]),
             )
-            self.assertTrue(diagnostics[j]['converged'])
+            self.assertTrue(diagnostics[target_index]['converged'])
 
     def test_one_confounder_matches_tmle_a_first_targeting(self):
         args = self.make_case(1)

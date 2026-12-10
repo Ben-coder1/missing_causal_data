@@ -62,13 +62,13 @@ class TMLEBProbabilityTests(unittest.TestCase):
     def test_single_method_for_arbitrary_number_of_confounders(self):
         rng = np.random.default_rng(23)
         observed_confounders = rng.normal(size=(500, 2))
-        for q in (1, 2, 5):
-            with self.subTest(q=q):
-                missing_confounders = rng.normal(size=(500, q))
+        for n_missing_confounders in (1, 2, 5):
+            with self.subTest(n_missing_confounders=n_missing_confounders):
+                missing_confounders = rng.normal(size=(500, n_missing_confounders))
                 missing_confounders[rng.random(missing_confounders.shape) < .15] = np.nan
                 models = fit_pi_RL(observed_confounders, missing_confounders, 'logistic')
-                self.assertEqual(len(models), q)
-                self.assertEqual(len({id(model) for model in models}), q)
+                self.assertEqual(len(models), n_missing_confounders)
+                self.assertEqual(len({id(model) for model in models}), n_missing_confounders)
                 self.assertTrue(all(hasattr(model, 'classes_') for model in models))
 
     def test_partial_rows_and_independent_copies_of_supplied_model(self):

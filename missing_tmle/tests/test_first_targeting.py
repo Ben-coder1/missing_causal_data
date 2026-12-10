@@ -122,14 +122,14 @@ class FirstTargetingTests(unittest.TestCase):
         np.testing.assert_array_equal(shared.call_args_list[0].args[1], outcome[complete_case])
         X = np.column_stack((np.ones(all_confounders_observed.sum()),
                              observed_confounders[all_confounders_observed]))
-        for j in range(len(targets)):
-            call = shared.call_args_list[j + 1]
+        for target_index in range(len(targets)):
+            call = shared.call_args_list[target_index + 1]
             np.testing.assert_array_equal(call.args[0], X)
             np.testing.assert_array_equal(call.args[1],
-                                          result['T_1_updated'][all_confounders_observed, j])
-            reference = sm.GLM(result['T_1_updated'][all_confounders_observed, j], X,
+                                          result['T_1_updated'][all_confounders_observed, target_index])
+            reference = sm.GLM(result['T_1_updated'][all_confounders_observed, target_index], X,
                                family=sm.families.Binomial()).fit()
-            np.testing.assert_allclose(result['T_0_initial'][all_confounders_observed, j],
+            np.testing.assert_allclose(result['T_0_initial'][all_confounders_observed, target_index],
                                        reference.predict(X))
         self.assertTrue(np.isnan(result['T_0_initial'][~all_confounders_observed]).all())
         self.assertNotIn('estimate_eta_0', suite)
@@ -233,7 +233,7 @@ class FirstTargetingTests(unittest.TestCase):
         self.assertTrue(np.isnan(updated[~all_confounders_observed]).all())
         self.assertTrue(np.isfinite(updated[all_confounders_observed & np.isnan(exposure)]).all())
         np.testing.assert_array_equal(result['target_exposures'], targets)
-        for j, target_exposure in enumerate(targets):
+        for target_index, target_exposure in enumerate(targets):
             selected = complete_case & (exposure == target_exposure)
             models = result['models']
             predict = tmle.predict_class_probability
@@ -242,12 +242,13 @@ class FirstTargetingTests(unittest.TestCase):
                 * predict(models['pi_RA'], confounders[selected], True)
                 * predict(models['pi_RL'], observed_confounders[selected], True)
             )
-            residual = np.average(outcome[selected] - updated[selected, j], weights=weights)
+            residual = np.average(outcome[selected] - updated[selected, target_index],
+                                  weights=weights)
             self.assertAlmostEqual(residual, 0, places=8)
             np.testing.assert_allclose(
-                updated[all_confounders_observed, j],
-                expit(logit(result['T_1_initial'][all_confounders_observed, j])
-                                      + result['epsilon_1'][j]))
+                updated[all_confounders_observed, target_index],
+                expit(logit(result['T_1_initial'][all_confounders_observed, target_index])
+                                      + result['epsilon_1'][target_index]))
 
         # Step 5 uses fractional T_1 responses only on all_confounders_observed == 1, but
         # generates updated T_0 predictions for the entire original sample.
@@ -257,19 +258,19 @@ class FirstTargetingTests(unittest.TestCase):
         weights_0 = 1 / predict(result['models']['pi_RL'],
                                 observed_confounders[all_confounders_observed], True)
         X_all = np.column_stack((np.ones(n), observed_confounders))
-        for j in range(len(targets)):
-            residual = np.average(updated[all_confounders_observed, j] - updated_0[all_confounders_observed, j],
+        for target_index in range(len(targets)):
+            residual = np.average(updated[all_confounders_observed, target_index] - updated_0[all_confounders_observed, target_index],
                                   weights=weights_0)
             self.assertAlmostEqual(residual, 0, places=8)
-            offset = logit(result['T_0_initial'][all_confounders_observed, j])
-            reference = sm.GLM(updated[all_confounders_observed, j],
+            offset = logit(result['T_0_initial'][all_confounders_observed, target_index])
+            reference = sm.GLM(updated[all_confounders_observed, target_index],
                                np.ones((all_confounders_observed.sum(), 1)),
                                offset=offset, freq_weights=weights_0,
                                family=sm.families.Binomial()).fit()
-            self.assertAlmostEqual(result['epsilon_0'][j], reference.params[0], places=7)
-            expected = expit(logit(result['eta_0'][j].predict(X_all))
+            self.assertAlmostEqual(result['epsilon_0'][target_index], reference.params[0], places=7)
+            expected = expit(logit(result['eta_0'][target_index].predict(X_all))
                              + reference.params[0])
-            np.testing.assert_allclose(updated_0[:, j], expected, atol=1e-8)
+            np.testing.assert_allclose(updated_0[:, target_index], expected, atol=1e-8)
 
         # Step 6 averages all n subjects, preserves target order, and returns
         # only the estimates by default (including a length-one array).
@@ -288,7 +289,8 @@ class FirstTargetingTests(unittest.TestCase):
         np.testing.assert_allclose(single, estimates[:1])
 
     def test_pi_RL_regresses_all_confounders_observed_on_L_O_for_everyone(self):
-        # With q = 2 columns missing separately, all_confounders_observed must mean "every
+        # With n_missing_confounders = 2 columns missing separately, all_confounders_observed must
+        # mean "every
         # missing_confounders
         # column observed": a row missing only L_M2 counts as all_confounders_observed = 0. The
         # model is fitted on all n rows, including rows with exposure missing, with

@@ -544,17 +544,17 @@ class Scenario:
         """Turn draw()'s dict into ObservedData: indicators become R_A (n,) and
         R_L (n, q) masks (one indicator repeated across columns for 'joint'
         and 'A'), and A and L_M are set to NaN where not observed."""
-        q = len(self.missing_confounder_names)
+        n_missing_confounders = len(self.missing_confounder_names)
         if self.structure == 'joint':
             exposure_observed = data['R'].astype(bool)
-            each_confounder_observed = np.column_stack([exposure_observed] * q)
+            each_confounder_observed = np.column_stack([exposure_observed] * n_missing_confounders)
         elif self.structure == 'A':
             exposure_observed = data['R_A'].astype(bool)
-            each_confounder_observed = np.column_stack([data['R_L'].astype(bool)] * q)
+            each_confounder_observed = np.column_stack([data['R_L'].astype(bool)] * n_missing_confounders)
         else:
             exposure_observed = data['R_A'].astype(bool)
             each_confounder_observed = np.column_stack(
-                [data[f'R_L{k}'] for k in range(1, q + 1)]).astype(bool)
+                [data[f'R_L{k}'] for k in range(1, n_missing_confounders + 1)]).astype(bool)
         missing_confounders = np.column_stack([data[name] for name in self.missing_confounder_names])
         missing_confounders_with_nan = np.where(each_confounder_observed, missing_confounders,
                                                 np.nan)

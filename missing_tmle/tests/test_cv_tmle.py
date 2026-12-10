@@ -30,11 +30,12 @@ from missing_tmle.tmle_b import fit_pi_RL as FIT_PI_RL_B  # noqa: E402
 warnings.filterwarnings('ignore', category=FutureWarning)
 
 
-def simulate(n, seed, q=2, joint=False):
-    """Binary exposure and outcome, continuous observed_confounders, q continuous missing_confounders, MAR-style missingness."""
+def simulate(n, seed, n_missing_confounders=2, joint=False):
+    """Binary exposure and outcome, continuous observed_confounders, n_missing_confounders continuous missing_confounders, MAR-style missingness."""
     rng = np.random.default_rng(seed)
     observed_confounders = rng.normal(size=(n, 2))
-    missing_confounders = rng.normal(size=(n, q)) + .5 * observed_confounders[:, :1]
+    missing_confounders = rng.normal(size=(n,
+                                           n_missing_confounders)) + .5 * observed_confounders[:, :1]
     exposure = rng.binomial(1,
                             expit(-.2 + .5 * observed_confounders[:, 0] - .4 * missing_confounders[:, 0])).astype(float)
     outcome = rng.binomial(1,
@@ -43,18 +44,19 @@ def simulate(n, seed, q=2, joint=False):
         observed = rng.random(n) < expit(1.5 + .5 * observed_confounders[:, 0])
         missing_confounders[~observed] = np.nan
     else:
-        for k in range(q):
-            observed = rng.random(n) < expit(1.5 + .5 * observed_confounders[:, 0] - .2 * k)
-            missing_confounders[~observed, k] = np.nan
+        for stage in range(n_missing_confounders):
+            observed = rng.random(n) < expit(1.5 + .5 * observed_confounders[:, 0] - .2 * stage)
+            missing_confounders[~observed, stage] = np.nan
     exposure_observed = rng.random(n) < expit(1.5 + .3 * observed_confounders[:, 0])
     exposure[~exposure_observed] = np.nan
     return outcome, exposure, observed_confounders, missing_confounders
 
 
-def truth(target_exposure, q=2, n=2_000_000, seed=99):
+def truth(target_exposure, n_missing_confounders=2, n=2_000_000, seed=99):
     rng = np.random.default_rng(seed)
     observed_confounders = rng.normal(size=(n, 2))
-    missing_confounders = rng.normal(size=(n, q)) + .5 * observed_confounders[:, :1]
+    missing_confounders = rng.normal(size=(n,
+                                           n_missing_confounders)) + .5 * observed_confounders[:, :1]
     return expit(-.5 + target_exposure + .4 * observed_confounders[:, 1] + .5 * missing_confounders.sum(axis=1)).mean()
 
 
@@ -154,7 +156,8 @@ class CrossFittedTMLETests(unittest.TestCase):
             self.assertTrue(np.isfinite(out['T_0_updated']).all())
 
     def test_a_and_b_agree_with_one_partially_observed_confounder(self):
-        outcome, exposure, observed_confounders, missing_confounders = simulate(1200, 3, q=1)
+        outcome, exposure, observed_confounders, missing_confounders = simulate(1200, 3,
+                                                                                n_missing_confounders=1)
         target_exposures = np.array([1, 0])
         left = CVTMLEA(outcome, exposure, observed_confounders, missing_confounders,
                        target_exposures, folds=4, random_state=5, return_inference=True)
@@ -229,14 +232,16 @@ class CrossFittedTMLETests(unittest.TestCase):
             self.assertEqual(np.array_equal(left, right), same)
 
     def test_default_lookback_is_tmle_b(self):
-        outcome, exposure, observed_confounders, missing_confounders = simulate(1500, 9, q=3)
+        outcome, exposure, observed_confounders, missing_confounders = simulate(1500, 9,
+                                                                                n_missing_confounders=3)
         observed_through_stage = np.column_stack((np.ones(len(outcome), dtype=bool),
                              np.logical_and.accumulate(~np.isnan(missing_confounders), axis=1)))
         new = CVTMLEB_MODULE.fit_pi_RL(observed_confounders, missing_confounders,
                                        observed_through_stage, [0, 1, 2, 3], 'logistic')
         old = FIT_PI_RL_B(observed_confounders, missing_confounders, 'logistic')
-        for k, (left, right) in enumerate(zip(new, old)):
-            X = np.column_stack((observed_confounders, np.nan_to_num(missing_confounders[:, :k])))
+        for stage, (left, right) in enumerate(zip(new, old)):
+            X = np.column_stack((observed_confounders,
+                                 np.nan_to_num(missing_confounders[:, :stage])))
             np.testing.assert_array_equal(left.predict_proba(X), right.predict_proba(X))
         np.testing.assert_array_equal(
             CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, [1, 0],
@@ -245,7 +250,8 @@ class CrossFittedTMLETests(unittest.TestCase):
                     random_state=0, lookback=[1, 1, 1]))
 
     def test_lookback_ignores_the_skipped_column(self):
-        outcome, exposure, observed_confounders, missing_confounders = simulate(3000, 10, q=4)
+        outcome, exposure, observed_confounders, missing_confounders = simulate(3000, 10,
+                                                                                n_missing_confounders=4)
         out = CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, [1, 0],
                       random_state=0, lookback=[1, 1, 1, 2],
                       return_intermediates=True)
@@ -260,7 +266,8 @@ class CrossFittedTMLETests(unittest.TestCase):
         np.testing.assert_allclose(out['T_updated'][2][c3], out['T_updated'][3][c3], atol=1e-6)
 
     def test_full_lookback_is_close_to_a(self):
-        outcome, exposure, observed_confounders, missing_confounders = simulate(4000, 11, q=3)
+        outcome, exposure, observed_confounders, missing_confounders = simulate(4000, 11,
+                                                                                n_missing_confounders=3)
         folds = make_folds(len(outcome), 5, random_state=0)
         left = CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, [1, 0],
                        folds=folds, lookback=[1, 2, 3], return_inference=True)
@@ -270,7 +277,8 @@ class CrossFittedTMLETests(unittest.TestCase):
         np.testing.assert_allclose(left['se'], right['se'], rtol=.1)
 
     def test_invalid_lookback_raises(self):
-        outcome, exposure, observed_confounders, missing_confounders = simulate(400, 12, q=3)
+        outcome, exposure, observed_confounders, missing_confounders = simulate(400, 12,
+                                                                                n_missing_confounders=3)
         for lookback in ([1, 1], [1, 1, 1.5], [2, 1, 1], [1, 0, 1], [1, 1, 4], [1, 1, 3], [True, 1, 1], 2):
             with self.assertRaisesRegex(ValueError, 'lookback'):
                 CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, [1],
@@ -278,7 +286,8 @@ class CrossFittedTMLETests(unittest.TestCase):
 
     def test_lookback_weights_match_direct_fits(self):
         # Oracle: refit every pi_RL stage by hand with exactly the allowed columns.
-        outcome, exposure, observed_confounders, missing_confounders = simulate(2500, 14, q=4)
+        outcome, exposure, observed_confounders, missing_confounders = simulate(2500, 14,
+                                                                                n_missing_confounders=4)
         labels = make_folds(len(outcome), 3, random_state=0)
         seen = np.logical_and.accumulate(~np.isnan(missing_confounders), axis=1)
         observed_through_stage = np.column_stack((np.ones(len(outcome), dtype=bool), seen))
@@ -286,18 +295,19 @@ class CrossFittedTMLETests(unittest.TestCase):
         out = CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, [1],
                       folds=labels, lookback=[1, 1, 1, 2],
                       return_intermediates=True)
-        for v in range(3):
-            for k, count in enumerate(columns, start=1):
+        for fold in range(3):
+            for stage, count in enumerate(columns, start=1):
                 X = np.column_stack((observed_confounders, missing_confounders[:, :count]))
-                train = (labels != v) & observed_through_stage[:, k - 1]
-                rows = (labels == v) & observed_through_stage[:, k - 1]
+                train = (labels != fold) & observed_through_stage[:, stage - 1]
+                rows = (labels == fold) & observed_through_stage[:, stage - 1]
                 direct = LogisticRegression(C=np.inf, max_iter=2000).fit(X[train],
-                                                                         observed_through_stage[train, k])
-                fitted = out['models'][v]['pi_RL'][k - 1].predict_proba(X[rows])[:, 1]
+                                                                         observed_through_stage[train, stage])
+                fitted = out['models'][fold]['pi_RL'][stage - 1].predict_proba(X[rows])[:, 1]
                 np.testing.assert_allclose(fitted, direct.predict_proba(X[rows])[:, 1], atol=1e-3)
 
     def test_lookback_regressions_and_weights_use_only_allowed_columns(self):
-        outcome, exposure, observed_confounders, missing_confounders = simulate(1500, 15, q=4)
+        outcome, exposure, observed_confounders, missing_confounders = simulate(1500, 15,
+                                                                                n_missing_confounders=4)
         observed_through_stage = np.column_stack((np.ones(len(outcome), dtype=bool),
                              np.logical_and.accumulate(~np.isnan(missing_confounders), axis=1)))
         labels = make_folds(len(outcome), 3, random_state=0)
@@ -312,27 +322,27 @@ class CrossFittedTMLETests(unittest.TestCase):
                       folds=labels, lookback=[1, 1, 1, 2],
                       link_function_suite=suite, return_intermediates=True)
         expected = []
-        for k, count in ((4, 2), (3, 2), (2, 1), (1, 0)):
-            for v in range(3):
-                rows = (labels != v) & observed_through_stage[:, k]
+        for stage, count in ((4, 2), (3, 2), (2, 1), (1, 0)):
+            for fold in range(3):
+                rows = (labels != fold) & observed_through_stage[:, stage]
                 expected.append(np.column_stack((np.ones(rows.sum()), observed_confounders[rows],
                                                  missing_confounders[rows, :count])))
         self.assertEqual(len(log), len(expected))
         for left, right in zip(log, expected):
             np.testing.assert_array_equal(left, right)
         # The stage-0 residual equation, with weights rebuilt from the stage models.
-        for k, count in ((4, 2), (3, 2), (2, 1), (1, 0)):
+        for stage, count in ((4, 2), (3, 2), (2, 1), (1, 0)):
             weight = np.full(len(outcome), np.nan)
-            for v in range(3):
-                rows = (labels == v) & observed_through_stage[:, k]
+            for fold in range(3):
+                rows = (labels == fold) & observed_through_stage[:, stage]
                 product = np.ones(rows.sum())
-                for h, kept in enumerate([0, 1, 2, 2][:k]):
+                for earlier_stage, kept in enumerate([0, 1, 2, 2][:stage]):
                     X = np.column_stack((observed_confounders[rows],
                                          missing_confounders[rows, :kept]))
-                    product *= out['models'][v]['pi_RL'][h].predict_proba(X)[:, -1]
+                    product *= out['models'][fold]['pi_RL'][earlier_stage].predict_proba(X)[:, -1]
                 weight[rows] = 1 / product
-            rows = observed_through_stage[:, k]
-            residual = out['T_updated'][k][rows, 0] - out['T_updated'][k - 1][rows, 0]
+            rows = observed_through_stage[:, stage]
+            residual = out['T_updated'][stage][rows, 0] - out['T_updated'][stage - 1][rows, 0]
             self.assertLess(abs(np.sum(weight[rows] * residual)) / weight[rows].sum(), 1e-7)
 
     def test_fold_with_no_held_out_rows_of_a_target(self):

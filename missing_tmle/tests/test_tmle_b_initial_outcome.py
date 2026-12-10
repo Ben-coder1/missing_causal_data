@@ -16,21 +16,21 @@ from missing_tmle.tmle_b import TMLEB  # noqa: E402
 
 
 class InitialOutcomeTests(unittest.TestCase):
-    def make_data(self, q):
+    def make_data(self, n_missing_confounders):
         rng = np.random.default_rng(65)
         n = 500
         exposure = rng.integers(0, 3, n).astype(float)
         observed_confounders = rng.normal(size=(n, 2))
-        missing_confounders = rng.normal(size=(n, q))
+        missing_confounders = rng.normal(size=(n, n_missing_confounders))
         outcome = rng.binomial(1, .5, n)
         exposure[::5] = np.nan
         missing_confounders[::7, :] = np.nan
         return outcome, exposure, observed_confounders, missing_confounders
 
     def test_default_regression_predicts_for_missing_exposures_at_any_q(self):
-        for q in (1, 4):
-            with self.subTest(q=q):
-                outcome, exposure, observed_confounders, missing_confounders = self.make_data(q)
+        for n_missing_confounders in (1, 4):
+            with self.subTest(n_missing_confounders=n_missing_confounders):
+                outcome, exposure, observed_confounders, missing_confounders = self.make_data(n_missing_confounders)
                 predictions = []
 
                 def capture_predictions(*args):

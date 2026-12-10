@@ -39,12 +39,12 @@ class ForbiddenProbability:
 
 
 class BackwardStepTests(unittest.TestCase):
-    def make_data(self, q):
+    def make_data(self, n_missing_confounders):
         rng = np.random.default_rng(91)
         n = 500
         exposure = rng.integers(0, 3, n).astype(float)
         observed_confounders = rng.normal(size=(n, 2))
-        missing_confounders = rng.normal(size=(n, q))
+        missing_confounders = rng.normal(size=(n, n_missing_confounders))
         outcome = rng.binomial(1, expit(-.3 + .25 * exposure + .15 * observed_confounders[:, 0]))
         exposure[::5] = np.nan
         missing_confounders[rng.random(missing_confounders.shape) < .15] = np.nan
@@ -56,42 +56,43 @@ class BackwardStepTests(unittest.TestCase):
                                np.logical_and.accumulate(~np.isnan(missing_confounders), axis=1)))
         pi_RL = tmle_b.fit_pi_RL(observed_confounders, missing_confounders)
         fit_regression = resolve_regression({'regression': 'logistic'}, 'estimate_eta_0')
-        for k in (2, 1):
-            with self.subTest(k=k):
-                selected = observed_through_stage[:, k]
-                pseudo = expit(.2 + .25 * observed_confounders[:, 0] + .3 * missing_confounders[:, k-1])
+        for stage in (2, 1):
+            with self.subTest(stage=stage):
+                selected = observed_through_stage[:, stage]
+                pseudo = expit(.2 + .25 * observed_confounders[:, 0] + .3 * missing_confounders[:, stage-1])
                 T_k = np.column_stack((pseudo, .15 + .6 * pseudo))
                 T_k[~selected] = np.nan
                 eta, initial = tmle_b.fit_T_k_minus_1(
-                    T_k, observed_confounders, missing_confounders, observed_through_stage, k,
+                    T_k, observed_confounders, missing_confounders, observed_through_stage, stage,
                     fit_regression,
                 )
                 # Only the first k observation models should be evaluated.
-                models = {'pi_RL': pi_RL[:k] + [ForbiddenProbability()] * (3-k)}
+                models = {'pi_RL': pi_RL[:stage] + [ForbiddenProbability()] * (3-stage)}
                 nu, updated, diagnostics = tmle_b.target_T_k_minus_1(
                     T_k, initial, eta, observed_confounders, missing_confounders,
-                    observed_through_stage, k, models,
+                    observed_through_stage, stage, models,
                     LOGISTIC_LINK_FUNCTION_SUITE, tolerance=1e-10,
                 )
                 denominator = np.ones(selected.sum())
-                for h in range(k):
+                for earlier_stage in range(stage):
                     X = np.column_stack((observed_confounders[selected],
-                                         missing_confounders[selected, :h]))
-                    denominator *= pi_RL[h].predict_proba(X)[:, 1]
+                                         missing_confounders[selected, :earlier_stage]))
+                    denominator *= pi_RL[earlier_stage].predict_proba(X)[:, 1]
                 weights = 1 / denominator
                 self.assertTrue(np.isnan(initial[~selected]).all())
-                self.assertTrue(np.isfinite(updated[observed_through_stage[:, k-1]]).all())
-                self.assertTrue(np.isnan(updated[~observed_through_stage[:, k-1]]).all())
-                for j in range(2):
+                self.assertTrue(np.isfinite(updated[observed_through_stage[:, stage-1]]).all())
+                self.assertTrue(np.isnan(updated[~observed_through_stage[:, stage-1]]).all())
+                for target_index in range(2):
                     fit = sm.GLM(
-                        T_k[selected, j], np.ones((selected.sum(), 1)),
-                        family=sm.families.Binomial(), offset=logit(initial[selected, j]),
+                        T_k[selected, target_index], np.ones((selected.sum(), 1)),
+                        family=sm.families.Binomial(),
+                        offset=logit(initial[selected, target_index]),
                         freq_weights=weights,
                     ).fit()
-                    self.assertAlmostEqual(nu[j], fit.params[0], places=7)
-                    residual = np.sum(weights * (T_k[selected, j] - updated[selected, j]))
+                    self.assertAlmostEqual(nu[target_index], fit.params[0], places=7)
+                    residual = np.sum(weights * (T_k[selected, target_index] - updated[selected, target_index]))
                     self.assertLess(abs(residual / weights.sum()), 1e-8)
-                    self.assertTrue(diagnostics[j]['converged'])
+                    self.assertTrue(diagnostics[target_index]['converged'])
 
     def test_loop_alternates_stages_and_accepts_mixed_estimators(self):
         outcome, exposure, observed_confounders, missing_confounders = self.make_data(3)
@@ -116,23 +117,24 @@ class BackwardStepTests(unittest.TestCase):
             updated[3] = result[1].copy()
             return result
 
-        def capture_a(T_k, lo, lm, masks, k, regression):
-            events.append(('A', k))
-            np.testing.assert_allclose(T_k, updated[k], equal_nan=True)
-            result = fit_a(T_k, lo, lm, masks, k, regression)
-            fitted[k-1] = result[0]
+        def capture_a(T_k, lo, lm, masks, stage, regression):
+            events.append(('A', stage))
+            np.testing.assert_allclose(T_k, updated[stage], equal_nan=True)
+            result = fit_a(T_k, lo, lm, masks, stage, regression)
+            fitted[stage-1] = result[0]
             # Step A must retain only the previous k-1 confounders in its features.
             for model in result[0]:
                 if isinstance(model, MeanRegression):
-                    self.assertEqual(model.X_.shape, (masks[:, k].sum(), 1 + lo.shape[1] + k-1))
+                    self.assertEqual(model.X_.shape,
+                                     (masks[:, stage].sum(), 1 + lo.shape[1] + stage-1))
             return result
 
         def capture_b(*args, **kwargs):
-            k = args[6]
-            events.append(('B', k))
+            stage = args[6]
+            events.append(('B', stage))
             result = target_b(*args, **kwargs)
-            updated[k-1] = result[1].copy()
-            self.assertTrue(np.isfinite(result[1][args[5][:, k-1]]).all())
+            updated[stage-1] = result[1].copy()
+            self.assertTrue(np.isfinite(result[1][args[5][:, stage-1]]).all())
             return result
 
         with patch.dict(TMLEB.__globals__, {

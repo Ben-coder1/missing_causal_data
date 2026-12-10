@@ -91,8 +91,8 @@ def fit_pi_A(exposure, confounders, complete_case, estimator):
 
     Keyword arguments:
     exposure -- (n,) exposure, np.nan where missing.
-    confounders -- (n, p+q) all confounders [observed_confounders, missing_confounders], np.nan
-        where missing.
+    confounders -- (n, n_observed_confounders+n_missing_confounders) all confounders
+        [observed_confounders, missing_confounders], np.nan where missing.
     complete_case -- (n,) boolean complete-case mask: exposure observed and every confounder
         observed. Only these rows are used.
     estimator -- registered name or model object with fit and predict_proba.
@@ -116,8 +116,8 @@ def fit_pi_RA(exposure_observed, confounders, all_confounders_observed, estimato
 
     Keyword arguments:
     exposure_observed -- (n,) boolean mask of rows with exposure observed.
-    confounders -- (n, p+q) all confounders [observed_confounders, missing_confounders], np.nan
-        where missing.
+    confounders -- (n, n_observed_confounders+n_missing_confounders) all confounders
+        [observed_confounders, missing_confounders], np.nan where missing.
     all_confounders_observed -- (n,) boolean mask of rows with every confounder observed; for TMLE-B
         this is the last cumulative mask observed_through_stage[:, -1].
     estimator -- registered name or model object with fit and predict_proba.

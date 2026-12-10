@@ -22,11 +22,12 @@ from missing_tmle.tmle_b import TMLEB  # noqa: E402
 from missing_tmle.link_function_suites import LOGISTIC_LINK_FUNCTION_SUITE  # noqa: E402
 
 
-def simulate(n, seed, q=2, joint=False, missing=True):
-    """Binary exposure and outcome, continuous observed_confounders, q continuous missing_confounders, MAR-style missingness."""
+def simulate(n, seed, n_missing_confounders=2, joint=False, missing=True):
+    """Binary exposure and outcome, continuous observed_confounders, n_missing_confounders continuous missing_confounders, MAR-style missingness."""
     rng = np.random.default_rng(seed)
     observed_confounders = rng.normal(size=(n, 2))
-    missing_confounders = rng.normal(size=(n, q)) + .5 * observed_confounders[:, :1]
+    missing_confounders = rng.normal(size=(n,
+                                           n_missing_confounders)) + .5 * observed_confounders[:, :1]
     exposure = rng.binomial(1,
                             expit(-.2 + .5 * observed_confounders[:, 0] - .4 * missing_confounders[:, 0])).astype(float)
     outcome = rng.binomial(1,
@@ -36,9 +37,9 @@ def simulate(n, seed, q=2, joint=False, missing=True):
             observed = rng.random(n) < expit(1.5 + .5 * observed_confounders[:, 0])
             missing_confounders[~observed] = np.nan
         else:
-            for k in range(q):
-                observed = rng.random(n) < expit(1.5 + .5 * observed_confounders[:, 0] - .2 * k)
-                missing_confounders[~observed, k] = np.nan
+            for stage in range(n_missing_confounders):
+                observed = rng.random(n) < expit(1.5 + .5 * observed_confounders[:, 0] - .2 * stage)
+                missing_confounders[~observed, stage] = np.nan
         confounders_complete = np.column_stack((observed_confounders,
                                                 np.nan_to_num(missing_confounders)))
         exposure_observed = rng.random(n) < expit(1.5 + .3 * confounders_complete[:, 0])
@@ -138,10 +139,11 @@ class InfluenceFunctionTests(unittest.TestCase):
         for fit in (TMLEA, TMLEB):
             both = fit(outcome, exposure, observed_confounders, missing_confounders,
                        np.array([1, 0]), return_inference=True)
-            for j, target in enumerate((1, 0)):
+            for target_index, target in enumerate((1, 0)):
                 one = fit(outcome, exposure, observed_confounders, missing_confounders,
                           np.array([target]), return_inference=True)
-                np.testing.assert_allclose(one['influence'][:, 0], both['influence'][:, j],
+                np.testing.assert_allclose(one['influence'][:, 0],
+                                           both['influence'][:, target_index],
                                            atol=1e-8)
 
     def test_no_missing_data_gives_the_complete_data_influence(self):
@@ -159,10 +161,11 @@ class InfluenceFunctionTests(unittest.TestCase):
         np.testing.assert_allclose(out['influence'][:, 0], expected, atol=1e-8)
 
     def test_tmle_b_matches_a_hand_computed_influence(self):
-        outcome, exposure, observed_confounders, missing_confounders = simulate(1500, 7, q=2)
+        outcome, exposure, observed_confounders, missing_confounders = simulate(1500, 7,
+                                                                                n_missing_confounders=2)
         out = TMLEB(outcome, exposure, observed_confounders, missing_confounders, np.array([1]),
                     return_intermediates=True)
-        models, T = out['models'], {k: v[:, 0] for k, v in out['T_updated'].items()}
+        models, T = out['models'], {stage: fold[:, 0] for stage, fold in out['T_updated'].items()}
         n = len(outcome)
         C1 = ~np.isnan(missing_confounders[:, 0])
         C2 = C1 & ~np.isnan(missing_confounders[:, 1])

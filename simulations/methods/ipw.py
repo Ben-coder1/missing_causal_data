@@ -42,12 +42,12 @@ def ipw(data, models, target_exposure=1, rng=None):
         w = 1 / denominator
     elif ident == 'B':
         eligible = np.ones(data.n, bool)
-        for k in range(missing_confounders.shape[1]):
-            X = np.column_stack((observed_confounders, missing_confounders[:, :k]))
+        for stage in range(missing_confounders.shape[1]):
+            X = np.column_stack((observed_confounders, missing_confounders[:, :stage]))
             model = fit_classifier(models['pi_RL'], X[eligible],
-                                   data.each_confounder_observed[eligible, k])
+                                   data.each_confounder_observed[eligible, stage])
             denominator *= prob(model, X[treated], True)
-            eligible &= data.each_confounder_observed[:, k]
+            eligible &= data.each_confounder_observed[:, stage]
         w = 1 / denominator
     else:
         raise ValueError(f'Unknown identification {ident!r}.')

@@ -19,7 +19,7 @@ def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target
     """Estimate E(Y^a) for each requested exposure with cross-fitted TMLE-A.
 
     Inputs and options follow TMLEA. Each nuisance (pi_A, pi_RA, pi_RL, eta_1
-    and one eta_0 per target) is fitted once per training set, K times in all
+    and one eta_0 per target) is fitted once per training set, n_folds times in all
     (pi_RA and pi_RL may be AlwaysObserved in a fold), and enters targeting and
     inference through held-out predictions. eta_0 for fold v is fitted to fold
     v's own targeted outcome predictions on its training rows. Steps 3 and 5
@@ -31,12 +31,13 @@ def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target
     Keyword arguments:
     outcome -- (n,) outcome, fully observed and finite.
     exposure -- (n,) exposure, np.nan where missing.
-    observed_confounders -- (n, p) fully observed confounders; one confounder may be (n,).
-    missing_confounders -- (n, q) partially missing confounders, np.nan where missing; one
-        confounder may be (n,).
-    target_exposures -- (J,) distinct target exposure values, or a single value. Results
+    observed_confounders -- (n, n_observed_confounders) fully observed confounders; one confounder
+        may be (n,).
+    missing_confounders -- (n, n_missing_confounders) partially missing confounders, np.nan where
+        missing; one confounder may be (n,).
+    target_exposures -- (n_targets,) distinct target exposure values, or a single value. Results
         follow this order.
-    folds -- the number of folds K; an array of n fold labels; or a
+    folds -- the number of folds n_folds; an array of n fold labels; or a
         scikit-learn splitter, whose test sets must cover every row exactly once
         with each training set the rest of the rows. With an integer, folds are
         stratified on observed exposure and on the observation pattern
@@ -59,20 +60,20 @@ def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target
     probability_bound -- as in TMLEA (default None).
 
     Returns:
-    estimates -- by default, a (J,) array in the order of target_exposures, the mean of the
+    estimates -- by default, a (n_targets,) array in the order of target_exposures, the mean of the
         held-out targeted T_0 predictions.
     With return_inference=True, a dictionary with estimates, se, ci_lower,
         ci_upper, ci_level, influence and a, as in TMLEA.
     With return_intermediates=True, a dictionary with TMLEA's keys plus folds,
         the (n,) fold labels. The values that differ from TMLEA are
-        models: list of K per-fold dictionaries of fitted pi models;
-        eta_1: list of K per-fold outcome models;
-        eta_0: list of K lists, each with one model per target;
-        T_1_initial, T_1_updated: (n, J) held-out predictions, filled on all_confounders_observed
-            and NaN elsewhere;
-        T_0_initial, T_0_updated: (n, J) held-out predictions, filled for every
+        models: list of n_folds per-fold dictionaries of fitted pi models;
+        eta_1: list of n_folds per-fold outcome models;
+        eta_0: list of n_folds lists, each with one model per target;
+        T_1_initial, T_1_updated: (n, n_targets) held-out predictions, filled on
+            all_confounders_observed and NaN elsewhere;
+        T_0_initial, T_0_updated: (n, n_targets) held-out predictions, filled for every
             subject;
-        epsilon_1, epsilon_0: (J,) pooled fluctuations.
+        epsilon_1, epsilon_0: (n_targets,) pooled fluctuations.
     """
     outcome = np.asarray(outcome, dtype=float)
     exposure = np.asarray(exposure, dtype=float)

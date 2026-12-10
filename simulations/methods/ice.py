@@ -60,19 +60,20 @@ def ice(data, models, target_exposure=1, rng=None):
         return {'estimate': float(T0.mean())}
 
     if ident == 'B':
-        q = missing_confounders.shape[1]
-        T = _initial_outcome(data, models, complete_case, observed_through_stage[:, q],
+        n_missing_confounders = missing_confounders.shape[1]
+        T = _initial_outcome(data, models, complete_case,
+                             observed_through_stage[:, n_missing_confounders],
                              target_exposure)
-        for k in range(q, 0, -1):
-            fit_rows, predict_rows = observed_through_stage[:, k], observed_through_stage[:, k - 1]
+        for stage in range(n_missing_confounders, 0, -1):
+            fit_rows, predict_rows = observed_through_stage[:, stage], observed_through_stage[:, stage - 1]
             eta = fit_regression(models['backward'],
                                  backward_X(observed_confounders[fit_rows],
-                                            missing_confounders[fit_rows, :k - 1]),
+                                            missing_confounders[fit_rows, :stage - 1]),
                                  T[fit_rows])
             T_next = np.full(data.n, np.nan)
             T_next[predict_rows] = eta.predict(
                 backward_X(observed_confounders[predict_rows],
-                           missing_confounders[predict_rows, :k - 1]))
+                           missing_confounders[predict_rows, :stage - 1]))
             T = T_next
         return {'estimate': float(T.mean())}
 

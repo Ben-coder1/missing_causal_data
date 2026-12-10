@@ -9,17 +9,20 @@ over its eligible rows, pooled across folds, as in the pooled form of
 CV-TMLE (Levy, arXiv 1811.04573).
 
 TMLE-A and TMLE-B share one structure, so one engine runs both. The
-confounder-observation process has s stages with cumulative masks
-observed_through_stage[:, 0] (everyone), ..., observed_through_stage[:, s]
-(all confounders observed). Stage k uses the first m[k] columns of missing_confounders:
-    TMLE-A: s = 1, m = [0, q]   (one joint all_confounders_observed stage given
-            observed_confounders)
-    TMLE-B: s = q, m = [0, 1, ..., q]; with lookback, entries may be smaller,
-            e.g. [0, 1, 2, 2, 4] when stage 4 looks back 2 columns
+confounder-observation process has n_stages stages with cumulative masks
+observed_through_stage[:, 0] (everyone), ..., observed_through_stage[:, n_stages]
+(all confounders observed). Stage k uses the first stage_column_counts[k] columns of
+missing_confounders:
+    TMLE-A: n_stages = 1, stage_column_counts = [0, n_missing_confounders]
+            (one joint all_confounders_observed stage given observed_confounders)
+    TMLE-B: n_stages = n_missing_confounders,
+            stage_column_counts = [0, 1, ..., n_missing_confounders]; with lookback,
+            entries may be smaller, e.g. [0, 1, 2, 2, 4] when stage 4 looks back 2 columns
 The observation model for stage k predicts observed_through_stage[:, k] among
 observed_through_stage[:, k-1] from
-[observed_confounders, missing_confounders[:, :m[k-1]]], and the backward regression for stage k-1
-regresses the stage-k pseudo-outcome on [1, observed_confounders, missing_confounders[:, :m[k-1]]].
+[observed_confounders, missing_confounders[:, :stage_column_counts[k-1]]], and the backward
+regression for stage k-1 regresses the stage-k pseudo-outcome on
+[1, observed_confounders, missing_confounders[:, :stage_column_counts[k-1]]].
 
 Backward regressions are cross-fitted by giving each fold its own training
 chain: fold v's pseudo-outcome on its training rows is built from fold v's
@@ -45,9 +48,9 @@ def make_folds(n, folds=5, strata=None, random_state=None, groups=None):
 
     Keyword arguments:
     n -- number of rows to assign.
-    folds -- the number of folds K, an integer from 2 to n; an (n,) array of
+    folds -- the number of folds n_folds, an integer from 2 to n; an (n,) array of
         sortable fold labels with at least 2 distinct values, relabelled to
-        0, ..., K-1 in sorted order; or a scikit-learn splitter (an object with
+        0, ..., n_folds-1 in sorted order; or a scikit-learn splitter (an object with
         split, such as KFold, StratifiedKFold or GroupKFold) (default 5).
     strata -- (n,) or (n, d) array; rows with the same value (the same whole row
         when d > 1) form one stratum. None puts every row in one stratum. Ignored
@@ -59,7 +62,7 @@ def make_folds(n, folds=5, strata=None, random_state=None, groups=None):
         needs. Allowed only with a splitter (default None).
 
     Returns:
-    labels -- (n,) integer array of fold labels 0, ..., K-1. Row i is held out
+    labels -- (n,) integer array of fold labels 0, ..., n_folds-1. Row i is held out
         in fold labels[i] and is a training row for every other fold.
     """
     if hasattr(folds, 'split'):
@@ -67,10 +70,10 @@ def make_folds(n, folds=5, strata=None, random_state=None, groups=None):
     if groups is not None:
         raise ValueError('groups is used only with a scikit-learn splitter such as GroupKFold.')
     if np.ndim(folds) == 0:
-        K = int(folds)
-        if K != folds or K < 2:
+        n_folds = int(folds)
+        if n_folds != folds or n_folds < 2:
             raise ValueError('folds must be an integer of at least 2 or an array of labels.')
-        if K > n:
+        if n_folds > n:
             raise ValueError('folds cannot exceed the number of rows.')
         rng = np.random.default_rng(random_state)
         if strata is None:
@@ -83,8 +86,8 @@ def make_folds(n, folds=5, strata=None, random_state=None, groups=None):
         start = 0
         for group in np.unique(groups):
             rows = rng.permutation(np.flatnonzero(groups == group))
-            labels[rows] = (start + np.arange(rows.size)) % K
-            start = (start + rows.size) % K
+            labels[rows] = (start + np.arange(rows.size)) % n_folds
+            start = (start + rows.size) % n_folds
         return labels
 
     folds = np.asarray(folds)
@@ -126,13 +129,13 @@ def _labels_from_splitter(splitter, n, strata, groups):
         raise ValueError('groups must have one entry per row.')
     labels = np.full(n, -1)
     rows = np.arange(n)
-    for v, (train, test) in enumerate(splitter.split(np.zeros((n, 1)), codes, groups)):
+    for fold, (train, test) in enumerate(splitter.split(np.zeros((n, 1)), codes, groups)):
         test = rows[test]
         if np.any(labels[test] >= 0):
             raise ValueError('The splitter put a row in more than one test fold.')
         if not np.array_equal(np.sort(rows[train]), np.setdiff1d(rows, test)):
             raise ValueError('Each training set must be every row outside its test fold.')
-        labels[test] = v
+        labels[test] = fold
     if np.any(labels < 0):
         raise ValueError('The splitter left some rows out of every test fold.')
     if labels.max() < 1:
@@ -147,33 +150,36 @@ def default_strata(exposure, observed_through_stage):
     exposure -- (n,) exposure, np.nan where missing. Missing is coded as infinity,
         which callers have already ruled out as an observed value, so rows with
         exposure missing form their own strata.
-    observed_through_stage -- (n, s+1) boolean cumulative observation masks (see the module
+    observed_through_stage -- (n, n_stages+1) boolean cumulative observation masks (see the module
         docstring); observed_through_stage[:, k] marks rows observed through stage k.
 
     Returns:
-    strata -- (n, s+2) float array
-        [exposure code, observed_through_stage[:, 0], ..., observed_through_stage[:, s]], one row
-        per subject, to pass to make_folds.
+    strata -- (n, n_stages+2) float array
+        [exposure code, observed_through_stage[:, 0], ..., observed_through_stage[:, n_stages]], one
+        row per subject, to pass to make_folds.
     """
     exposure_code = np.where(np.isnan(exposure), np.inf, exposure)
     return np.column_stack((exposure_code, observed_through_stage))
 
 
-def _stage_features(observed_confounders, missing_confounders, m, rows):
-    """Build a stage's predictors [observed_confounders, missing_confounders[:, :m]] on the selected
-    rows.
+def _stage_features(observed_confounders, missing_confounders, n_leading_columns, rows):
+    """Build a stage's predictors [observed_confounders, missing_confounders[:, :n_leading_columns]]
+    on the selected rows.
 
     Keyword arguments:
-    observed_confounders -- (n, p) fully observed confounders.
-    missing_confounders -- (n, q) partially missing confounders, in stage order.
-    m -- number of leading missing_confounders columns to include (m[k-1] for stage k).
+    observed_confounders -- (n, n_observed_confounders) fully observed confounders.
+    missing_confounders -- (n, n_missing_confounders) partially missing confounders, in stage order.
+    n_leading_columns -- number of leading missing_confounders columns to include
+        (stage_column_counts[k-1] for stage k).
     rows -- (n,) boolean mask of the rows to keep.
 
     Returns:
-    X -- (rows.sum(), p + m) array [observed_confounders, missing_confounders[:, :m]] on the
-        selected rows, without an intercept column.
+    X -- (rows.sum(), p + n_leading_columns) array
+        [observed_confounders, missing_confounders[:, :n_leading_columns]] on the selected rows,
+        without an intercept column.
     """
-    return np.column_stack((observed_confounders[rows], missing_confounders[rows, :m]))
+    return np.column_stack((observed_confounders[rows],
+                            missing_confounders[rows, :n_leading_columns]))
 
 
 def _solve(link_function_suite, k, offset, weights, tolerance, residual_tolerance):
@@ -241,7 +247,7 @@ def _inverse_weights(denominator):
 
     Keyword arguments:
     denominator -- 1D array of probability products on the fitting rows:
-        pi_A[rows, j] * pi_RA[rows] * cumulative[rows, s] with
+        pi_A[rows, j] * pi_RA[rows] * cumulative[rows, n_stages] with
         rows = complete_case & (exposure == a_j) in step 3, or
         cumulative[observed_through_stage[:, k], k] in step 4(B).
 
@@ -258,7 +264,7 @@ def _inverse_weights(denominator):
     return weights
 
 
-def _shift_chains(chains, labels, observed, stage, j, epsilon, link_function_suite):
+def _shift_chains(chains, labels, observed, stage, target_index, epsilon, link_function_suite):
     """Add one pooled fluctuation to every fold's training chain, in place.
 
     Each fold's chain holds that fold's own initial predictions on its own
@@ -268,14 +274,14 @@ def _shift_chains(chains, labels, observed, stage, j, epsilon, link_function_sui
     own models and the pooled fluctuations.
 
     Keyword arguments:
-    chains -- list with one dictionary per fold; chains[v][r] is an (n, J)
+    chains -- list with one dictionary per fold; chains[v][r] is an (n, n_targets)
         array of fold v's stage-r predictions, filled on fold v's training rows
         observed through stage r and NaN elsewhere.
-    labels -- (n,) fold labels 0, ..., K-1 from make_folds.
+    labels -- (n,) fold labels 0, ..., n_folds-1 from make_folds.
     observed -- (n,) boolean mask observed_through_stage[:, stage] of rows on which stage
         predictions exist.
     stage -- the stage r whose chain entries are updated.
-    j -- target column, an index into a.
+    target_index -- target column, an index into a.
     epsilon -- scalar pooled fluctuation for this stage and target.
     link_function_suite -- resolved link function suite; uses g and g_inverse.
 
@@ -283,42 +289,46 @@ def _shift_chains(chains, labels, observed, stage, j, epsilon, link_function_sui
     None; chains[v][stage][:, j] is updated on fold v's training rows within
         observed, for every fold v.
     """
-    for v, chain in enumerate(chains):
-        rows = (labels != v) & observed
-        chain[stage][rows, j] = link_function_suite['g_inverse'](
-            link_function_suite['g'](chain[stage][rows, j]) + epsilon)
+    for fold, chain in enumerate(chains):
+        rows = (labels != fold) & observed
+        chain[stage][rows, target_index] = link_function_suite['g_inverse'](
+            link_function_suite['g'](chain[stage][rows, target_index]) + epsilon)
 
 
-def check_stage_layout(missing_confounders, observed_through_stage, m, backward_regressions):
-    """Check that the stage layout m, the masks observed_through_stage and the backward regressions
-    agree.
+def check_stage_layout(missing_confounders, observed_through_stage, stage_column_counts,
+                       backward_regressions):
+    """Check that the stage layout stage_column_counts, the masks observed_through_stage and the
+    backward regressions agree.
 
-    Raises ValueError if the lengths disagree, if m is not nondecreasing within
-    0, ..., q, or if a row observed through stage k is missing any of the first
-    m[k] missing_confounders columns.
+    Raises ValueError if the lengths disagree, if stage_column_counts is not nondecreasing within
+    0, ..., n_missing_confounders, or if a row observed through stage k is missing any of the first
+    stage_column_counts[k] missing_confounders columns.
 
     Keyword arguments:
-    missing_confounders -- (n, q) partially missing confounders, np.nan where missing.
-    observed_through_stage -- (n, s+1) boolean cumulative observation masks;
+    missing_confounders -- (n, n_missing_confounders) partially missing confounders, np.nan where
+        missing.
+    observed_through_stage -- (n, n_stages+1) boolean cumulative observation masks;
         observed_through_stage[:, 0] is all True and observed_through_stage[:, k] marks rows
         observed through stage k.
-    m -- list of s+1 nondecreasing column counts; m[k-1] columns of missing_confounders are
-        the predictors of the stage k pi_RL model and of the stage k-1 backward
-        regression, and rows in observed_through_stage[:, k] must have the first m[k] observed.
-    backward_regressions -- list of s resolved fitting functions, one per
+    stage_column_counts -- list of n_stages+1 nondecreasing column counts; stage_column_counts[k-1]
+        columns of missing_confounders are the predictors of the stage k pi_RL model and of the
+        stage k-1 backward regression, and rows in observed_through_stage[:, k] must have the first
+        stage_column_counts[k] observed.
+    backward_regressions -- list of n_stages resolved fitting functions, one per
         backward stage.
 
     Returns:
     None.
     """
-    s = observed_through_stage.shape[1] - 1
-    if len(m) != s + 1 or len(backward_regressions) != s:
-        raise ValueError(f'With {s} stages, m needs {s + 1} entries and backward_regressions {s}.')
+    n_stages = observed_through_stage.shape[1] - 1
+    if len(stage_column_counts) != n_stages + 1 or len(backward_regressions) != n_stages:
+        raise ValueError(f'With {n_stages} stages, stage_column_counts needs {n_stages + 1} entries and backward_regressions {n_stages}.')
     if any(later < earlier for earlier,
-           later in zip(m, m[1:])) or not 0 <= m[0] <= m[-1] <= missing_confounders.shape[1]:
-        raise ValueError('m must be nondecreasing and between 0 and the number of missing_confounders columns.')
-    if any(np.isnan(missing_confounders[observed_through_stage[:, k], :m[k]]).any() for k in range(s + 1)):
-        raise ValueError('m uses missing_confounders columns that are missing for rows observed through that stage.')
+           later in zip(stage_column_counts,
+                        stage_column_counts[1:])) or not 0 <= stage_column_counts[0] <= stage_column_counts[-1] <= missing_confounders.shape[1]:
+        raise ValueError('stage_column_counts must be nondecreasing and between 0 and the number of missing_confounders columns.')
+    if any(np.isnan(missing_confounders[observed_through_stage[:, stage], :stage_column_counts[stage]]).any() for stage in range(n_stages + 1)):
+        raise ValueError('stage_column_counts uses missing_confounders columns that are missing for rows observed through that stage.')
 
 
 def check_training_targets(exposure, target_exposures, complete_case, labels):
@@ -329,19 +339,19 @@ def check_training_targets(exposure, target_exposures, complete_case, labels):
 
     Keyword arguments:
     exposure -- (n,) exposure, np.nan where missing.
-    target_exposures -- (J,) target exposure values.
+    target_exposures -- (n_targets,) target exposure values.
     complete_case -- (n,) boolean complete-case mask: exposure observed and every confounder
         observed.
-    labels -- (n,) fold labels 0, ..., K-1.
+    labels -- (n,) fold labels 0, ..., n_folds-1.
 
     Returns:
     None.
     """
-    for v in range(labels.max() + 1):
-        missing_targets = ~np.isin(target_exposures, exposure[(labels != v) & complete_case])
+    for fold in range(labels.max() + 1):
+        missing_targets = ~np.isin(target_exposures, exposure[(labels != fold) & complete_case])
         if missing_targets.any():
             raise ValueError(
-                f'Training set for fold {v} has no complete cases with exposure '
+                f'Training set for fold {fold} has no complete cases with exposure '
                 f'{target_exposures[missing_targets][0]!r}; use fewer folds or other fold labels.'
             )
 
@@ -353,13 +363,13 @@ def fit_fold_models(outcome, exposure, confounders, complete_case, observed_thro
     Keyword arguments:
     outcome -- (n,) outcome.
     exposure -- (n,) exposure, np.nan where missing.
-    confounders -- (n, p+q) all confounders [observed_confounders, missing_confounders], np.nan
-        where missing.
+    confounders -- (n, n_observed_confounders+n_missing_confounders) all confounders
+        [observed_confounders, missing_confounders], np.nan where missing.
     complete_case -- (n,) boolean complete-case mask: exposure observed and
-        observed_through_stage[:, s].
-    observed_through_stage -- (n, s+1) boolean cumulative observation masks.
+        observed_through_stage[:, n_stages].
+    observed_through_stage -- (n, n_stages+1) boolean cumulative observation masks.
     train -- (n,) boolean mask of this fold's training rows (labels != v).
-    fit_pi_RL -- function fit_pi_RL(train) returning the list of s fitted
+    fit_pi_RL -- function fit_pi_RL(train) returning the list of n_stages fitted
         stage observation models for a training mask.
     pi_estimators -- dictionary of estimator choices (names or model objects)
         with keys pi_A and pi_RA; pi_RL is fitted by fit_pi_RL.
@@ -370,23 +380,23 @@ def fit_fold_models(outcome, exposure, confounders, complete_case, observed_thro
         pi_A: P(exposure = a | confounders, complete_case = 1), fitted on training complete cases;
         pi_RA: P(exposure_observed = 1 | confounders, C_s), fitted on training rows in C_s, or
             AlwaysObserved when all of them have exposure observed;
-        pi_RL: list of s stage models, entry k-1 predicting observed_through_stage[:, k] among
-            observed_through_stage[:, k-1];
+        pi_RL: list of n_stages stage models, entry k-1 predicting observed_through_stage[:, k]
+            among observed_through_stage[:, k-1];
         eta_1: the initial outcome model for E(outcome | exposure, confounders, complete_case = 1),
             fitted on training complete cases (train & complete_case);
         eta_backward: an empty dictionary that fit_T_k_minus_1 fills, keyed by
             stage r, with one backward model per target.
     """
-    s = observed_through_stage.shape[1] - 1
+    n_stages = observed_through_stage.shape[1] - 1
     models = {
         'pi_A': fit_pi_A(exposure[train], confounders[train], complete_case[train],
                          pi_estimators['pi_A']),
         'pi_RA': fit_pi_RA(~np.isnan(exposure[train]), confounders[train],
-                           observed_through_stage[train, s], pi_estimators['pi_RA']),
+                           observed_through_stage[train, n_stages], pi_estimators['pi_RA']),
         'pi_RL': fit_pi_RL(train),
     }
-    if len(models['pi_RL']) != s:
-        raise ValueError(f'fit_pi_RL must return {s} stage models.')
+    if len(models['pi_RL']) != n_stages:
+        raise ValueError(f'fit_pi_RL must return {n_stages} stage models.')
     models['eta_1'] = fit_eta_1(outcome[train], exposure[train], confounders[train],
                                 complete_case[train], link_function_suite)
     models['eta_backward'] = {}
@@ -394,7 +404,8 @@ def fit_fold_models(outcome, exposure, confounders, complete_case, observed_thro
 
 
 def predict_targeting_probabilities(models, exposure, confounders, observed_confounders,
-                                    missing_confounders, complete_case, observed_through_stage, m,
+                                    missing_confounders, complete_case, observed_through_stage,
+                                    stage_column_counts,
                                     target_exposures, test,
                                     pi_A, pi_RA, cumulative):
     """Steps 3 and 4(B): fill fold v's held-out targeting probabilities in place.
@@ -402,27 +413,29 @@ def predict_targeting_probabilities(models, exposure, confounders, observed_conf
     The pi models are fitted in step 1 (fit_fold_models); this evaluates fold
     v's models on fold v's rows only, so every row's weight comes from models
     that did not see it. For target a_j, step 3 weights by
-    1 / (pi_A[:, j] * pi_RA * cumulative[:, s]); step 4(B) for stage k-1 weights
+    1 / (pi_A[:, j] * pi_RA * cumulative[:, n_stages]); step 4(B) for stage k-1 weights
     by 1 / cumulative[:, k].
 
     Keyword arguments:
     models -- fold v's fitted models from fit_fold_models.
     exposure -- (n,) exposure, np.nan where missing.
-    confounders -- (n, p+q) all confounders [observed_confounders, missing_confounders].
-    observed_confounders -- (n, p) fully observed confounders.
-    missing_confounders -- (n, q) partially missing confounders, in stage order.
+    confounders -- (n, n_observed_confounders+n_missing_confounders) all confounders
+        [observed_confounders, missing_confounders].
+    observed_confounders -- (n, n_observed_confounders) fully observed confounders.
+    missing_confounders -- (n, n_missing_confounders) partially missing confounders, in stage order.
     complete_case -- (n,) boolean complete-case mask.
-    observed_through_stage -- (n, s+1) boolean cumulative observation masks.
-    m -- list of s+1 column counts; the stage k pi_RL model uses
-        missing_confounders[:, :m[k-1]].
-    target_exposures -- (J,) target exposure values.
+    observed_through_stage -- (n, n_stages+1) boolean cumulative observation masks.
+    stage_column_counts -- list of n_stages+1 column counts; the stage k pi_RL model uses
+        missing_confounders[:, :stage_column_counts[k-1]].
+    target_exposures -- (n_targets,) target exposure values.
     test -- (n,) boolean mask of fold v's held-out rows (labels == v).
-    pi_A -- (n, J) array, written on held-out rows with complete_case = 1 and exposure = a_j:
-        pi_A(confounders) = P(exposure = a_j | confounders, complete_case = 1) in column j. Other
+    pi_A -- (n, n_targets) array, written on held-out rows with complete_case = 1 and exposure =
+        a_j: pi_A(confounders) = P(exposure = a_j | confounders, complete_case = 1) in column j.
+            Other
         entries are left as they are (NaN as the caller initialises them).
     pi_RA -- (n,) array, written on held-out rows with complete_case = 1:
         pi_RA(confounders) = P(exposure_observed = 1 | confounders, C_s).
-    cumulative -- (n, s+1) array initialised to ones. For k = 1, ..., s,
+    cumulative -- (n, n_stages+1) array initialised to ones. For k = 1, ..., n_stages,
         column k is written with prod_{h <= k} pi_RLh on held-out rows observed
         through stage k-1, and set to NaN on held-out rows that never reach
         stage k-1. Column 0 stays 1.
@@ -430,23 +443,24 @@ def predict_targeting_probabilities(models, exposure, confounders, observed_conf
     Returns:
     None; pi_A, pi_RA and cumulative are filled in place.
     """
-    s = observed_through_stage.shape[1] - 1
+    n_stages = observed_through_stage.shape[1] - 1
     rows = test & complete_case
     if rows.any():
         pi_RA[rows] = predict_class_probability(models['pi_RA'], confounders[rows], True)
-    for j, target_exposure in enumerate(target_exposures):
+    for target_index, target_exposure in enumerate(target_exposures):
         rows = test & complete_case & (exposure == target_exposure)
         if not rows.any():          # no held-out rows need this target
             continue
-        pi_A[rows, j] = predict_class_probability(models['pi_A'], confounders[rows],
+        pi_A[rows, target_index] = predict_class_probability(models['pi_A'], confounders[rows],
                                                   target_exposure)
-    for k in range(1, s + 1):
-        rows = test & observed_through_stage[:, k - 1]
+    for stage in range(1, n_stages + 1):
+        rows = test & observed_through_stage[:, stage - 1]
         if rows.any():
-            cumulative[rows, k] = cumulative[rows, k - 1] * predict_class_probability(
-                models['pi_RL'][k - 1],
-                _stage_features(observed_confounders, missing_confounders, m[k - 1], rows), True)
-        cumulative[test & ~observed_through_stage[:, k - 1], k] = np.nan
+            cumulative[rows, stage] = cumulative[rows, stage - 1] * predict_class_probability(
+                models['pi_RL'][stage - 1],
+                _stage_features(observed_confounders, missing_confounders,
+                                stage_column_counts[stage - 1], rows), True)
+        cumulative[test & ~observed_through_stage[:, stage - 1], stage] = np.nan
 
 
 def predict_T_s_initial(models, confounders, observed_through_stage, target_exposures, test,
@@ -459,12 +473,13 @@ def predict_T_s_initial(models, confounders, observed_through_stage, target_expo
 
     Keyword arguments:
     models -- fold v's fitted models; uses eta_1.
-    confounders -- (n, p+q) all confounders [observed_confounders, missing_confounders].
-    observed_through_stage -- (n, s+1) boolean cumulative observation masks; only
-        observed_through_stage[:, s] is used.
-    target_exposures -- (J,) target exposure values.
+    confounders -- (n, n_observed_confounders+n_missing_confounders) all confounders
+        [observed_confounders, missing_confounders].
+    observed_through_stage -- (n, n_stages+1) boolean cumulative observation masks; only
+        observed_through_stage[:, n_stages] is used.
+    target_exposures -- (n_targets,) target exposure values.
     test -- (n,) boolean mask of fold v's held-out rows (labels == v).
-    T_s_initial -- (n, J) array; column j is written on held-out rows in C_s
+    T_s_initial -- (n, n_targets) array; column j is written on held-out rows in C_s
         with fold v's prediction of E(outcome | exposure = a_j, confounders, complete_case = 1).
 
     Returns:
@@ -486,23 +501,23 @@ def target_T_s(outcome, exposure, complete_case, observed_through_stage, target_
     1 / (pi_A * pi_RA * prod_h pi_RLh) from held-out predictions. It then
     updates every row observed through the last stage (C_s), including rows
     whose exposure is missing or differs from a_j. Each fold's training chain at stage
-    s gets the same fluctuation.
+    n_stages gets the same fluctuation.
 
     Keyword arguments:
     outcome -- (n,) outcome.
     exposure -- (n,) exposure, np.nan where missing.
     complete_case -- (n,) boolean complete-case mask.
-    observed_through_stage -- (n, s+1) boolean cumulative observation masks.
-    target_exposures -- (J,) target exposure values.
-    labels -- (n,) fold labels 0, ..., K-1.
-    pi_A -- (n, J) held-out P(exposure = a_j | confounders, complete_case = 1), from
+    observed_through_stage -- (n, n_stages+1) boolean cumulative observation masks.
+    target_exposures -- (n_targets,) target exposure values.
+    labels -- (n,) fold labels 0, ..., n_folds-1.
+    pi_A -- (n, n_targets) held-out P(exposure = a_j | confounders, complete_case = 1), from
         predict_targeting_probabilities.
     pi_RA -- (n,) held-out P(exposure_observed = 1 | confounders, C_s).
-    cumulative -- (n, s+1) held-out cumulative products of the stage
-        observation probabilities; column s is used.
-    T_s_initial -- (n, J) held-out initial predictions from
+    cumulative -- (n, n_stages+1) held-out cumulative products of the stage
+        observation probabilities; column n_stages is used.
+    T_s_initial -- (n, n_targets) held-out initial predictions from
         predict_T_s_initial, filled on C_s.
-    chains -- list of per-fold training chains; chains[v][s] is updated in
+    chains -- list of per-fold training chains; chains[v][n_stages] is updated in
         place.
     link_function_suite -- resolved link function suite; uses g, g_inverse and
         estimate_epsilon.
@@ -512,97 +527,102 @@ def target_T_s(outcome, exposure, complete_case, observed_through_stage, target_
         (default 1e-8).
 
     Returns:
-    fluctuations -- (J,) pooled epsilon for each target, in the order of target_exposures.
-    T_s_updated -- (n, J) targeted predictions, filled on C_s and NaN elsewhere.
-    diagnostics -- list of J dictionaries from check_epsilon_solution.
+    fluctuations -- (n_targets,) pooled epsilon for each target, in the order of target_exposures.
+    T_s_updated -- (n, n_targets) targeted predictions, filled on C_s and NaN elsewhere.
+    diagnostics -- list of n_targets dictionaries from check_epsilon_solution.
     """
-    s = observed_through_stage.shape[1] - 1
+    n_stages = observed_through_stage.shape[1] - 1
     T_s_updated = np.full_like(T_s_initial, np.nan)
     fluctuations = np.empty(len(target_exposures))
     diagnostics = []
-    for j, target_exposure in enumerate(target_exposures):
+    for target_index, target_exposure in enumerate(target_exposures):
         selected = complete_case & (exposure == target_exposure)
-        weights = _inverse_weights(pi_A[selected, j] * pi_RA[selected] * cumulative[selected, s])
-        offset = link_function_suite['g'](T_s_initial[selected, j])
-        fluctuations[j], diagnostic = _solve(
+        weights = _inverse_weights(pi_A[selected, target_index] * pi_RA[selected] * cumulative[selected, n_stages])
+        offset = link_function_suite['g'](T_s_initial[selected, target_index])
+        fluctuations[target_index], diagnostic = _solve(
             link_function_suite, np.sum(weights * outcome[selected]), offset, weights,
             tolerance, residual_tolerance)
         diagnostics.append(diagnostic)
-        rows = observed_through_stage[:, s]
-        T_s_updated[rows, j] = _update(link_function_suite, T_s_initial[rows, j],
-                                       fluctuations[j],
-                                       f'T_{s} update for exposure {target_exposure!r}')
-        _shift_chains(chains, labels, observed_through_stage[:, s], s, j, fluctuations[j],
+        rows = observed_through_stage[:, n_stages]
+        T_s_updated[rows, target_index] = _update(link_function_suite,
+                                                  T_s_initial[rows, target_index],
+                                       fluctuations[target_index],
+                                       f'T_{n_stages} update for exposure {target_exposure!r}')
+        _shift_chains(chains, labels, observed_through_stage[:, n_stages], n_stages, target_index,
+                      fluctuations[target_index],
                       link_function_suite)
     return fluctuations, T_s_updated, diagnostics
 
 
-def fit_T_k_minus_1(observed_confounders, missing_confounders, observed_through_stage, m, k, labels,
+def fit_T_k_minus_1(observed_confounders, missing_confounders, observed_through_stage,
+                    stage_column_counts, stage, labels,
                     chains, fold_models, estimate_regression):
     """Step 4(A): fit each fold's stage k-1 backward regressions.
 
     Fold v regresses its own training chain at stage k (its targeted stage-k
-    predictions on its training rows) on [1, observed_confounders, missing_confounders[:, :m[k-1]]],
-    over its training rows observed through stage k, with one model per target. Each
-    model then predicts on fold v's held-out rows observed through stage k-1,
-    which form the returned initial predictions, and on fold v's training rows
-    observed through stage k-1, which become chains[v][k-1]. Once
+    predictions on its training rows) on
+    [1, observed_confounders, missing_confounders[:, :stage_column_counts[k-1]]], over its training
+    rows observed through stage k, with one model per target. Each model then predicts on fold v's
+    held-out rows observed through stage k-1, which form the returned initial predictions, and on
+    fold v's training rows observed through stage k-1, which become chains[v][k-1]. Once
     target_T_k_minus_1 adds the pooled fluctuation, chains[v][k-1] is the
     response for the next backward regression, if one remains.
 
     Keyword arguments:
-    observed_confounders -- (n, p) fully observed confounders.
-    missing_confounders -- (n, q) partially missing confounders, in stage order.
-    observed_through_stage -- (n, s+1) boolean cumulative observation masks.
-    m -- list of s+1 column counts; this stage uses missing_confounders[:, :m[k-1]].
-    k -- the stage whose targeted predictions are regressed, 1, ..., s; the
+    observed_confounders -- (n, n_observed_confounders) fully observed confounders.
+    missing_confounders -- (n, n_missing_confounders) partially missing confounders, in stage order.
+    observed_through_stage -- (n, n_stages+1) boolean cumulative observation masks.
+    stage_column_counts -- list of n_stages+1 column counts; this stage uses
+        missing_confounders[:, :stage_column_counts[k-1]].
+    stage -- the stage whose targeted predictions are regressed, 1, ..., n_stages; the
         fitted models are for stage k-1.
-    labels -- (n,) fold labels 0, ..., K-1.
+    labels -- (n,) fold labels 0, ..., n_folds-1.
     chains -- list of per-fold training chains; chains[v][k] is read and
         chains[v][k-1] is created.
     fold_models -- list of per-fold model dictionaries;
-        fold_models[v]['eta_backward'][k-1] is set to fold v's list of J models.
+        fold_models[v]['eta_backward'][k-1] is set to fold v's list of n_targets models.
     estimate_regression -- resolved fitting function (X, y) returning a model
         whose predict(X) gives means, used for this stage.
 
     Returns:
-    T_initial -- (n, J) held-out initial predictions for stage k-1, filled on
+    T_initial -- (n, n_targets) held-out initial predictions for stage k-1, filled on
         C_(k-1) and NaN elsewhere.
     """
-    r = k - 1
-    n, J = len(labels), chains[0][k].shape[1]
-    T_initial = np.full((n, J), np.nan)
-    for v, chain in enumerate(chains):
-        test, train = labels == v, labels != v
-        fit_rows = train & observed_through_stage[:, k]
+    r = stage - 1
+    n, n_targets = len(labels), chains[0][stage].shape[1]
+    T_initial = np.full((n, n_targets), np.nan)
+    for fold, chain in enumerate(chains):
+        test, train = labels == fold, labels != fold
+        fit_rows = train & observed_through_stage[:, stage]
         if not fit_rows.any():
-            raise ValueError(f'Training set for fold {v} has no rows observed through stage {k}.')
-        if not np.isfinite(chain[k][fit_rows]).all():
+            raise ValueError(f'Training set for fold {fold} has no rows observed through stage {stage}.')
+        if not np.isfinite(chain[stage][fit_rows]).all():
             raise ValueError('Training pseudo-outcomes must be finite on the fitting sample.')
         test_rows, train_rows = test & observed_through_stage[:, r], train & observed_through_stage[:, r]
         X_fit, X_test, X_train = (
             np.column_stack((np.ones(rows.sum()),
-                             _stage_features(observed_confounders, missing_confounders, m[r],
+                             _stage_features(observed_confounders, missing_confounders,
+                                             stage_column_counts[r],
                                              rows)))
             for rows in (fit_rows, test_rows, train_rows))
-        chain[r] = np.full((n, J), np.nan)
+        chain[r] = np.full((n, n_targets), np.nan)
         stage_models = []
-        for j in range(J):
+        for target_index in range(n_targets):
             try:
-                model = estimate_regression(X_fit, chain[k][fit_rows, j])
+                model = estimate_regression(X_fit, chain[stage][fit_rows, target_index])
             except Exception as error:
                 add_note(error, f'While fitting the stage {r} backward regression for target '
-                                f'column {j} on {fit_rows.sum()} training rows of fold {v}.')
+                                f'column {target_index} on {fit_rows.sum()} training rows of fold {fold}.')
                 raise
             stage_models.append(model)
             if test_rows.any():
-                T_initial[test_rows, j] = model.predict(X_test)
-            chain[r][train_rows, j] = model.predict(X_train)
-        fold_models[v]['eta_backward'][r] = stage_models
+                T_initial[test_rows, target_index] = model.predict(X_test)
+            chain[r][train_rows, target_index] = model.predict(X_train)
+        fold_models[fold]['eta_backward'][r] = stage_models
     return T_initial
 
 
-def target_T_k_minus_1(T_k_updated, T_initial, observed_through_stage, k, labels, cumulative,
+def target_T_k_minus_1(T_k_updated, T_initial, observed_through_stage, stage, labels, cumulative,
                        chains,
                        link_function_suite, tolerance=None, residual_tolerance=1e-8):
     """Step 4(B): one pooled fluctuation per target for stage k-1.
@@ -614,13 +634,13 @@ def target_T_k_minus_1(T_k_updated, T_initial, observed_through_stage, k, labels
     training chain at stage k-1 gets the same fluctuation.
 
     Keyword arguments:
-    T_k_updated -- (n, J) targeted stage-k predictions, finite on C_k.
-    T_initial -- (n, J) held-out initial stage k-1 predictions from
+    T_k_updated -- (n, n_targets) targeted stage-k predictions, finite on C_k.
+    T_initial -- (n, n_targets) held-out initial stage k-1 predictions from
         fit_T_k_minus_1, filled on C_(k-1).
-    observed_through_stage -- (n, s+1) boolean cumulative observation masks.
-    k -- the stage whose updated predictions are the response, 1, ..., s.
-    labels -- (n,) fold labels 0, ..., K-1.
-    cumulative -- (n, s+1) held-out cumulative products of the stage
+    observed_through_stage -- (n, n_stages+1) boolean cumulative observation masks.
+    stage -- the stage whose updated predictions are the response, 1, ..., n_stages.
+    labels -- (n,) fold labels 0, ..., n_folds-1.
+    cumulative -- (n, n_stages+1) held-out cumulative products of the stage
         observation probabilities; column k is used.
     chains -- list of per-fold training chains; chains[v][k-1] is updated in
         place.
@@ -632,37 +652,40 @@ def target_T_k_minus_1(T_k_updated, T_initial, observed_through_stage, k, labels
         (default 1e-8).
 
     Returns:
-    fluctuations -- (J,) pooled epsilon for each target column.
-    T_updated -- (n, J) targeted stage k-1 predictions, filled on C_(k-1) and
+    fluctuations -- (n_targets,) pooled epsilon for each target column.
+    T_updated -- (n, n_targets) targeted stage k-1 predictions, filled on C_(k-1) and
         NaN elsewhere.
-    diagnostics -- list of J dictionaries from check_epsilon_solution.
+    diagnostics -- list of n_targets dictionaries from check_epsilon_solution.
     """
-    r = k - 1
-    selected = observed_through_stage[:, k]
-    weights = _inverse_weights(cumulative[selected, k])
+    r = stage - 1
+    selected = observed_through_stage[:, stage]
+    weights = _inverse_weights(cumulative[selected, stage])
     if not np.isfinite(T_k_updated[selected]).all():
         raise ValueError('Updated pseudo-outcomes must be finite on the fitting sample.')
     T_updated = np.full_like(T_initial, np.nan)
     fluctuations = np.empty(T_initial.shape[1])
     diagnostics = []
-    for j in range(T_initial.shape[1]):
-        offset = link_function_suite['g'](T_initial[selected, j])
+    for target_index in range(T_initial.shape[1]):
+        offset = link_function_suite['g'](T_initial[selected, target_index])
         if not np.isfinite(offset).all():
             raise ValueError('Initial predictions must have finite link values; no clipping is applied.')
-        fluctuations[j], diagnostic = _solve(
-            link_function_suite, np.sum(weights * T_k_updated[selected, j]),
+        fluctuations[target_index], diagnostic = _solve(
+            link_function_suite, np.sum(weights * T_k_updated[selected, target_index]),
             offset, weights, tolerance, residual_tolerance)
         diagnostics.append(diagnostic)
         rows = observed_through_stage[:, r]
-        T_updated[rows, j] = _update(link_function_suite, T_initial[rows, j],
-                                     fluctuations[j], f'T_{r} update for target column {j}')
-        _shift_chains(chains, labels, observed_through_stage[:, r], r, j, fluctuations[j],
+        T_updated[rows, target_index] = _update(link_function_suite, T_initial[rows, target_index],
+                                     fluctuations[target_index],
+                                                f'T_{r} update for target column {target_index}')
+        _shift_chains(chains, labels, observed_through_stage[:, r], r, target_index,
+                      fluctuations[target_index],
                       link_function_suite)
     return fluctuations, T_updated, diagnostics
 
 
 def cross_fit_missing_data_tmle(outcome, exposure, observed_confounders, missing_confounders,
-                                target_exposures, observed_through_stage, m, labels, fit_pi_RL,
+                                target_exposures, observed_through_stage, stage_column_counts,
+                                labels, fit_pi_RL,
                                 pi_estimators,
                                 link_function_suite, backward_regressions,
                                 tolerance=None, residual_tolerance=1e-8):
@@ -674,26 +697,27 @@ def cross_fit_missing_data_tmle(outcome, exposure, observed_confounders, missing
     Keyword arguments:
     outcome -- (n,) finite outcome.
     exposure -- (n,) exposure, np.nan where missing.
-    observed_confounders -- (n, p) fully observed confounders.
-    missing_confounders -- (n, q) partially missing confounders, np.nan where missing; for
+    observed_confounders -- (n, n_observed_confounders) fully observed confounders.
+    missing_confounders -- (n, n_missing_confounders) partially missing confounders, np.nan where
+        missing; for
         TMLE-B their column order is the stage order.
-    target_exposures -- (J,) distinct target exposure values.
-    observed_through_stage -- (n, s+1) boolean cumulative observation masks:
+    target_exposures -- (n_targets,) distinct target exposure values.
+    observed_through_stage -- (n, n_stages+1) boolean cumulative observation masks:
         observed_through_stage[:, 0] is all True and observed_through_stage[:, k] marks rows
-        observed through stage k. TMLE-A has s = 1, with observed_through_stage[:, 1] marking rows
-        with every missing_confounders column observed.
-    m -- list of s+1 column counts: [0, q] for TMLE-A, [0, 1, ..., q] (or
-        smaller entries with lookback) for TMLE-B.
-    labels -- (n,) fold labels 0, ..., K-1 from make_folds.
-    fit_pi_RL -- function fit_pi_RL(train) returning the s fitted stage
+        observed through stage k. TMLE-A has n_stages = 1, with observed_through_stage[:, 1] marking
+        rows with every missing_confounders column observed.
+    stage_column_counts -- list of n_stages+1 column counts: [0, n_missing_confounders] for TMLE-A,
+        [0, 1, ..., n_missing_confounders] (or smaller entries with lookback) for TMLE-B.
+    labels -- (n,) fold labels 0, ..., n_folds-1 from make_folds.
+    fit_pi_RL -- function fit_pi_RL(train) returning the n_stages fitted stage
         observation models for one training mask; entry k-1 predicts observed_through_stage[:, k]
         among observed_through_stage[:, k-1] from
-        [observed_confounders, missing_confounders[:, :m[k-1]]].
+        [observed_confounders, missing_confounders[:, :stage_column_counts[k-1]]].
     pi_estimators -- dictionary of estimator choices (names or model objects)
         for pi_A and pi_RA.
     link_function_suite -- resolved link function suite with g, g_inverse,
         estimate_epsilon and estimate_eta_1.
-    backward_regressions -- list of s resolved (X, y) fitting functions; entry
+    backward_regressions -- list of n_stages resolved (X, y) fitting functions; entry
         r fits the stage r backward regression.
     tolerance -- absolute tolerance on each epsilon, passed to the solver;
         None lets the built-in solvers use 1e-8 (default None).
@@ -702,77 +726,80 @@ def cross_fit_missing_data_tmle(outcome, exposure, observed_confounders, missing
 
     Returns:
     result -- dictionary with
-        estimates: (J,) mean over all rows of the targeted stage 0 predictions,
+        estimates: (n_targets,) mean over all rows of the targeted stage 0 predictions,
             one per target in the order of target_exposures;
-        T_initial: dictionary from stage r = 0, ..., s to the (n, J) held-out
+        T_initial: dictionary from stage r = 0, ..., n_stages to the (n, n_targets) held-out
             initial predictions, filled on C_r and NaN outside it;
         T_updated: dictionary with the same keys and shapes after targeting,
             filled on C_r and NaN outside it, so stage 0 is filled for every
             row;
-        fluctuations: dictionary from stage r to its (J,) pooled epsilons;
-        diagnostics: dictionary from stage r to its J solver diagnostics;
-        fold_models: list of K per-fold model dictionaries from fit_fold_models,
+        fluctuations: dictionary from stage r to its (n_targets,) pooled epsilons;
+        diagnostics: dictionary from stage r to its n_targets solver diagnostics;
+        fold_models: list of n_folds per-fold model dictionaries from fit_fold_models,
             with eta_backward filled;
-        pi_A: (n, J) held-out P(exposure = a_j | confounders, complete_case = 1), filled on rows
-            with complete_case = 1 and exposure = a_j and NaN elsewhere;
+        pi_A: (n, n_targets) held-out P(exposure = a_j | confounders, complete_case = 1), filled on
+            rows with complete_case = 1 and exposure = a_j and NaN elsewhere;
         pi_RA: (n,) held-out P(exposure_observed = 1 | confounders, C_s), filled on rows with
             complete_case = 1 and NaN elsewhere;
-        pi_RL_cumulative: (n, s+1) held-out prod_{h <= k} pi_RLh in column k
-            for k = 1, ..., s, filled on C_(k-1) and NaN outside it; column 0
+        pi_RL_cumulative: (n, n_stages+1) held-out prod_{h <= k} pi_RLh in column k
+            for k = 1, ..., n_stages, filled on C_(k-1) and NaN outside it; column 0
             is 1;
         complete_case: (n,) boolean complete-case mask.
     """
-    n, J, s = len(outcome), len(target_exposures), observed_through_stage.shape[1] - 1
-    check_stage_layout(missing_confounders, observed_through_stage, m, backward_regressions)
+    n, n_targets, n_stages = len(outcome), len(target_exposures), observed_through_stage.shape[1] - 1
+    check_stage_layout(missing_confounders, observed_through_stage, stage_column_counts,
+                       backward_regressions)
     confounders = np.column_stack((observed_confounders, missing_confounders))
-    complete_case = ~np.isnan(exposure) & observed_through_stage[:, s]
+    complete_case = ~np.isnan(exposure) & observed_through_stage[:, n_stages]
     check_training_targets(exposure, target_exposures, complete_case, labels)
 
     # Steps 1-2 per fold: fit the pi models and eta_1 on the training rows; on the
     # held-out rows, evaluate the targeting probabilities and the step 2 predictions.
     # pi_A: P(exposure = a_j | confounders, complete_case = 1), on complete_case rows.
     # pi_RA: P(exposure_observed = 1 | confounders, C_s), on complete_case rows.
-    pi_A = np.full((n, J), np.nan)
+    pi_A = np.full((n, n_targets), np.nan)
     pi_RA = np.full(n, np.nan)
-    cumulative = np.ones((n, s + 1))        # column k: prod_{h <= k} pi_RLh, on C_(k-1) rows
-    T_initial = {s: np.full((n, J), np.nan)}
+    cumulative = np.ones((n, n_stages + 1))        # column k: prod_{h <= k} pi_RLh, on C_(k-1) rows
+    T_initial = {n_stages: np.full((n, n_targets), np.nan)}
     chains = []                             # each fold's training-row chain
     fold_models = []
-    for v in range(labels.max() + 1):
-        test, train = labels == v, labels != v
+    for fold in range(labels.max() + 1):
+        test, train = labels == fold, labels != fold
         try:
             models = fit_fold_models(outcome, exposure, confounders, complete_case,
                                      observed_through_stage, train, fit_pi_RL, pi_estimators,
                                      link_function_suite)
         except Exception as error:
-            add_note(error, f'In the training set for fold {v} ({train.sum()} rows).')
+            add_note(error, f'In the training set for fold {fold} ({train.sum()} rows).')
             raise
         fold_models.append(models)
         predict_targeting_probabilities(models, exposure, confounders, observed_confounders,
                                         missing_confounders, complete_case, observed_through_stage,
-                                        m, target_exposures, test,
+                                        stage_column_counts, target_exposures, test,
                                         pi_A, pi_RA, cumulative)
         predict_T_s_initial(models, confounders, observed_through_stage, target_exposures, test,
-                            T_initial[s])
-        chains.append({s: predict_T_1_initial(models['eta_1'], confounders,
-                                              train & observed_through_stage[:, s],
+                            T_initial[n_stages])
+        chains.append({n_stages: predict_T_1_initial(models['eta_1'], confounders,
+                                              train & observed_through_stage[:, n_stages],
                                               target_exposures)})
 
     # Step 3: pooled fluctuation of the outcome predictions.
     T_updated, fluctuations, diagnostics = {}, {}, {}
-    fluctuations[s], T_updated[s], diagnostics[s] = target_T_s(
+    fluctuations[n_stages], T_updated[n_stages], diagnostics[n_stages] = target_T_s(
         outcome, exposure, complete_case, observed_through_stage, target_exposures, labels, pi_A,
-        pi_RA, cumulative, T_initial[s], chains,
+        pi_RA, cumulative, T_initial[n_stages], chains,
         link_function_suite, tolerance, residual_tolerance)
 
     # Step 4: backward recursion; (A) per-fold regressions, (B) pooled fluctuation.
-    for k in range(s, 0, -1):
-        T_initial[k - 1] = fit_T_k_minus_1(observed_confounders, missing_confounders,
-                                           observed_through_stage, m, k, labels, chains,
+    for stage in range(n_stages, 0, -1):
+        T_initial[stage - 1] = fit_T_k_minus_1(observed_confounders, missing_confounders,
+                                           observed_through_stage, stage_column_counts, stage,
+                                               labels, chains,
                                            fold_models,
-                                           backward_regressions[k - 1])
-        fluctuations[k - 1], T_updated[k - 1], diagnostics[k - 1] = target_T_k_minus_1(
-            T_updated[k], T_initial[k - 1], observed_through_stage, k, labels, cumulative, chains,
+                                           backward_regressions[stage - 1])
+        fluctuations[stage - 1], T_updated[stage - 1], diagnostics[stage - 1] = target_T_k_minus_1(
+            T_updated[stage], T_initial[stage - 1], observed_through_stage, stage, labels,
+            cumulative, chains,
             link_function_suite, tolerance, residual_tolerance)
 
     # Step 5: empirical average of the final predictions over all subjects.
