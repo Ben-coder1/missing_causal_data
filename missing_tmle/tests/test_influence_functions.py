@@ -23,29 +23,32 @@ from missing_tmle.link_function_suites import LOGISTIC_LINK_FUNCTION_SUITE  # no
 
 
 def simulate(n, seed, q=2, joint=False, missing=True):
-    """Binary A and Y, continuous L_O, q continuous L_M, MAR-style missingness."""
+    """Binary exposure and outcome, continuous observed_confounders, q continuous missing_confounders, MAR-style missingness."""
     rng = np.random.default_rng(seed)
-    L_O = rng.normal(size=(n, 2))
-    L_M = rng.normal(size=(n, q)) + .5 * L_O[:, :1]
-    A = rng.binomial(1, expit(-.2 + .5 * L_O[:, 0] - .4 * L_M[:, 0])).astype(float)
-    Y = rng.binomial(1, expit(-.5 + A + .4 * L_O[:, 1] + .5 * L_M.sum(axis=1)))
+    observed_confounders = rng.normal(size=(n, 2))
+    missing_confounders = rng.normal(size=(n, q)) + .5 * observed_confounders[:, :1]
+    exposure = rng.binomial(1,
+                            expit(-.2 + .5 * observed_confounders[:, 0] - .4 * missing_confounders[:, 0])).astype(float)
+    outcome = rng.binomial(1,
+                           expit(-.5 + exposure + .4 * observed_confounders[:, 1] + .5 * missing_confounders.sum(axis=1)))
     if missing:
         if joint:
-            observed = rng.random(n) < expit(1.5 + .5 * L_O[:, 0])
-            L_M[~observed] = np.nan
+            observed = rng.random(n) < expit(1.5 + .5 * observed_confounders[:, 0])
+            missing_confounders[~observed] = np.nan
         else:
             for k in range(q):
-                observed = rng.random(n) < expit(1.5 + .5 * L_O[:, 0] - .2 * k)
-                L_M[~observed, k] = np.nan
-        L_full = np.column_stack((L_O, np.nan_to_num(L_M)))
-        R_A = rng.random(n) < expit(1.5 + .3 * L_full[:, 0])
-        A[~R_A] = np.nan
-    return Y, A, L_O, L_M
+                observed = rng.random(n) < expit(1.5 + .5 * observed_confounders[:, 0] - .2 * k)
+                missing_confounders[~observed, k] = np.nan
+        confounders_complete = np.column_stack((observed_confounders,
+                                                np.nan_to_num(missing_confounders)))
+        exposure_observed = rng.random(n) < expit(1.5 + .3 * confounders_complete[:, 0])
+        exposure[~exposure_observed] = np.nan
+    return outcome, exposure, observed_confounders, missing_confounders
 
 
 # Worked examples: 8 subjects with fixed nuisance models, so every fluctuation,
 # targeted prediction, influence-function value and SE is derived by hand and
-# written in as a literal. L_O is a single column of subject ids 1-8; the fixed
+# written in as a literal. observed_confounders is a single column of subject ids 1-8; the fixed
 # regressions look up their prediction by that id. Every weight within a
 # targeting step is equal. Where the initial prediction is also equal on the
 # fitting rows, a logistic fluctuation moves it to the mean of the response:
@@ -98,79 +101,90 @@ NAN = np.nan
 
 class InfluenceFunctionTests(unittest.TestCase):
     def test_default_return_is_unchanged(self):
-        Y, A, L_O, L_M = simulate(800, 1)
-        out = TMLEA(Y, A, L_O, L_M, np.array([1]))
+        outcome, exposure, observed_confounders, missing_confounders = simulate(800, 1)
+        out = TMLEA(outcome, exposure, observed_confounders, missing_confounders, np.array([1]))
         self.assertIsInstance(out, np.ndarray)
         self.assertEqual(out.shape, (1,))
 
     def test_influence_has_mean_zero_at_the_targeted_fit(self):
         for fit, joint in ((TMLEA, True), (TMLEA, False), (TMLEB, False)):
-            Y, A, L_O, L_M = simulate(1500, 2, joint=joint)
-            out = fit(Y, A, L_O, L_M, np.array([1, 0]), return_inference=True)
+            outcome, exposure, observed_confounders, missing_confounders = simulate(1500, 2,
+                                                                                    joint=joint)
+            out = fit(outcome, exposure, observed_confounders, missing_confounders,
+                      np.array([1, 0]), return_inference=True)
             self.assertEqual(out['influence'].shape, (1500, 2))
             np.testing.assert_allclose(out['influence'].mean(axis=0), 0, atol=1e-7)
 
     def test_se_and_interval_follow_from_the_influence(self):
-        Y, A, L_O, L_M = simulate(1500, 3)
-        out = TMLEB(Y, A, L_O, L_M, np.array([1, 0]), return_inference=True, ci_level=.9)
+        outcome, exposure, observed_confounders, missing_confounders = simulate(1500, 3)
+        out = TMLEB(outcome, exposure, observed_confounders, missing_confounders, np.array([1, 0]),
+                    return_inference=True, ci_level=.9)
         se = out['influence'].std(axis=0, ddof=1) / np.sqrt(1500)
         np.testing.assert_allclose(out['se'], se)
         np.testing.assert_allclose(out['ci_upper'] - out['estimates'], 1.6448536 * se, rtol=1e-6)
         np.testing.assert_allclose(out['estimates'] - out['ci_lower'], 1.6448536 * se, rtol=1e-6)
         self.assertEqual(out['ci_level'], .9)
-        np.testing.assert_array_equal(out['a'], [1, 0])
+        np.testing.assert_array_equal(out['target_exposures'], [1, 0])
 
     def test_intermediates_include_inference(self):
-        Y, A, L_O, L_M = simulate(800, 4)
-        out = TMLEA(Y, A, L_O, L_M, np.array([1]), return_intermediates=True)
+        outcome, exposure, observed_confounders, missing_confounders = simulate(800, 4)
+        out = TMLEA(outcome, exposure, observed_confounders, missing_confounders, np.array([1]),
+                    return_intermediates=True)
         for key in ('se', 'ci_lower', 'ci_upper', 'influence', 'T_0_updated', 'models'):
             self.assertIn(key, out)
 
     def test_single_and_multiple_targets_agree(self):
-        Y, A, L_O, L_M = simulate(1200, 5)
+        outcome, exposure, observed_confounders, missing_confounders = simulate(1200, 5)
         for fit in (TMLEA, TMLEB):
-            both = fit(Y, A, L_O, L_M, np.array([1, 0]), return_inference=True)
+            both = fit(outcome, exposure, observed_confounders, missing_confounders,
+                       np.array([1, 0]), return_inference=True)
             for j, target in enumerate((1, 0)):
-                one = fit(Y, A, L_O, L_M, np.array([target]), return_inference=True)
+                one = fit(outcome, exposure, observed_confounders, missing_confounders,
+                          np.array([target]), return_inference=True)
                 np.testing.assert_allclose(one['influence'][:, 0], both['influence'][:, j],
                                            atol=1e-8)
 
     def test_no_missing_data_gives_the_complete_data_influence(self):
-        """D = I(A=a) / pi_A (Y - Q*) + Q* - psi when nothing is missing."""
-        Y, A, L_O, L_M = simulate(1500, 6, missing=False)
-        out = TMLEA(Y, A, L_O, L_M, np.array([1]), return_intermediates=True)
-        L = np.column_stack((L_O, L_M))
+        """D = I(exposure=a) / pi_A (outcome - Q*) + Q* - psi when nothing is missing."""
+        outcome, exposure, observed_confounders, missing_confounders = simulate(1500, 6,
+                                                                                missing=False)
+        out = TMLEA(outcome, exposure, observed_confounders, missing_confounders, np.array([1]),
+                    return_intermediates=True)
+        confounders = np.column_stack((observed_confounders, missing_confounders))
         Q = out['T_1_updated'][:, 0]
-        pi_A = predict_class_probability(out['models']['pi_A'], L, 1)
-        expected = (A == 1) / pi_A * (Y - Q) + Q - out['estimates'][0]
-        # T_0 is a regression of Q on L_O, so it differs from Q; the EIF terms
+        pi_A = predict_class_probability(out['models']['pi_A'], confounders, 1)
+        expected = (exposure == 1) / pi_A * (outcome - Q) + Q - out['estimates'][0]
+        # T_0 is a regression of Q on observed_confounders, so it differs from Q; the EIF terms
         # (Q - T_0) and (T_0 - psi) telescope to Q - psi with pi_RL = 1.
         np.testing.assert_allclose(out['influence'][:, 0], expected, atol=1e-8)
 
     def test_tmle_b_matches_a_hand_computed_influence(self):
-        Y, A, L_O, L_M = simulate(1500, 7, q=2)
-        out = TMLEB(Y, A, L_O, L_M, np.array([1]), return_intermediates=True)
+        outcome, exposure, observed_confounders, missing_confounders = simulate(1500, 7, q=2)
+        out = TMLEB(outcome, exposure, observed_confounders, missing_confounders, np.array([1]),
+                    return_intermediates=True)
         models, T = out['models'], {k: v[:, 0] for k, v in out['T_updated'].items()}
-        n = len(Y)
-        C1 = ~np.isnan(L_M[:, 0])
-        C2 = C1 & ~np.isnan(L_M[:, 1])
-        p1 = predict_class_probability(models['pi_RL'][0], L_O, True)
+        n = len(outcome)
+        C1 = ~np.isnan(missing_confounders[:, 0])
+        C2 = C1 & ~np.isnan(missing_confounders[:, 1])
+        p1 = predict_class_probability(models['pi_RL'][0], observed_confounders, True)
         p2 = np.full(n, np.nan)
         p2[C1] = predict_class_probability(models['pi_RL'][1],
-                                           np.column_stack((L_O[C1], L_M[C1, :1])), True)
+                                           np.column_stack((observed_confounders[C1],
+                                                            missing_confounders[C1, :1])), True)
         D = T[0] - out['estimates'][0]
         D[C1] += (T[1][C1] - T[0][C1]) / p1[C1]
         D[C2] += (T[2][C2] - T[1][C2]) / (p1[C2] * p2[C2])
-        treated = C2 & (A == 1)
-        L = np.column_stack((L_O, L_M))
-        pi_A = predict_class_probability(models['pi_A'], L[treated], 1)
-        pi_RA = predict_class_probability(models['pi_RA'], L[treated], True)
-        D[treated] += (Y[treated] - T[2][treated]) / (pi_A * pi_RA * p1[treated] * p2[treated])
+        treated = C2 & (exposure == 1)
+        confounders = np.column_stack((observed_confounders, missing_confounders))
+        pi_A = predict_class_probability(models['pi_A'], confounders[treated], 1)
+        pi_RA = predict_class_probability(models['pi_RA'], confounders[treated], True)
+        D[treated] += (outcome[treated] - T[2][treated]) / (pi_A * pi_RA * p1[treated] * p2[treated])
         np.testing.assert_allclose(out['influence'][:, 0], D, atol=1e-10)
 
     def test_contrast_uses_the_difference_of_influence_columns(self):
-        Y, A, L_O, L_M = simulate(1500, 8)
-        out = TMLEA(Y, A, L_O, L_M, np.array([1, 0]), return_inference=True)
+        outcome, exposure, observed_confounders, missing_confounders = simulate(1500, 8)
+        out = TMLEA(outcome, exposure, observed_confounders, missing_confounders, np.array([1, 0]),
+                    return_inference=True)
         ate = contrast(out, [1, -1])
         difference = out['influence'][:, 0] - out['influence'][:, 1]
         self.assertAlmostEqual(ate['estimates'], out['estimates'][0] - out['estimates'][1])
@@ -185,22 +199,24 @@ class InfluenceFunctionTests(unittest.TestCase):
 
     def test_tmle_a_worked_example_by_hand(self):
         #            id:  1  2  3  4  5    6    7    8
-        Y = np.array([1, 1, 1, 0, 0, 1, 1, 0], dtype=float)
-        A = np.array([1, 1, 1, 1, 0, NAN, 1, NAN])
-        L_M = np.array([0, 0, 0, 0, 0, 0, NAN, NAN])
-        # R_L = ids 1-6; complete cases R = ids 1-5; targeting rows (R, A=1) = ids 1-4.
+        outcome = np.array([1, 1, 1, 0, 0, 1, 1, 0], dtype=float)
+        exposure = np.array([1, 1, 1, 1, 0, NAN, 1, NAN])
+        missing_confounders = np.array([0, 0, 0, 0, 0, 0, NAN, NAN])
+        # all_confounders_observed = ids 1-6; complete cases complete_case = ids 1-5; targeting rows
+        # (complete_case, exposure=1) = ids 1-4.
         suite = dict(LOGISTIC_LINK_FUNCTION_SUITE,
-                     # eta_1 sees X = [1, A, L_O, L_M]; the id is column 2.
+                     # eta_1 sees X = [1, exposure, observed_confounders, missing_confounders]; the
+                     # id is column 2.
                      estimate_eta_1=LookUp({1: .5, 2: .5, 3: .5, 4: .5, 5: .25, 6: .1}, column=2),
                      estimate_eta_0=Constant(.5))
         estimators = {'pi_A': ConstantProbability(.5), 'pi_RA': ConstantProbability(.8),
                       'pi_RL': ConstantProbability(.5)}
-        out = TMLEA(Y, A, IDS, L_M, [1], estimators=estimators,
+        out = TMLEA(outcome, exposure, IDS, missing_confounders, [1], estimators=estimators,
                     link_function_suite=suite, return_intermediates=True)
 
         # Step 3: ids 1-4 have T_1 = 0.5 and equal weight 1/(0.5*0.8*0.5) = 5;
-        # their Y mean is 3/4, so T_1* = 0.75 and epsilon_1 = logit(3/4) = log 3.
-        # Odds times 3 elsewhere on R_L: id 5, 0.25 -> 0.5; id 6, 0.1 -> 0.25.
+        # their outcome mean is 3/4, so T_1* = 0.75 and epsilon_1 = logit(3/4) = log 3.
+        # Odds times 3 elsewhere on all_confounders_observed: id 5, 0.25 -> 0.5; id 6, 0.1 -> 0.25.
         np.testing.assert_allclose(out['epsilon_1'], [np.log(3)], atol=1e-7)
         np.testing.assert_allclose(out['T_1_updated'][:, 0],
                                    [.75, .75, .75, .75, .5, .25, NAN, NAN], atol=1e-7)
@@ -212,7 +228,7 @@ class InfluenceFunctionTests(unittest.TestCase):
         np.testing.assert_allclose(out['T_0_updated'][:, 0], np.full(8, 5 / 8), atol=1e-7)
         np.testing.assert_allclose(out['estimates'], [5 / 8], atol=1e-7)
 
-        # Eq. 3: D = 5 (Y - T_1*) on ids 1-4 + 2 (T_1* - T_0*) on ids 1-6 + (T_0* - psi).
+        # Eq. 3: D = 5 (outcome - T_1*) on ids 1-4 + 2 (T_1* - T_0*) on ids 1-6 + (T_0* - psi).
         #   ids 1-3: 5(0.25) + 2(0.125) = 1.5      id 4: 5(-0.75) + 2(0.125) = -3.5
         #   id 5: 2(0.5 - 0.625) = -0.25           id 6: 2(0.25 - 0.625) = -0.75
         #   ids 7-8: 0
@@ -223,24 +239,27 @@ class InfluenceFunctionTests(unittest.TestCase):
 
     def test_tmle_b_worked_example_by_hand(self):
         #            id:  1  2  3  4  5    6    7    8
-        Y = np.array([1, 1, 1, 0, 0, 1, 1, 0], dtype=float)
-        A = np.array([1, 1, 1, 1, 0, NAN, 1, 0])
-        L_M = np.array([[0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, NAN], [NAN, NAN]])
+        outcome = np.array([1, 1, 1, 0, 0, 1, 1, 0], dtype=float)
+        exposure = np.array([1, 1, 1, 1, 0, NAN, 1, 0])
+        missing_confounders = np.array([[0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, NAN],
+                                        [NAN, NAN]])
         # C_1 = ids 1-7, C_2 = ids 1-6; complete cases = ids 1-5; targeting rows = ids 1-4.
         suite = dict(LOGISTIC_LINK_FUNCTION_SUITE,
-                     # eta_1 sees X = [1, A, L_O, L_M1, L_M2]; the id is column 2.
+                     # eta_1 sees X = [1, exposure, observed_confounders, L_M1, L_M2]; the id is
+                     # column 2.
                      estimate_eta_1=LookUp({1: .5, 2: .5, 3: .5, 4: .5, 5: .25, 6: .1}, column=2),
-                     # Stage 1 regression sees [1, L_O]; stage 2 sees [1, L_O, L_M1].
+                     # Stage 1 regression sees [1, observed_confounders]; stage 2 sees
+                     # [1, observed_confounders, L_M1].
                      estimate_eta_0=[Constant(.5),
                                      LookUp({1: .75, 2: .75, 3: .5, 4: .5, 5: .75, 6: .5, 7: .25},
                                             column=1)])
         estimators = {'pi_A': ConstantProbability(.5), 'pi_RA': ConstantProbability(.5),
                       'pi_RL': [ConstantProbability(.8), ConstantProbability(.5)]}
-        out = TMLEB(Y, A, IDS, L_M, [1], estimators=estimators,
+        out = TMLEB(outcome, exposure, IDS, missing_confounders, [1], estimators=estimators,
                     link_function_suite=suite, return_intermediates=True)
 
         # Step 3: weight 1/(0.5*0.5*0.8*0.5) = 10 on ids 1-4, all with T_2 = 0.5 and
-        # Y mean 3/4, so epsilon = log 3 and T_2* = (0.75, 0.75, 0.75, 0.75, 0.5, 0.25)
+        # outcome mean 3/4, so epsilon = log 3 and T_2* = (0.75, 0.75, 0.75, 0.75, 0.5, 0.25)
         # on ids 1-6, exactly as in TMLE-A.
         np.testing.assert_allclose(out['epsilon_q'], [np.log(3)], atol=1e-7)
         np.testing.assert_allclose(out['T_updated'][2][:, 0],
@@ -260,7 +279,7 @@ class InfluenceFunctionTests(unittest.TestCase):
         np.testing.assert_allclose(out['estimates'], [4 / 7], atol=1e-7)
 
         # Eq. 5: D = (T_0* - psi) + 1.25 (T_1* - T_0*) on C_1 + 2.5 (T_2* - T_1*) on C_2
-        #          + 10 (Y - T_2*) on ids 1-4. In units of 1/112:
+        #          + 10 (outcome - T_2*) on ids 1-4. In units of 1/112:
         #   ids 1-2: 1.25(0.75 - 4/7) = 25/112, + 0, + 2.5 = 280/112 -> 305
         #   id 3:    1.25(0.5 - 4/7) = -10/112, + 2.5(0.25), + 2.5 -> -10 + 70 + 280 = 340
         #   id 4:    -10/112, + 2.5(0.25), + 10(-0.75) -> -10 + 70 - 840 = -780
@@ -277,8 +296,11 @@ class InfluenceFunctionTests(unittest.TestCase):
         for fit, joint in ((TMLEA, True), (TMLEB, False)):
             estimates, ses = [], []
             for seed in range(150):
-                Y, A, L_O, L_M = simulate(1500, 1000 + seed, joint=joint)
-                out = fit(Y, A, L_O, L_M, np.array([1]), return_inference=True)
+                outcome, exposure, observed_confounders, missing_confounders = simulate(1500,
+                                                                                        1000 + seed,
+                                                                                        joint=joint)
+                out = fit(outcome, exposure, observed_confounders, missing_confounders,
+                          np.array([1]), return_inference=True)
                 estimates.append(out['estimates'][0])
                 ses.append(out['se'][0])
             ratio = np.mean(ses) / np.std(estimates, ddof=1)

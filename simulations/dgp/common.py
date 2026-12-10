@@ -31,17 +31,17 @@ class ObservedData:
         the paper's L_M1 and L_M2, when present), plus any family metadata
         (default {}).
     """
-    Y: np.ndarray
-    A: np.ndarray
-    L_O: np.ndarray
-    L_M: np.ndarray
+    outcome: np.ndarray
+    exposure: np.ndarray
+    observed_confounders: np.ndarray
+    missing_confounders: np.ndarray
     full: dict = field(default_factory=dict)
     meta: dict = field(default_factory=dict)
 
     @property
     def n(self):
         """Number of rows (the sample size)."""
-        return len(self.Y)
+        return len(self.outcome)
 
     def subset(self, index):
         """Rows `index` as a new ObservedData, e.g. a bootstrap resample.
@@ -55,17 +55,18 @@ class ObservedData:
         meta, and an empty full (the complete data are not resampled).
         """
         return ObservedData(
-            Y=self.Y[index], A=self.A[index], L_O=self.L_O[index],
-            L_M=self.L_M[index], full={}, meta=self.meta,
+            outcome=self.outcome[index], exposure=self.exposure[index],
+            observed_confounders=self.observed_confounders[index],
+            missing_confounders=self.missing_confounders[index], full={}, meta=self.meta,
         )
 
     @property
-    def R_A(self):
+    def exposure_observed(self):
         """(n,) boolean mask: True where A is observed."""
-        return ~np.isnan(self.A)
+        return ~np.isnan(self.exposure)
 
     @property
-    def R_L(self):
+    def each_confounder_observed(self):
         """(n, q) boolean mask: True where each L_M column is observed (not cumulative)."""
-        return ~np.isnan(self.L_M)
+        return ~np.isnan(self.missing_confounders)
 

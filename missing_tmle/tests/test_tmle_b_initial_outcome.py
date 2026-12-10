@@ -19,18 +19,18 @@ class InitialOutcomeTests(unittest.TestCase):
     def make_data(self, q):
         rng = np.random.default_rng(65)
         n = 500
-        A = rng.integers(0, 3, n).astype(float)
-        L_O = rng.normal(size=(n, 2))
-        L_M = rng.normal(size=(n, q))
-        Y = rng.binomial(1, .5, n)
-        A[::5] = np.nan
-        L_M[::7, :] = np.nan
-        return Y, A, L_O, L_M
+        exposure = rng.integers(0, 3, n).astype(float)
+        observed_confounders = rng.normal(size=(n, 2))
+        missing_confounders = rng.normal(size=(n, q))
+        outcome = rng.binomial(1, .5, n)
+        exposure[::5] = np.nan
+        missing_confounders[::7, :] = np.nan
+        return outcome, exposure, observed_confounders, missing_confounders
 
     def test_default_regression_predicts_for_missing_exposures_at_any_q(self):
         for q in (1, 4):
             with self.subTest(q=q):
-                Y, A, L_O, L_M = self.make_data(q)
+                outcome, exposure, observed_confounders, missing_confounders = self.make_data(q)
                 predictions = []
 
                 def capture_predictions(*args):
@@ -39,21 +39,21 @@ class InitialOutcomeTests(unittest.TestCase):
                     return result
 
                 with patch.dict(TMLEB.__globals__, {'predict_T_1_initial': capture_predictions}):
-                    TMLEB(Y, A, L_O, L_M, [2, 0])
+                    TMLEB(outcome, exposure, observed_confounders, missing_confounders, [2, 0])
                 self.assertEqual(len(predictions), 1)
                 T_q_initial = predictions[0]
-                observed_l = ~np.isnan(L_M).any(axis=1)
-                self.assertEqual(T_q_initial.shape, (len(Y), 2))
+                observed_l = ~np.isnan(missing_confounders).any(axis=1)
+                self.assertEqual(T_q_initial.shape, (len(outcome), 2))
                 self.assertTrue(np.isnan(T_q_initial[~observed_l]).all())
                 self.assertTrue(np.isfinite(T_q_initial[observed_l]).all())
                 self.assertTrue(((T_q_initial[observed_l] > 0)
                                  & (T_q_initial[observed_l] < 1)).all())
-                self.assertTrue((observed_l & np.isnan(A)).any())
-                self.assertTrue(np.isfinite(T_q_initial[observed_l & np.isnan(A)]).all())
+                self.assertTrue((observed_l & np.isnan(exposure)).any())
+                self.assertTrue(np.isfinite(T_q_initial[observed_l & np.isnan(exposure)]).all())
 
     def test_stage_override_fits_once_and_preserves_target_order(self):
-        Y, A, L_O, L_M = self.make_data(4)
-        Y = Y.astype(float) + 2
+        outcome, exposure, observed_confounders, missing_confounders = self.make_data(4)
+        outcome = outcome.astype(float) + 2
         fits = []
         predictions = []
 
@@ -79,16 +79,21 @@ class InitialOutcomeTests(unittest.TestCase):
             'g': lambda x: x, 'g_inverse': lambda x: x,
         }
         with patch.dict(TMLEB.__globals__, {'predict_T_1_initial': capture_predictions}):
-            TMLEB(Y, A, L_O, L_M, [2, 0], link_function_suite=suite)
+            TMLEB(outcome, exposure, observed_confounders, missing_confounders, [2, 0],
+                  link_function_suite=suite)
         self.assertEqual(len(fits), 1)
         X, fitted_y = fits[0]
-        observed_l = ~np.isnan(L_M).any(axis=1)
-        complete = observed_l & ~np.isnan(A)
-        self.assertEqual(X.shape, (complete.sum(), 2 + L_O.shape[1] + L_M.shape[1]))
+        observed_l = ~np.isnan(missing_confounders).any(axis=1)
+        complete = observed_l & ~np.isnan(exposure)
+        self.assertEqual(X.shape,
+                         (complete.sum(),
+                          2 + observed_confounders.shape[1] + missing_confounders.shape[1]))
         np.testing.assert_array_equal(X[:, 0], 1)
-        np.testing.assert_array_equal(X[:, 1], A[complete])
-        np.testing.assert_array_equal(X[:, 2:], np.column_stack((L_O, L_M))[complete])
-        np.testing.assert_array_equal(fitted_y, Y[complete])
+        np.testing.assert_array_equal(X[:, 1], exposure[complete])
+        np.testing.assert_array_equal(X[:, 2:],
+                                      np.column_stack((observed_confounders,
+                                                       missing_confounders))[complete])
+        np.testing.assert_array_equal(fitted_y, outcome[complete])
         np.testing.assert_allclose(predictions[0][observed_l, 0], .5)
         np.testing.assert_allclose(predictions[0][observed_l, 1], .1)
         self.assertTrue(np.isnan(predictions[0][~observed_l]).all())
@@ -96,9 +101,9 @@ class InitialOutcomeTests(unittest.TestCase):
         self.assertIs(suite['regression'], unused_shared_regression)
 
     def test_default_outcome_regression_requires_binary_y(self):
-        Y, A, L_O, L_M = self.make_data(1)
-        with self.assertRaisesRegex(ValueError, 'requires binary Y'):
-            TMLEB(Y + .5, A, L_O, L_M, [0, 2])
+        outcome, exposure, observed_confounders, missing_confounders = self.make_data(1)
+        with self.assertRaisesRegex(ValueError, 'requires binary outcome'):
+            TMLEB(outcome + .5, exposure, observed_confounders, missing_confounders, [0, 2])
 
 
 if __name__ == '__main__':

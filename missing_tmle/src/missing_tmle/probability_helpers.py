@@ -82,49 +82,55 @@ def fit_probability_model(model, X, y, name):
     return model
 
 
-def fit_pi_A(A, L, R, estimator):
-    """Fit the exposure model pi_A, P(A = a | L, R = 1), on complete cases.
+def fit_pi_A(exposure, confounders, complete_case, estimator):
+    """Fit the exposure model pi_A, P(exposure = a | confounders, complete_case = 1), on complete
+    cases.
 
     One model is fitted across the exposure classes present among complete
-    cases (A[R]), so it serves every target in a.
+    cases (exposure[complete_case]), so it serves every target in a.
 
     Keyword arguments:
-    A -- (n,) exposure, np.nan where missing.
-    L -- (n, p+q) all confounders [L_O, L_M], np.nan where missing.
-    R -- (n,) boolean complete-case mask: A observed and every confounder
+    exposure -- (n,) exposure, np.nan where missing.
+    confounders -- (n, p+q) all confounders [observed_confounders, missing_confounders], np.nan
+        where missing.
+    complete_case -- (n,) boolean complete-case mask: exposure observed and every confounder
         observed. Only these rows are used.
     estimator -- registered name or model object with fit and predict_proba.
 
     Returns:
     pi_A -- fitted model whose predict_proba columns follow its classes_,
-        the exposure values in A[R]; it predicts on rows with every confounder
+        the exposure values in exposure[complete_case]; it predicts on rows with every confounder
         observed.
     """
-    return fit_probability_model(make_estimator(estimator), L[R], A[R], 'pi_A')
+    return fit_probability_model(make_estimator(estimator), confounders[complete_case],
+                                 exposure[complete_case], 'pi_A')
 
 
-def fit_pi_RA(R_A, L, R_L, estimator):
-    """Fit the exposure-observation model pi_RA, P(R_A = 1 | L, R_L = 1).
+def fit_pi_RA(exposure_observed, confounders, all_confounders_observed, estimator):
+    """Fit the exposure-observation model pi_RA,
+    P(exposure_observed = 1 | confounders, all_confounders_observed = 1).
 
     The model is fitted on subjects with every confounder observed. If there
-    is at least one such subject and all of them have A observed,
+    is at least one such subject and all of them have exposure observed,
     AlwaysObserved is returned instead and no model is fitted.
 
     Keyword arguments:
-    R_A -- (n,) boolean mask of rows with A observed.
-    L -- (n, p+q) all confounders [L_O, L_M], np.nan where missing.
-    R_L -- (n,) boolean mask of rows with every confounder observed; for TMLE-B
-        this is the last cumulative mask C_L[:, -1].
+    exposure_observed -- (n,) boolean mask of rows with exposure observed.
+    confounders -- (n, p+q) all confounders [observed_confounders, missing_confounders], np.nan
+        where missing.
+    all_confounders_observed -- (n,) boolean mask of rows with every confounder observed; for TMLE-B
+        this is the last cumulative mask observed_through_stage[:, -1].
     estimator -- registered name or model object with fit and predict_proba.
 
     Returns:
     pi_RA -- model fitted to boolean observation labels (or AlwaysObserved),
-        predicting from L; predict_class_probability finds class True by
+        predicting from confounders; predict_class_probability finds class True by
         label.
     """
-    if R_L.any() and R_A[R_L].all():
+    if all_confounders_observed.any() and exposure_observed[all_confounders_observed].all():
         return AlwaysObserved()
-    return fit_probability_model(make_estimator(estimator), L[R_L], R_A[R_L], 'pi_RA')
+    return fit_probability_model(make_estimator(estimator), confounders[all_confounders_observed],
+                                 exposure_observed[all_confounders_observed], 'pi_RA')
 
 
 def predict_class_probability(model, X, value):

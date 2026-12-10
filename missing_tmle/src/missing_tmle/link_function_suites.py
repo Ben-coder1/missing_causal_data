@@ -8,7 +8,7 @@ import warnings
 from .model_dictionaries import copy_estimator
 
 
-def estimate_logistic_regression(X, Y):
+def estimate_logistic_regression(X, outcome):
     """Fit a logistic mean model for binary or fractional responses in [0, 1].
 
     With fractional pseudo-outcomes this solves the binomial quasi-score rather
@@ -17,16 +17,16 @@ def estimate_logistic_regression(X, Y):
 
     Keyword arguments:
     X -- (n_fit, d) design matrix that already includes the intercept column.
-    Y -- (n_fit,) finite responses in [0, 1].
+    outcome -- (n_fit,) finite responses in [0, 1].
 
     Returns:
     model -- fitted statsmodels GLM results with a binomial family; its
         predict(X) gives means on the outcome scale, not link values (extreme
         predictors can round them to 0 or 1).
     """
-    if not np.isfinite(Y).all() or np.any((Y < 0) | (Y > 1)):
+    if not np.isfinite(outcome).all() or np.any((outcome < 0) | (outcome > 1)):
         raise ValueError('Logistic regression responses must be finite and in [0, 1].')
-    return sm.GLM(Y, X, family=sm.families.Binomial()).fit()
+    return sm.GLM(outcome, X, family=sm.families.Binomial()).fit()
 
 
 # Keep the original function name available for existing custom suites.
@@ -61,9 +61,9 @@ def resolve_regression(link_function_suite, name):
             raise ValueError(f'Unknown regression {regression!r}. Choices: {list(REGRESSIONS)}')
         regression = REGRESSIONS[regression]
     if callable(getattr(regression, 'fit', None)) and callable(getattr(regression, 'predict', None)):
-        def fit_model(X, Y):
+        def fit_model(X, outcome):
             model = copy_estimator(regression)
-            model.fit(X, Y)
+            model.fit(X, outcome)
             return model
         return fit_model
     if not callable(regression):

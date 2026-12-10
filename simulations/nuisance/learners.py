@@ -56,8 +56,8 @@ class SplineLogistic(ClassifierMixin, BaseEstimator):
     for every pair (and triple) of covariates are added (tensor products).
 
     Each continuous column is standardized before its spline basis is built
-    (SplineTransformer's default knots: evenly spaced over the training rows' range). A column with two or fewer
-    distinct values in the training rows is used as it is.
+    (SplineTransformer's default knots: evenly spaced over the training rows' range). exposure
+    column with two or fewer distinct values in the training rows is used as it is.
 
     Keyword arguments:
     n_knots -- knots per spline basis (default 5).

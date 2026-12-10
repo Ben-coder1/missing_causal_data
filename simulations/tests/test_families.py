@@ -46,11 +46,11 @@ class FamilyTests(unittest.TestCase):
     def test_shapes_and_order(self):
         sc = SCENARIOS['D4-IB']
         d = sc(np.random.default_rng(0), 300)
-        self.assertEqual(d.L_O.shape, (300, 1))
-        self.assertEqual(d.L_M.shape, (300, 2))
-        self.assertEqual(sc.L_M_names, ['L_M2', 'L_M1'])     # binary first
+        self.assertEqual(d.observed_confounders.shape, (300, 1))
+        self.assertEqual(d.missing_confounders.shape, (300, 2))
+        self.assertEqual(sc.missing_confounder_names, ['L_M2', 'L_M1'])     # binary first
         self.assertEqual((d.meta['lm1_col'], d.meta['lm2_col']), (1, 0))
-        observed = d.L_M[~np.isnan(d.L_M[:, 0]), 0]
+        observed = d.missing_confounders[~np.isnan(d.missing_confounders[:, 0]), 0]
         self.assertTrue(set(np.unique(observed)) <= {0., 1.})
 
     def test_truth_shared_within_outcome_model(self):
@@ -131,7 +131,7 @@ class FamilySpecTests(unittest.TestCase):
             self.assertEqual(set(models), {'outcome', 'backward', 'pi_A', 'pi_RA', 'pi_RL'})
         design = choose_models('true_outcome', d.meta)['outcome'].design
         X = np.column_stack((np.ones(3), [1, 0, 1], [0, 1, 1], [1, 1, 0], [-1., .5, 2.]))
-        Z = design(X)          # columns: 1, A, L_O, L_M2, L_M1
+        Z = design(X)          # columns: 1, exposure, observed_confounders, L_M2, L_M1
         expected = true_outcome_terms(True)({'A': X[:, 1], 'L_O': X[:, 2],
                                              'L_M2': X[:, 3], 'L_M1': X[:, 4]})
         np.testing.assert_array_equal(Z[:, 0], 1)

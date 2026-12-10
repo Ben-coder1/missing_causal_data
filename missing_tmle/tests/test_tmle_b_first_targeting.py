@@ -32,30 +32,32 @@ class FirstTargetingTests(unittest.TestCase):
     def make_case(self, q):
         rng = np.random.default_rng(72)
         n = 600
-        L_O = rng.normal(size=(n, 2))
-        L_M = rng.normal(size=(n, q))
-        A = rng.integers(0, 3, n).astype(float)
-        Y = rng.binomial(1, expit(-.3 + .3 * A + .2 * L_O[:, 0]))
-        A[::5] = np.nan
-        L_M[rng.random(L_M.shape) < .12] = np.nan
-        L = np.column_stack((L_O, L_M))
-        observed_L = ~np.isnan(L_M).any(axis=1)
-        R_A = ~np.isnan(A)
-        R = observed_L & R_A
+        observed_confounders = rng.normal(size=(n, 2))
+        missing_confounders = rng.normal(size=(n, q))
+        exposure = rng.integers(0, 3, n).astype(float)
+        outcome = rng.binomial(1, expit(-.3 + .3 * exposure + .2 * observed_confounders[:, 0]))
+        exposure[::5] = np.nan
+        missing_confounders[rng.random(missing_confounders.shape) < .12] = np.nan
+        confounders = np.column_stack((observed_confounders, missing_confounders))
+        all_confounders_observed = ~np.isnan(missing_confounders).any(axis=1)
+        exposure_observed = ~np.isnan(exposure)
+        complete_case = all_confounders_observed & exposure_observed
         targets = np.array([2, 0])
-        initial = expit(.2 + .1 * L_O[:, :1] + .15 * targets[None, :])
-        initial[~observed_L] = np.nan
+        initial = expit(.2 + .1 * observed_confounders[:, :1] + .15 * targets[None, :])
+        initial[~all_confounders_observed] = np.nan
         models = {
-            'pi_A': tmle_b.fit_pi_A(A, L, R, 'multinomial_logistic'),
-            'pi_RA': tmle_b.fit_pi_RA(R_A, L, observed_L, 'logistic'),
-            'pi_RL': tmle_b.fit_pi_RL(L_O, L_M),
+            'pi_A': tmle_b.fit_pi_A(exposure, confounders, complete_case, 'multinomial_logistic'),
+            'pi_RA': tmle_b.fit_pi_RA(exposure_observed, confounders, all_confounders_observed,
+                                      'logistic'),
+            'pi_RL': tmle_b.fit_pi_RL(observed_confounders, missing_confounders),
         }
-        args = (Y, A, L, L_O, L_M, R, observed_L, targets, models, initial)
+        args = (outcome, exposure, confounders, observed_confounders, missing_confounders,
+                complete_case, all_confounders_observed, targets, models, initial)
         return args
 
     def test_weighted_equation_matches_offset_glm_and_updates_all_observed_l(self):
         args = self.make_case(4)
-        Y, A, L, L_O, L_M, R, observed_L, targets, models, initial = args
+        outcome, exposure, confounders, observed_confounders, missing_confounders, complete_case, all_confounders_observed, targets, models, initial = args
         calls = []
 
         def solver(k, offset, weights, inverse, tolerance=None):
@@ -68,35 +70,38 @@ class FirstTargetingTests(unittest.TestCase):
         )
         self.assertEqual(calls, [1e-10, 1e-10])
         self.assertEqual(epsilon.shape, (2,))
-        self.assertTrue(np.isnan(updated[~observed_L]).all())
-        self.assertTrue((observed_L & np.isnan(A)).any())
-        for j, a in enumerate(targets):
-            selected = R & (A == a)
-            exposure_column = list(models['pi_A'].classes_).index(a)
-            denominator = models['pi_A'].predict_proba(L[selected])[:, exposure_column]
-            denominator *= models['pi_RA'].predict_proba(L[selected])[:, 1]
+        self.assertTrue(np.isnan(updated[~all_confounders_observed]).all())
+        self.assertTrue((all_confounders_observed & np.isnan(exposure)).any())
+        for j, target_exposure in enumerate(targets):
+            selected = complete_case & (exposure == target_exposure)
+            exposure_column = list(models['pi_A'].classes_).index(target_exposure)
+            denominator = models['pi_A'].predict_proba(confounders[selected])[:, exposure_column]
+            denominator *= models['pi_RA'].predict_proba(confounders[selected])[:, 1]
             for k, model in enumerate(models['pi_RL']):
-                X = np.column_stack((L_O[selected], L_M[selected, :k]))
+                X = np.column_stack((observed_confounders[selected],
+                                     missing_confounders[selected, :k]))
                 denominator *= model.predict_proba(X)[:, 1]
             weights = 1 / denominator
             fit = sm.GLM(
-                Y[selected], np.ones((selected.sum(), 1)),
+                outcome[selected], np.ones((selected.sum(), 1)),
                 family=sm.families.Binomial(), offset=logit(initial[selected, j]),
                 freq_weights=weights,
             ).fit()
             self.assertAlmostEqual(epsilon[j], fit.params[0], places=7)
-            residual = np.sum(weights * (Y[selected] - updated[selected, j])) / weights.sum()
+            residual = np.sum(weights * (outcome[selected] - updated[selected, j])) / weights.sum()
             self.assertLess(abs(residual), 1e-9)
             np.testing.assert_allclose(
-                updated[observed_L, j], expit(logit(initial[observed_L, j]) + epsilon[j]),
+                updated[all_confounders_observed, j],
+                expit(logit(initial[all_confounders_observed, j]) + epsilon[j]),
             )
             self.assertTrue(diagnostics[j]['converged'])
 
     def test_one_confounder_matches_tmle_a_first_targeting(self):
         args = self.make_case(1)
-        Y, A, L, L_O, L_M, R, observed_L, targets, models, initial = args
+        outcome, exposure, confounders, observed_confounders, missing_confounders, complete_case, all_confounders_observed, targets, models, initial = args
         expected = tmle_a.target_T_1(
-            Y, A, L, L_O, R, observed_L, targets,
+            outcome, exposure, confounders, observed_confounders, complete_case,
+            all_confounders_observed, targets,
             dict(models, pi_RL=models['pi_RL'][0]), initial, LOGISTIC_LINK_FUNCTION_SUITE,
         )
         actual = tmle_b.target_T_q(*args, LOGISTIC_LINK_FUNCTION_SUITE)
@@ -119,7 +124,8 @@ class FirstTargetingTests(unittest.TestCase):
                     tmle_b.target_T_q(*args, LOGISTIC_LINK_FUNCTION_SUITE)
 
         args = self.make_case(1)
-        bad_suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, estimate_epsilon=lambda *a, **kw: 100.)
+        bad_suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, estimate_epsilon=lambda *target_exposures,
+                         **kw: 100.)
         with self.assertRaisesRegex(RuntimeError, 'weighted-mean error'):
             tmle_b.target_T_q(*args, bad_suite)
         # An invalid prediction outside the epsilon fitting sample is still rejected.
@@ -131,20 +137,20 @@ class FirstTargetingTests(unittest.TestCase):
 
     def test_main_function_runs_first_targeting(self):
         args = self.make_case(3)
-        Y, A, L, L_O, L_M, R, observed_L, targets, models, initial = args
+        outcome, exposure, confounders, observed_confounders, missing_confounders, complete_case, all_confounders_observed, targets, models, initial = args
         results = []
         target = tmle_b.target_T_q
 
-        def capture_target(*a, **kw):
-            result = target(*a, **kw)
+        def capture_target(*target_exposures, **kw):
+            result = target(*target_exposures, **kw)
             results.append(result)
             return result
 
         with patch.dict(tmle_b.TMLEB.__globals__, {'target_T_q': capture_target}):
-            tmle_b.TMLEB(Y, A, L_O, L_M, targets)
+            tmle_b.TMLEB(outcome, exposure, observed_confounders, missing_confounders, targets)
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0][0].shape, (len(targets),))
-        self.assertTrue(np.isfinite(results[0][1][observed_L]).all())
+        self.assertTrue(np.isfinite(results[0][1][all_confounders_observed]).all())
 
 
 if __name__ == '__main__':

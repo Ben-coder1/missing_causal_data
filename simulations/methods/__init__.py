@@ -67,7 +67,7 @@ def label(name, identification):
     return f'{base}-{variant or SUFFIX[identification]}'
 
 
-def run_method(name, data, models, a=1, rng=None):
+def run_method(name, data, models, target_exposure=1, rng=None):
     """Run one method on one dataset.
 
     A suffixed name forces its variant by overriding
@@ -78,7 +78,7 @@ def run_method(name, data, models, a=1, rng=None):
     name -- method name, as for parse.
     data -- dgp.ObservedData.
     models -- working models from nuisance.choose_models.
-    a -- exposure level of the estimand E(Y^a) (default 1).
+    target_exposure -- exposure level of the estimand E(Y^a) (default 1).
     rng -- numpy Generator, used by MI and CVTMLE (default None: fresh
         entropy for MI, unseeded folds for CVTMLE).
 
@@ -89,7 +89,7 @@ def run_method(name, data, models, a=1, rng=None):
     base, variant = parse(name)
     if variant is not None:
         data = replace(data, meta=dict(data.meta, identification=variant))
-    return METHODS[base](data, models, a, rng)
+    return METHODS[base](data, models, target_exposure, rng)
 
 
 __all__ = ['METHODS', 'MethodNotAvailable', 'label', 'parse', 'run_method']

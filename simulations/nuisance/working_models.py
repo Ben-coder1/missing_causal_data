@@ -4,16 +4,18 @@ The package fits models on the columns it is given, without interactions,
 so each specification is a model object that builds its own design matrix
 from the package's column layout:
 
-    outcome (eta_1):      [1, A, L_O, L_M...]        -> regression object
-    backward (eta_0 ...): [1, L_O, L_M[:k-1]]        -> regression object
-    pi_A, pi_RA:          [L_O, L_M...]              -> classifier object
-    pi_RL (stage k):      [L_O, L_M[:k-1]]           -> classifier object
+    outcome (eta_1):      [1, exposure, observed_confounders, missing_confounders...]
+                          -> regression object
+    backward (eta_0 ...): [1, observed_confounders, missing_confounders[:k-1]]
+                          -> regression object
+    pi_A, pi_RA:          [observed_confounders, missing_confounders...]  -> classifier object
+    pi_RL (stage k):      [observed_confounders, missing_confounders[:k-1]]  -> classifier object
 
 Specifications (the specs_name argument):
     'correct'                 outcome = data-generating model; pi models
                               saturated ("cannot be misspecified").
-    'misspecified_outcome'    logit T1 = k0 + k1 A + k2 L_O + k3 L_M1 L_M2.
-    'misspecified_exposure'   logit pi_A = a0 + a1 L_O + a2 L_M2; in Scenario II
+    'misspecified_outcome'    logit T1 = k0 + k1 exposure + k2 observed_confounders + k3 L_M1 L_M2.
+    'misspecified_exposure'   logit pi_A = a0 + a1 observed_confounders + a2 L_M2; in Scenario II
                               also logit pi_RA = b0 + b1 L_O + b2 L_M2, as in the
                               authors' MNAR2_simulation_study/misspecify scripts.
 Backward regressions are always saturated in their (binary) predictors.
@@ -216,7 +218,7 @@ def choose_models(specs_name, meta, learner='spec', method=None, learner_params=
 def build_paper_models(specs_name, meta):
     """The paper's working models (Scenarios I, II, III only).
 
-    Not general: they are written for one L_O column and the two confounders
+    Not general: they are written for one observed_confounders column and the two confounders
     L_M1 and L_M2, whose positions come from meta['lm1_col'] and
     meta['lm2_col'], and for binary covariates (Saturated refuses others).
 
@@ -231,19 +233,21 @@ def build_paper_models(specs_name, meta):
     if specs_name not in PAPER_SPECS:
         raise ValueError(f'Unknown spec {specs_name!r}; choose from {PAPER_SPECS}.')
     lm1, lm2 = meta['lm1_col'], meta['lm2_col']
-    # eta_1 columns: 0 intercept, 1 A, 2 L_O, 3 + j for L_M column j.
+    # eta_1 columns: 0 intercept, 1 exposure, 2 observed_confounders, 3 + j for missing_confounders
+    # column j.
     o_lm1, o_lm2, o_lo = 3 + lm1, 3 + lm2, 2
     if specs_name == 'misspecified_outcome':
         outcome = Columns([0, 1, o_lo], products=[(o_lm1, o_lm2)])
     else:
         outcome = Columns([0, 1, 2, 3, 4], products=[(o_lm1, o_lm2), (o_lm1, o_lo)])
     if specs_name == 'misspecified_exposure':
-        # pi_A columns: 0 L_O, 1 + j for L_M column j.
+        # pi_A columns: 0 observed_confounders, 1 + j for missing_confounders column j.
         exposure = Columns([0, 1 + lm2])
     else:
         exposure = Saturated()
     if specs_name == 'misspecified_exposure' and meta.get('scenario') == 'II':
-        # pi_RA columns: 0 L_O, 1 + j for L_M column j (RA ~ LO + LM2).
+        # pi_RA columns: 0 observed_confounders, 1 + j for missing_confounders column j
+        # (RA ~ LO + LM2).
         exposure_observed = Columns([0, 1 + lm2])
     else:
         exposure_observed = Saturated()
@@ -305,7 +309,7 @@ def many_covariates_outcome_terms(shape):
         named below gets the linear terms.
 
     Returns:
-    function {name: column} -> list of (m,) arrays: A, A L_M1, then the
+    function {name: column} -> list of (m,) arrays: exposure, exposure L_M1, then the
     shape's terms (no intercept).
     """
     def terms(c):
@@ -335,11 +339,11 @@ def build_family_models(specs_name, meta):
     ten-covariate scenarios (dgp/many_covariates.py).
 
     main_effects   what a practitioner would fit: every GLM on main effects
-                   (outcome on [1, A, L_O, L_M]; pi_A, pi_RA and pi_RL on
-                   their inputs).
+                   (outcome on [1, exposure, observed_confounders, missing_confounders]; pi_A, pi_RA
+                   and pi_RL on their inputs).
     true_outcome   as main_effects, but the outcome uses the generating terms,
                    which is exactly correct in every structure (each R is
-                   independent of Y given A and L).
+                   independent of outcome given exposure and confounders).
     Backward regressions have binary inputs only (L_O, and L_M2 first in
     TMLE-B), so they are saturated, i.e. exact. The family studies compare TMLE's pi
     learners (logistic_main vs spline) on top of these. The ten-covariate
@@ -358,7 +362,8 @@ def build_family_models(specs_name, meta):
         raise ValueError(f'Unknown spec {specs_name!r} for a D1-D4 family; choose from {FAMILY_SPECS}.')
     outcome = None
     if specs_name == 'true_outcome':
-        names = ['1', 'A'] + list(meta['L_O_names']) + list(meta['L_M_names'])
+        names = (['1', 'A'] + list(meta['observed_confounder_names'])
+                 + list(meta['missing_confounder_names']))
         terms = (many_covariates_outcome_terms(meta['many_covariates']) if 'many_covariates' in meta
                  else true_outcome_terms(meta['nonlinear_outcome']))
         outcome = Terms(names, terms, intercept_col=0)

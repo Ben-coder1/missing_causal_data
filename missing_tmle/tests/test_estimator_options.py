@@ -101,12 +101,12 @@ class TestEstimatorOptions(unittest.TestCase):
                 self.assertEqual(single['estimates'].shape, (1,))
                 np.testing.assert_array_equal(single['estimates'], listed['estimates'])
                 np.testing.assert_array_equal(single['se'], listed['se'])
-                np.testing.assert_array_equal(single['a'], [1])
+                np.testing.assert_array_equal(single['target_exposures'], [1])
 
     def test_probability_bound_clips_every_pi_model(self):
         # Each pi model in turn predicts 0, which stops the fit; with
         # probability_bound it becomes exactly the model that predicts the
-        # bound. The data have A and L_M missing, so every model is fitted.
+        # bound. The data have exposure and missing_confounders missing, so every model is fitted.
         bound = .05
         self.assertTrue(np.isnan(self.data[1]).any())
         self.assertTrue(np.isnan(self.data[3]).any())

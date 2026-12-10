@@ -26,14 +26,15 @@ def small_scenario(structure='joint', missingness=None, outcome=None, check=True
         Var('L_M1', 'L_M', Normal(lambda c: .7 * c.U1, .5, uses='U1')),
         Var('L_M2', 'L_M', Bernoulli(lambda c: expit(1 - c.U1), uses='U1')),
     ]
-    L = ('L_O', 'L_M1', 'L_M2')
+    confounder_names = ('L_O', 'L_M1', 'L_M2')
     if missingness is None:
         missingness = {'R': Bernoulli(lambda c: expit(1 - c.L_O), uses='L_O')}
     if outcome is None:
         outcome = Bernoulli(lambda c: expit(-1 + c.A - .8 * c.L_M1 + c.L_O * c.L_M2),
-                            uses=('A',) + L)
+                            uses=('A',) + confounder_names)
     return Scenario('small', covariates,
-                    exposure=Bernoulli(lambda c: expit(c.L_M1 - c.L_M2 + c.L_O), uses=L),
+                    exposure=Bernoulli(lambda c: expit(c.L_M1 - c.L_M2 + c.L_O),
+                                       uses=confounder_names),
                     outcome=outcome, structure=structure, missingness=missingness,
                     check=check)
 
@@ -76,11 +77,12 @@ class BuilderTests(unittest.TestCase):
     def test_shapes_and_roles(self):
         sc = small_scenario()
         d = sc.simulate(np.random.default_rng(0), 500)
-        self.assertEqual(d.L_O.shape, (500, 1))
-        self.assertEqual(d.L_M.shape, (500, 2))
-        self.assertNotIn('U1', d.meta['L_M_names'] + d.meta['L_O_names'])
-        self.assertEqual(sc.L_M_names, ['L_M1', 'L_M2'])
-        np.testing.assert_array_equal(d.R_A, d.R_L[:, 0])
+        self.assertEqual(d.observed_confounders.shape, (500, 1))
+        self.assertEqual(d.missing_confounders.shape, (500, 2))
+        self.assertNotIn('U1',
+                         d.meta['missing_confounder_names'] + d.meta['observed_confounder_names'])
+        self.assertEqual(sc.missing_confounder_names, ['L_M1', 'L_M2'])
+        np.testing.assert_array_equal(d.exposure_observed, d.each_confounder_observed[:, 0])
 
     def test_continuous_covariate_gives_monte_carlo_truth(self):
         details = small_scenario().truth_details(1, n_mc=400_000)
@@ -98,7 +100,7 @@ class BuilderTests(unittest.TestCase):
         sc = small_scenario()
         a = sc(np.random.default_rng(3), 50)
         b = sc.simulate(np.random.default_rng(3), 50)
-        np.testing.assert_array_equal(a.Y, b.Y)
+        np.testing.assert_array_equal(a.outcome, b.outcome)
 
     def test_undeclared_dependency_is_caught_when_drawing(self):
         outcome = Bernoulli(lambda c: expit(c.A + c.L_M1), uses=('A',))
@@ -122,8 +124,9 @@ class BuilderTests(unittest.TestCase):
                             check=False)
         self.assertTrue(sc.y_first)
         d = sc.simulate(np.random.default_rng(0), 50_000)
-        # Y = 1 rows are observed less often.
-        self.assertLess(d.R_A[d.Y == 1].mean(), d.R_A[d.Y == 0].mean())
+        # outcome = 1 rows are observed less often.
+        self.assertLess(d.exposure_observed[d.outcome == 1].mean(),
+                        d.exposure_observed[d.outcome == 0].mean())
 
     def test_custom_dist(self):
         covariates = [Var('L_O', 'L_O', Bernoulli(.5)),

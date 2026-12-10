@@ -294,22 +294,22 @@ class Scenario:
         return [v.name for v in self.covariates if v.role == role]
 
     @property
-    def L_O_names(self):
+    def observed_confounder_names(self):
         """Names of the always-observed covariates (the L_O columns, in order)."""
         return self._role('L_O')
 
     @property
-    def L_M_names(self):
+    def missing_confounder_names(self):
         """Names of the covariates that can be missing (the L_M columns, in order)."""
         return self._role('L_M')
 
     @property
-    def U_names(self):
+    def unmeasured_names(self):
         """Names of the unmeasured covariates (dropped from ObservedData)."""
         return self._role('U')
 
     @property
-    def L_names(self):
+    def confounder_names(self):
         """Names of every measured covariate (L_O and L_M), in draw order."""
         return [v.name for v in self.covariates if v.role != 'U']
 
@@ -319,7 +319,7 @@ class Scenario:
             return ['R']
         if self.structure == 'A':
             return ['R_L', 'R_A']
-        return [f'R_L{k}' for k in range(1, len(self.L_M_names) + 1)] + ['R_A']
+        return [f'R_L{k}' for k in range(1, len(self.missing_confounder_names) + 1)] + ['R_A']
 
     # ---- definition checks
     def _check_definition(self):
@@ -334,7 +334,7 @@ class Scenario:
                 raise ScenarioError(f'{v.name!r} is reserved for A, Y or an indicator.')
             if not isinstance(v.dist, Dist):
                 raise ScenarioError(f'{v.name}: dist must be a Bernoulli, Normal or Custom.')
-        if not self.L_O_names or not self.L_M_names:
+        if not self.observed_confounder_names or not self.missing_confounder_names:
             raise ScenarioError('Need at least one L_O and one L_M covariate.')
         seen = set()
         for v in self.covariates:
@@ -448,8 +448,8 @@ class Scenario:
         Positivity is checked separately (`check_positivity`).
         Pass check=False to build a scenario that breaks these on purpose.
         """
-        L_O, L_M = self.L_O_names, self.L_M_names
-        bad = set(self.outcome.uses) - ({'A'} | set(self.L_names))
+        observed_confounders, missing_confounders = self.observed_confounder_names, self.missing_confounder_names
+        bad = set(self.outcome.uses) - ({'A'} | set(self.confounder_names))
         if bad:
             raise IdentificationError(f'outcome may use A, L_O and L_M only; it uses {sorted(bad)}.')
         for r in self.order:
@@ -457,13 +457,13 @@ class Scenario:
                 raise IdentificationError(
                     f'{r} uses Y; ICE, IPW and TMLE are not valid for outcome-dependent missingness.')
         if self.structure == 'joint':
-            conditions = [('R', ['A'] + L_M, L_O)]
+            conditions = [('R', ['A'] + missing_confounders, observed_confounders)]
         elif self.structure == 'A':
-            conditions = [('R_L', L_M, L_O)]
+            conditions = [('R_L', missing_confounders, observed_confounders)]
         else:
-            conditions = [(f'R_L{k}', L_M[k - 1:],
-                           L_O + L_M[:k - 1] + [f'R_L{j}' for j in range(1, k)])
-                          for k in range(1, len(L_M) + 1)]
+            conditions = [(f'R_L{k}', missing_confounders[k - 1:],
+                           observed_confounders + missing_confounders[:k - 1] + [f'R_L{j}' for j in range(1, k)])
+                          for k in range(1, len(missing_confounders) + 1)]
         for r, targets, given in conditions:
             if not self.d_separated(r, targets, given):
                 raise IdentificationError(
@@ -544,22 +544,26 @@ class Scenario:
         """Turn draw()'s dict into ObservedData: indicators become R_A (n,) and
         R_L (n, q) masks (one indicator repeated across columns for 'joint'
         and 'A'), and A and L_M are set to NaN where not observed."""
-        q = len(self.L_M_names)
+        q = len(self.missing_confounder_names)
         if self.structure == 'joint':
-            R_A = data['R'].astype(bool)
-            R_L = np.column_stack([R_A] * q)
+            exposure_observed = data['R'].astype(bool)
+            each_confounder_observed = np.column_stack([exposure_observed] * q)
         elif self.structure == 'A':
-            R_A = data['R_A'].astype(bool)
-            R_L = np.column_stack([data['R_L'].astype(bool)] * q)
+            exposure_observed = data['R_A'].astype(bool)
+            each_confounder_observed = np.column_stack([data['R_L'].astype(bool)] * q)
         else:
-            R_A = data['R_A'].astype(bool)
-            R_L = np.column_stack([data[f'R_L{k}'] for k in range(1, q + 1)]).astype(bool)
-        L_M = np.column_stack([data[name] for name in self.L_M_names])
-        L_M_obs = np.where(R_L, L_M, np.nan)
-        A_obs = np.where(R_A, data['A'], np.nan)
-        L_O = np.column_stack([data[name] for name in self.L_O_names])
-        full = dict(data, R_A=R_A, R_L=R_L)
-        return ObservedData(Y=data['Y'], A=A_obs, L_O=L_O, L_M=L_M_obs,
+            exposure_observed = data['R_A'].astype(bool)
+            each_confounder_observed = np.column_stack(
+                [data[f'R_L{k}'] for k in range(1, q + 1)]).astype(bool)
+        missing_confounders = np.column_stack([data[name] for name in self.missing_confounder_names])
+        missing_confounders_with_nan = np.where(each_confounder_observed, missing_confounders,
+                                                np.nan)
+        exposure_with_nan = np.where(exposure_observed, data['A'], np.nan)
+        observed_confounders = np.column_stack([data[name] for name in self.observed_confounder_names])
+        full = dict(data, R_A=exposure_observed, R_L=each_confounder_observed)
+        return ObservedData(outcome=data['Y'], exposure=exposure_with_nan,
+                            observed_confounders=observed_confounders,
+                            missing_confounders=missing_confounders_with_nan,
                             full=full, meta=self.meta)
 
     @property
@@ -573,8 +577,9 @@ class Scenario:
         the extra meta given at construction (which overrides these keys).
         """
         meta = {'scenario': self.name, 'identification': self.structure,
-                'L_O_names': self.L_O_names, 'L_M_names': self.L_M_names}
-        for k, name in enumerate(self.L_M_names):
+                'observed_confounder_names': self.observed_confounder_names,
+                'missing_confounder_names': self.missing_confounder_names}
+        for k, name in enumerate(self.missing_confounder_names):
             if name in ('L_M1', 'L_M2'):
                 meta[f'lm{name[-1]}_col'] = k
         meta.update(self.extra_meta)
@@ -589,7 +594,7 @@ class Scenario:
                 needed |= {name} | self.ancestors(name)
         return [v for v in self.covariates if v.name in needed]
 
-    def truth_details(self, a=1, n_mc=10 ** 7, seed=20231201, chunk=10 ** 6):
+    def truth_details(self, target_exposure=1, n_mc=10 ** 7, seed=20231201, chunk=10 ** 6):
         """E(Y^a) = E_L[E(Y | A = a, L)], with how it was computed.
 
         Exact by enumeration when every covariate the outcome depends on is
@@ -609,28 +614,28 @@ class Scenario:
         'mc_se' (Monte Carlo standard error; 0. when exact) and 'n_mc'
         (0 when exact).
         """
-        key = (a, n_mc, seed)
+        key = (target_exposure, n_mc, seed)
         if key in self._truth_cache:
             return self._truth_cache[key]
         variables = self._truth_variables()
         cells = 2 ** len(variables)
         if all(v.dist.discrete for v in variables) and cells <= EXACT_TRUTH_MAX_CELLS:
-            out = self._exact_truth(a, variables)
+            out = self._exact_truth(target_exposure, variables)
         else:
-            out = self._monte_carlo_truth(a, variables, n_mc, seed, chunk)
+            out = self._monte_carlo_truth(target_exposure, variables, n_mc, seed, chunk)
         self._truth_cache[key] = out
         return out
 
-    def truth(self, a=1, **kwargs):
+    def truth(self, target_exposure=1, **kwargs):
         """E(Y^a) as a float; keyword arguments as in truth_details."""
-        return self.truth_details(a, **kwargs)['value']
+        return self.truth_details(target_exposure, **kwargs)['value']
 
-    def _outcome_mean(self, data, a, n):
+    def _outcome_mean(self, data, target_exposure, n):
         """(n,) E(Y | A = a, covariates in data)."""
-        data = dict(data, A=np.full(n, float(a)))
+        data = dict(data, A=np.full(n, float(target_exposure)))
         return self.outcome.mean(_View(data, self.outcome.uses, 'outcome', n))
 
-    def _exact_truth(self, a, variables):
+    def _exact_truth(self, target_exposure, variables):
         """E(Y^a) by summing over every cell of the (discrete) variables, weighted by their pmf."""
         grids = [v.dist.support for v in variables]
         rows = list(itertools.product(*grids))     # one empty cell if no variables
@@ -640,10 +645,10 @@ class Scenario:
         for j, v in enumerate(variables):
             data[v.name] = cells[:, j]
             weight *= v.dist.pmf(cells[:, j], _View(data, v.dist.uses, v.name, n))
-        value = float(np.sum(weight * self._outcome_mean(data, a, n)))
+        value = float(np.sum(weight * self._outcome_mean(data, target_exposure, n)))
         return {'value': value, 'method': 'exact', 'mc_se': 0., 'n_mc': 0}
 
-    def _monte_carlo_truth(self, a, variables, n_mc, seed, chunk):
+    def _monte_carlo_truth(self, target_exposure, variables, n_mc, seed, chunk):
         """E(Y^a) by averaging E(Y | a, L) over n_mc draws of the variables, in chunks."""
         rng = np.random.default_rng(seed)
         total = total_sq = 0.
@@ -653,7 +658,7 @@ class Scenario:
             data = {}
             for v in variables:
                 self._draw(rng, data, v.name, v.dist, n)
-            m = self._outcome_mean(data, a, n)
+            m = self._outcome_mean(data, target_exposure, n)
             total += m.sum()
             total_sq += (m ** 2).sum()
             done += n
@@ -680,10 +685,10 @@ class Scenario:
         """
         full = self.draw(np.random.default_rng(seed), n)
         data = self._package(full)
-        out = {'missing_A': 1 - data.R_A.mean(),
-               'complete_cases': (data.R_A & data.R_L.all(axis=1)).mean()}
-        for k, name in enumerate(self.L_M_names):
-            out[f'missing_{name}'] = 1 - data.R_L[:, k].mean()
+        out = {'missing_A': 1 - data.exposure_observed.mean(),
+               'complete_cases': (data.exposure_observed & data.each_confounder_observed.all(axis=1)).mean()}
+        for k, name in enumerate(self.missing_confounder_names):
+            out[f'missing_{name}'] = 1 - data.each_confounder_observed[:, k].mean()
         probabilities = {'pi_A': self.exposure, **self.missingness}
         for label, dist in probabilities.items():
             p = dist.prob(_View(full, dist.uses, label, n))

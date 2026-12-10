@@ -16,14 +16,15 @@ from missing_tmle.cross_fitting import make_folds  # noqa: E402
 
 def simulate(n=600, seed=3):
     rng = np.random.default_rng(seed)
-    L_O = rng.normal(size=(n, 2))
-    L_M = rng.normal(size=(n, 2))
-    A = rng.binomial(1, expit(0.3 * L_O[:, 0])).astype(float)
-    Y = rng.binomial(1, expit(-0.2 + 0.5 * A + 0.3 * L_M[:, 0])).astype(float)
-    L_M[rng.random(n) < 0.2, 0] = np.nan
-    L_M[rng.random(n) < 0.2, 1] = np.nan
-    A[rng.random(n) < 0.1] = np.nan
-    return Y, A, L_O, L_M
+    observed_confounders = rng.normal(size=(n, 2))
+    missing_confounders = rng.normal(size=(n, 2))
+    exposure = rng.binomial(1, expit(0.3 * observed_confounders[:, 0])).astype(float)
+    outcome = rng.binomial(1,
+                           expit(-0.2 + 0.5 * exposure + 0.3 * missing_confounders[:, 0])).astype(float)
+    missing_confounders[rng.random(n) < 0.2, 0] = np.nan
+    missing_confounders[rng.random(n) < 0.2, 1] = np.nan
+    exposure[rng.random(n) < 0.1] = np.nan
+    return outcome, exposure, observed_confounders, missing_confounders
 
 
 class SplitterTests(unittest.TestCase):

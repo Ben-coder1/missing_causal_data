@@ -28,14 +28,15 @@ from neural_regression import FractionalResponseNeuralNet
 def main():
     rng = np.random.default_rng(42)
     n = 2000
-    L_O = rng.normal(size=(n, 2))
-    L_M = rng.normal(size=(n, 1))
-    A = rng.integers(0, 3, n).astype(float)
-    Y = rng.binomial(1, expit(-.7 + .4 * A + .5 * L_M[:, 0] + .3 * L_O[:, 0]))
-    R_L = rng.random(n) < expit(1.2 + .4 * L_O[:, 0])
-    R_A = rng.random(n) < expit(1. + .2 * L_M[:, 0])
-    A[~R_A] = np.nan
-    L_M[~R_L] = np.nan
+    observed_confounders = rng.normal(size=(n, 2))
+    missing_confounders = rng.normal(size=(n, 1))
+    exposure = rng.integers(0, 3, n).astype(float)
+    outcome = rng.binomial(1,
+                           expit(-.7 + .4 * exposure + .5 * missing_confounders[:, 0] + .3 * observed_confounders[:, 0]))
+    all_confounders_observed = rng.random(n) < expit(1.2 + .4 * observed_confounders[:, 0])
+    exposure_observed = rng.random(n) < expit(1. + .2 * missing_confounders[:, 0])
+    exposure[~exposure_observed] = np.nan
+    missing_confounders[~all_confounders_observed] = np.nan
 
     probability_network = make_pipeline(
         StandardScaler(),
@@ -54,13 +55,14 @@ def main():
     logistic_suite = LOGISTIC_LINK_FUNCTION_SUITE.copy()
     neural_suite = LOGISTIC_LINK_FUNCTION_SUITE.copy()
     neural_suite['regression'] = FractionalResponseNeuralNet()
-    a = np.array([2, 0, 1])
+    target_exposures = np.array([2, 0, 1])
     for label, suite in [('Neural pi / logistic outcomes', logistic_suite),
                           ('Neural pi / neural outcomes', neural_suite)]:
-        estimates = TMLEA(Y, A, L_O, L_M, a, estimators=estimators,
+        estimates = TMLEA(outcome, exposure, observed_confounders, missing_confounders,
+                          target_exposures, estimators=estimators,
                           link_function_suite=suite)
         print(label)
-        for target, estimate in zip(a, estimates):
+        for target, estimate in zip(target_exposures, estimates):
             print(f'  a={target}: estimated E(Y^a)={estimate:.6f}')
 
 

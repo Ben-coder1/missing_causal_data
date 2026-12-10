@@ -81,8 +81,8 @@ def arrays(frame, scenario):
         is missing, as their scripts do.
 
     Returns:
-    (Y, A, L_O, L_M): (n,), (n,), (n, 1) and (n, 2) float arrays, L_M
-    columns [LM1, LM2].
+    (Y, A, observed_confounders, missing_confounders): (n,), (n,), (n, 1) and (n, 2) float arrays,
+    missing_confounders columns [LM1, LM2].
     """
     LM1 = frame['LM1'].to_numpy(float)
     LM2 = frame['LM2'].to_numpy(float)
@@ -106,7 +106,7 @@ def estimate(args):
     failure).
     """
     scenario, rep, frame = args
-    Y, A, L_O, L_M = arrays(frame, scenario)
+    outcome, exposure, observed_confounders, missing_confounders = arrays(frame, scenario)
     fit = TMLEB if scenario == 'III' else TMLEA
     rows = []
     for spec in SPECS:
@@ -114,7 +114,7 @@ def estimate(args):
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
             try:
-                out = fit(Y, A, L_O, L_M, 1,
+                out = fit(outcome, exposure, observed_confounders, missing_confounders, 1,
                           estimators=dict({k: models[k] for k in ('pi_A', 'pi_RA', 'pi_RL')},
                                           eta_1=models['outcome'], eta_0=models['backward']),
                           return_inference=True)

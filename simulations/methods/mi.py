@@ -2,13 +2,13 @@
 
 Follows the paper's main text (mice, then complete-data TMLE), with m = 50 imputations as
 in the authors' R code (impnum = 50; config.MI_IMPUTATIONS). Their MI code differs from this: it adds
-an L_O x Y imputation term and replaces the TMLE by an inverse-probability-
+an observed_confounders x outcome imputation term and replaces the TMLE by an inverse-probability-
 weighted outcome fit among the treated. Uses mice's
 defaults for binary variables otherwise: maxit = 5
 iterations, method 'logreg' (proper imputation: draw coefficients from
 their approximate posterior, then draw values), with every other variable
-(Y, L_O, A, L_M) as a main-effect predictor, and starting values drawn at
-random from the observed values. The MI estimate averages the m
+(outcome, observed_confounders, exposure, missing_confounders) as a main-effect predictor, and
+starting values drawn at random from the observed values. The MI estimate averages the m
 complete-data TMLE estimates (Web Appendix F).
 
 Not a copy of the authors' MI scripts: see "Differences from the authors'
@@ -54,7 +54,7 @@ def impute_once(variables, missing, rng):
     return data
 
 
-def multiple_imputation(data, models, a=1, rng=None):
+def multiple_imputation(data, models, target_exposure=1, rng=None):
     """MI estimate: average of complete-data TMLE over config.MI_IMPUTATIONS imputed datasets.
 
     Keyword arguments: as methods.run_method; rng draws the imputations
@@ -62,12 +62,13 @@ def multiple_imputation(data, models, a=1, rng=None):
 
     Returns:
     {'estimate': float}. Raises MethodNotAvailable when a variable with
-    missing values is not binary (e.g. a continuous L_M in D1-D4).
+    missing values is not binary (e.g. a continuous missing_confounders in D1-D4).
     """
     rng = np.random.default_rng() if rng is None else rng
-    p, q = data.L_O.shape[1], data.L_M.shape[1]
-    # Column order: Y, L_O..., A, L_M...
-    variables = np.column_stack((data.Y, data.L_O, data.A, data.L_M))
+    p, q = data.observed_confounders.shape[1], data.missing_confounders.shape[1]
+    # Column order: outcome, observed_confounders..., exposure, missing_confounders...
+    variables = np.column_stack((data.outcome, data.observed_confounders, data.exposure,
+                                 data.missing_confounders))
     missing = np.isnan(variables)
     for j in np.flatnonzero(missing.any(axis=0)):
         if not np.isin(variables[~missing[:, j], j], (0., 1.)).all():
@@ -76,7 +77,8 @@ def multiple_imputation(data, models, a=1, rng=None):
     estimates = []
     for _ in range(MI_IMPUTATIONS):
         filled = impute_once(variables, missing, rng)
-        A = filled[:, 1 + p]
-        L_M = filled[:, 2 + p:2 + p + q]
-        estimates.append(complete_data_tmle(data.Y, A, data.L_O, L_M, models, a))
+        exposure = filled[:, 1 + p]
+        missing_confounders = filled[:, 2 + p:2 + p + q]
+        estimates.append(complete_data_tmle(data.outcome, exposure, data.observed_confounders,
+                                            missing_confounders, models, target_exposure))
     return {'estimate': float(np.mean(estimates))}

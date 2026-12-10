@@ -25,7 +25,7 @@ class ManyCovariateTests(unittest.TestCase):
                          - {'K10t-smooth', 'K10t-riskscore'})
         for name, sc in MANY_COVARIATE_SCENARIOS.items():
             self.assertIs(SCENARIOS[name], sc)
-            self.assertEqual(len(sc.L_names), 10)
+            self.assertEqual(len(sc.confounder_names), 10)
         self.assertEqual(STUDIES['many_covariates']['scenarios'],
                          ['K10-linear', 'K10-additive', 'K10-interactions'])
         self.assertEqual(STUDIES['many_covariates_t5']['scenarios'],
@@ -62,9 +62,10 @@ class ManyCovariateTests(unittest.TestCase):
             with self.subTest(scenario=name):
                 data = sc(np.random.default_rng(2), 300_000)
                 models = choose_models('true_outcome', data.meta)
-                ok = data.R_A & data.R_L.all(axis=1)
-                X = np.column_stack((np.ones(ok.sum()), data.A[ok], data.L_O[ok], data.L_M[ok]))
-                fit = models['outcome'].fit(X, data.Y[ok])
+                ok = data.exposure_observed & data.each_confounder_observed.all(axis=1)
+                X = np.column_stack((np.ones(ok.sum()), data.exposure[ok],
+                                     data.observed_confounders[ok], data.missing_confounders[ok]))
+                fit = models['outcome'].fit(X, data.outcome[ok])
                 truth = sc.outcome.prob(_view(data.full, ok, sc.outcome.uses))
                 error = np.abs(fit.predict(X) - truth)
                 self.assertLess(error.mean(), .005)

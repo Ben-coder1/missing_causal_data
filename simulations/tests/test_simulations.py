@@ -40,17 +40,18 @@ class ScenarioTests(unittest.TestCase):
         for name, generate in PAPER_SCENARIOS.items():
             d = generate(np.random.default_rng(1), 100_000)
             with self.subTest(scenario=name):
-                self.assertEqual(d.L_O.shape, (d.n, 1))
-                self.assertEqual(d.L_M.shape, (d.n, 2))
-                self.assertFalse(np.isnan(d.Y).any())
-                self.assertTrue(.15 <= 1 - d.R_A.mean() <= .45)
-                for rate in 1 - d.R_L.mean(axis=0):
+                self.assertEqual(d.observed_confounders.shape, (d.n, 1))
+                self.assertEqual(d.missing_confounders.shape, (d.n, 2))
+                self.assertFalse(np.isnan(d.outcome).any())
+                self.assertTrue(.15 <= 1 - d.exposure_observed.mean() <= .45)
+                for rate in 1 - d.each_confounder_observed.mean(axis=0):
                     self.assertTrue(.15 <= rate <= .45, rate)
 
     def test_scenario_I_is_simultaneous(self):
         d = SCENARIOS['I'](np.random.default_rng(2), 5000)
-        np.testing.assert_array_equal(d.R_A, d.R_L[:, 0])
-        np.testing.assert_array_equal(d.R_L[:, 0], d.R_L[:, 1])
+        np.testing.assert_array_equal(d.exposure_observed, d.each_confounder_observed[:, 0])
+        np.testing.assert_array_equal(d.each_confounder_observed[:, 0],
+                                      d.each_confounder_observed[:, 1])
 
     def test_subset_keeps_meta(self):
         d = SCENARIOS['III'](np.random.default_rng(4), 100)
@@ -77,7 +78,7 @@ class SpecTests(unittest.TestCase):
 
 class SpecLayoutTests(unittest.TestCase):
     def test_scenario_II_misspecifies_pi_RA_like_the_authors(self):
-        X = np.array([[1., 0., 1.], [0., 1., 1.]])  # [L_O, L_M1, L_M2]
+        X = np.array([[1., 0., 1.], [0., 1., 1.]])  # [observed_confounders, L_M1, L_M2]
         for s, expected in (('I', 7), ('II', 2), ('III', 7)):
             d = SCENARIOS[s](np.random.default_rng(30), 200)
             design = choose_models('misspecified_exposure', d.meta)['pi_RA'].design
@@ -121,7 +122,8 @@ class LargeSampleTests(unittest.TestCase):
 
 class VariantTests(unittest.TestCase):
     def test_forced_B_variants_on_scenario_II(self):
-        # Joint R_L satisfies I_B for either ordering, so B variants also apply.
+        # Joint each_confounder_observed satisfies I_B for either ordering, so B variants also
+        # apply.
         d = SCENARIOS['II'](np.random.default_rng(11), LARGE_N)
         for name in ('ICE-B', 'TMLE-B', 'IPW-B'):
             with self.subTest(method=name):

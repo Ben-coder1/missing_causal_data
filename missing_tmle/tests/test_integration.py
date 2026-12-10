@@ -21,18 +21,21 @@ TARGETS = np.array([1, 0])
 
 
 def make_data(n=500, seed=0):
-    """Binary A and Y, two L_O and two L_M columns, A and L_M missing at random."""
+    """Binary exposure and outcome, two observed_confounders and two missing_confounders columns, exposure and missing_confounders missing at random."""
     rng = np.random.default_rng(seed)
-    L_O = rng.normal(size=(n, 2))
-    L_M1 = .5 * L_O[:, 0] + rng.normal(size=n)
-    L_M2 = .4 * L_M1 - .3 * L_O[:, 1] + rng.normal(size=n)
-    A = rng.binomial(1, expit(.3 * L_O[:, 0] - .4 * L_M1 + .3 * L_M2)).astype(float)
-    Y = rng.binomial(1, expit(-.4 + .8 * A + .5 * L_O[:, 1] + .4 * L_M1 - .3 * L_M2)).astype(float)
-    observed_1 = rng.random(n) < expit(1.2 + .5 * L_O[:, 0])
-    observed_2 = rng.random(n) < expit(1.0 - .6 * L_M1 + .3 * L_O[:, 1])
-    L_M = np.column_stack((np.where(observed_1, L_M1, np.nan), np.where(observed_2, L_M2, np.nan)))
-    A = np.where(rng.random(n) < expit(1.3 - .8 * A + .3 * L_O[:, 1]), A, np.nan)
-    return Y, A, L_O, L_M
+    observed_confounders = rng.normal(size=(n, 2))
+    L_M1 = .5 * observed_confounders[:, 0] + rng.normal(size=n)
+    L_M2 = .4 * L_M1 - .3 * observed_confounders[:, 1] + rng.normal(size=n)
+    exposure = rng.binomial(1,
+                            expit(.3 * observed_confounders[:, 0] - .4 * L_M1 + .3 * L_M2)).astype(float)
+    outcome = rng.binomial(1,
+                           expit(-.4 + .8 * exposure + .5 * observed_confounders[:, 1] + .4 * L_M1 - .3 * L_M2)).astype(float)
+    observed_1 = rng.random(n) < expit(1.2 + .5 * observed_confounders[:, 0])
+    observed_2 = rng.random(n) < expit(1.0 - .6 * L_M1 + .3 * observed_confounders[:, 1])
+    missing_confounders = np.column_stack((np.where(observed_1, L_M1, np.nan),
+                                           np.where(observed_2, L_M2, np.nan)))
+    exposure = np.where(rng.random(n) < expit(1.3 - .8 * exposure + .3 * observed_confounders[:, 1]), exposure, np.nan)
+    return outcome, exposure, observed_confounders, missing_confounders
 
 
 class TestEstimatorsRun(unittest.TestCase):
@@ -40,17 +43,18 @@ class TestEstimatorsRun(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.Y, cls.A, cls.L_O, cls.L_M = make_data()
-        cls.n = len(cls.Y)
+        cls.outcome, cls.exposure, cls.observed_confounders, cls.missing_confounders = make_data()
+        cls.n = len(cls.outcome)
 
     def test_data_has_missing_rows(self):
-        self.assertTrue(np.isnan(self.A).any())
-        self.assertTrue(np.isnan(self.L_M).all(axis=1).any())
+        self.assertTrue(np.isnan(self.exposure).any())
+        self.assertTrue(np.isnan(self.missing_confounders).all(axis=1).any())
 
     def check_runs(self, estimator, **options):
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
-            result = estimator(self.Y, self.A, self.L_O, self.L_M, a=TARGETS,
+            result = estimator(self.outcome, self.exposure, self.observed_confounders,
+                               self.missing_confounders, target_exposures=TARGETS,
                                return_inference=True, **options)
         self.assertTrue(np.all(np.isfinite(result['estimates'])))
         self.assertTrue(np.all((result['estimates'] >= 0) & (result['estimates'] <= 1)))

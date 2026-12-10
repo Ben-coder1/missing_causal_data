@@ -5,17 +5,18 @@ formula as influence function (Wen and McGee, Theorems 1-2), so
     Var(estimate) ~= Var(D) / n,
 where D is evaluated at the targeted fit. For one target a the EIF is
 
-TMLE-A (Algorithm 1, joint R_L):
-    D = I(R=1, A=a) / (pi_A pi_RA pi_RL) * (Y - T_1*)
-        + R_L / pi_RL * (T_1* - T_0*) + T_0* - psi
+TMLE-A (Algorithm 1, joint all_confounders_observed):
+    D = I(complete_case=1, exposure=a) / (pi_A pi_RA pi_RL) * (outcome - T_1*)
+        + all_confounders_observed / pi_RL * (T_1* - T_0*) + T_0* - psi
 
 TMLE-B (Algorithm 2, ordered L_M1, ..., L_Mq, cumulative C_k):
-    D = I(R=1, A=a) / (pi_A pi_RA prod_{h<=q} pi_RLh) * (Y - T_q*)
+    D = I(complete_case=1, exposure=a) / (pi_A pi_RA prod_{h<=q} pi_RLh) * (outcome - T_q*)
         + sum_{k=1}^q C_k / prod_{h<=k} pi_RLh * (T_k* - T_{k-1}*)
         + T_0* - psi
 
-where pi_A = P(A=a | L, R=1), pi_RA = P(R_A=1 | L, R_L=1) and the pi_RL
-terms are the confounder-observation probabilities, all as fitted by
+where pi_A = P(exposure=a | confounders, complete_case=1), pi_RA =
+P(exposure_observed=1 | confounders, all_confounders_observed=1) and the pi_RL terms are the
+confounder-observation probabilities, all as fitted by
 TMLE-A or TMLE-B. Each targeting step solves one term's estimating equation, so the
 empirical mean of D is zero up to the solver tolerance.
 
@@ -32,26 +33,27 @@ from scipy.stats import norm
 from .probability_helpers import predict_class_probability
 
 
-def _treated_weight(models, L, treated, a_value, pi_RL_product):
-    """Compute the step 3 weight 1 / (pi_A pi_RA prod pi_RL) on complete cases with A = a.
+def _treated_weight(models, confounders, treated, target_exposure, pi_RL_product):
+    """Compute the step 3 weight 1 / (pi_A pi_RA prod pi_RL) on complete cases with exposure = a.
 
     Keyword arguments:
     models -- fitted pi models; pi_A and pi_RA are evaluated here.
-    L -- (n, p+q) all confounders [L_O, L_M].
-    treated -- (n,) boolean mask of complete cases with A equal to a_value.
-    a_value -- the target exposure value.
+    confounders -- (n, p+q) all confounders [observed_confounders, missing_confounders].
+    treated -- (n,) boolean mask of complete cases with exposure equal to target_exposure.
+    target_exposure -- the target exposure value.
     pi_RL_product -- (n,) product of the confounder-observation probabilities,
         filled at least on the treated rows.
 
     Returns:
     weights -- (treated.sum(),) inverse-probability weights on the treated rows.
     """
-    pi_A = predict_class_probability(models['pi_A'], L[treated], a_value)
-    pi_RA = predict_class_probability(models['pi_RA'], L[treated], True)
+    pi_A = predict_class_probability(models['pi_A'], confounders[treated], target_exposure)
+    pi_RA = predict_class_probability(models['pi_RA'], confounders[treated], True)
     return 1 / (pi_A * pi_RA * pi_RL_product[treated])
 
 
-def influence_tmle_a(Y, A, L_O, L_M, a, models, T_1_updated, T_0_updated, estimates):
+def influence_tmle_a(outcome, exposure, observed_confounders, missing_confounders, target_exposures,
+                     models, T_1_updated, T_0_updated, estimates):
     """Evaluate TMLE-A's efficient influence function at its targeted fit.
 
     See the module docstring for the formula. The inputs are TMLEA's arrays
@@ -59,12 +61,12 @@ def influence_tmle_a(Y, A, L_O, L_M, a, models, T_1_updated, T_0_updated, estima
     returns with return_intermediates=True.
 
     Keyword arguments:
-    Y -- (n,) outcome.
-    A -- (n,) exposure, np.nan where missing.
-    L_O -- (n, p) fully observed confounders, two-dimensional.
-    L_M -- (n, q) partially missing confounders, two-dimensional, np.nan where
+    outcome -- (n,) outcome.
+    exposure -- (n,) exposure, np.nan where missing.
+    observed_confounders -- (n, p) fully observed confounders, two-dimensional.
+    missing_confounders -- (n, q) partially missing confounders, two-dimensional, np.nan where
         missing.
-    a -- (J,) target exposure values.
+    target_exposures -- (J,) target exposure values.
     models -- TMLEA's fitted pi models, with keys pi_A, pi_RA and pi_RL.
     T_1_updated -- (n, J) targeted step 3 predictions, filled where every
         confounder is observed.
@@ -75,34 +77,36 @@ def influence_tmle_a(Y, A, L_O, L_M, a, models, T_1_updated, T_0_updated, estima
     D -- (n, J) matrix; column j is the influence function for target a[j],
         evaluated for every subject.
     """
-    R_A = ~np.isnan(A)
-    R_L = ~np.isnan(L_M).any(axis=1)
-    R = R_A & R_L
-    L = np.column_stack((L_O, L_M))
-    pi_RL = np.full(len(Y), np.nan)
-    pi_RL[R_L] = predict_class_probability(models['pi_RL'], L_O[R_L], True)
+    exposure_observed = ~np.isnan(exposure)
+    all_confounders_observed = ~np.isnan(missing_confounders).any(axis=1)
+    complete_case = exposure_observed & all_confounders_observed
+    confounders = np.column_stack((observed_confounders, missing_confounders))
+    pi_RL = np.full(len(outcome), np.nan)
+    pi_RL[all_confounders_observed] = predict_class_probability(models['pi_RL'],
+                                                                observed_confounders[all_confounders_observed], True)
 
     D = T_0_updated - estimates[None, :]
-    for j, a_value in enumerate(a):
-        D[R_L, j] += (T_1_updated[R_L, j] - T_0_updated[R_L, j]) / pi_RL[R_L]
-        treated = R & (A == a_value)
-        weight = _treated_weight(models, L, treated, a_value, pi_RL)
-        D[treated, j] += weight * (Y[treated] - T_1_updated[treated, j])
+    for j, target_exposure in enumerate(target_exposures):
+        D[all_confounders_observed, j] += (T_1_updated[all_confounders_observed, j] - T_0_updated[all_confounders_observed, j]) / pi_RL[all_confounders_observed]
+        treated = complete_case & (exposure == target_exposure)
+        weight = _treated_weight(models, confounders, treated, target_exposure, pi_RL)
+        D[treated, j] += weight * (outcome[treated] - T_1_updated[treated, j])
     return D
 
 
-def influence_tmle_b(Y, A, L_O, L_M, a, models, T_updated, estimates):
+def influence_tmle_b(outcome, exposure, observed_confounders, missing_confounders, target_exposures,
+                     models, T_updated, estimates):
     """Evaluate TMLE-B's efficient influence function at its targeted fit.
 
     See the module docstring for the formula.
 
     Keyword arguments:
-    Y -- (n,) outcome.
-    A -- (n,) exposure, np.nan where missing.
-    L_O -- (n, p) fully observed confounders, two-dimensional.
-    L_M -- (n, q) partially missing confounders in stage order, two-dimensional,
+    outcome -- (n,) outcome.
+    exposure -- (n,) exposure, np.nan where missing.
+    observed_confounders -- (n, p) fully observed confounders, two-dimensional.
+    missing_confounders -- (n, q) partially missing confounders in stage order, two-dimensional,
         np.nan where missing.
-    a -- (J,) target exposure values.
+    target_exposures -- (J,) target exposure values.
     models -- TMLEB's fitted pi models; pi_RL is the list of q stage models.
     T_updated -- TMLEB's dictionary from stage r = 0, ..., q to the (n, J)
         targeted predictions, filled on C_r.
@@ -112,33 +116,34 @@ def influence_tmle_b(Y, A, L_O, L_M, a, models, T_updated, estimates):
     D -- (n, J) matrix; column j is the influence function for target a[j],
         evaluated for every subject.
     """
-    q = L_M.shape[1]
-    R_A = ~np.isnan(A)
-    C_L = np.column_stack((
-        np.ones(len(Y), dtype=bool),
-        np.logical_and.accumulate(~np.isnan(L_M), axis=1),
+    q = missing_confounders.shape[1]
+    exposure_observed = ~np.isnan(exposure)
+    observed_through_stage = np.column_stack((
+        np.ones(len(outcome), dtype=bool),
+        np.logical_and.accumulate(~np.isnan(missing_confounders), axis=1),
     ))
-    R = R_A & C_L[:, -1]
-    L = np.column_stack((L_O, L_M))
+    complete_case = exposure_observed & observed_through_stage[:, -1]
+    confounders = np.column_stack((observed_confounders, missing_confounders))
 
     D = T_updated[0] - estimates[None, :]
-    cumulative = np.ones(len(Y))
+    cumulative = np.ones(len(outcome))
     for k in range(1, q + 1):
-        eligible = C_L[:, k - 1]
-        X = np.column_stack((L_O[eligible], L_M[eligible, :k - 1]))
+        eligible = observed_through_stage[:, k - 1]
+        X = np.column_stack((observed_confounders[eligible], missing_confounders[eligible, :k - 1]))
         cumulative[eligible] *= predict_class_probability(models['pi_RL'][k - 1], X, True)
         cumulative[~eligible] = np.nan
-        rows = C_L[:, k]
+        rows = observed_through_stage[:, k]
         D[rows] += (T_updated[k][rows] - T_updated[k - 1][rows]) / cumulative[rows, None]
 
-    for j, a_value in enumerate(a):
-        treated = R & (A == a_value)
-        weight = _treated_weight(models, L, treated, a_value, cumulative)
-        D[treated, j] += weight * (Y[treated] - T_updated[q][treated, j])
+    for j, target_exposure in enumerate(target_exposures):
+        treated = complete_case & (exposure == target_exposure)
+        weight = _treated_weight(models, confounders, treated, target_exposure, cumulative)
+        D[treated, j] += weight * (outcome[treated] - T_updated[q][treated, j])
     return D
 
 
-def influence_cross_fitted(Y, A, a, C, T_updated, pi_A, pi_RA, pi_RL_cumulative, estimates):
+def influence_cross_fitted(outcome, exposure, target_exposures, observed_through_stage, T_updated,
+                           pi_A, pi_RA, pi_RL_cumulative, estimates):
     """Evaluate the efficient influence function for cross-fitted TMLE-A or TMLE-B.
 
     Same formula as influence_tmle_a and influence_tmle_b, but every row uses
@@ -146,36 +151,37 @@ def influence_cross_fitted(Y, A, a, C, T_updated, pi_A, pi_RA, pi_RL_cumulative,
     per-row held-out arrays rather than fitted models.
 
     Keyword arguments:
-    Y -- (n,) outcome.
-    A -- (n,) exposure, np.nan where missing.
-    a -- (J,) target exposure values.
-    C -- (n, s+1) boolean cumulative observation masks; C[:, 0] is all True and
-        C[:, k] marks rows observed through stage k (TMLE-A: s = 1, columns
-        [all, R_L]).
+    outcome -- (n,) outcome.
+    exposure -- (n,) exposure, np.nan where missing.
+    target_exposures -- (J,) target exposure values.
+    observed_through_stage -- (n, s+1) boolean cumulative observation masks;
+        observed_through_stage[:, 0] is all True and observed_through_stage[:, k] marks rows
+        observed through stage k (TMLE-A: s = 1, columns
+        [all, all_confounders_observed]).
     T_updated -- dictionary from stage r = 0, ..., s to the (n, J) held-out
         targeted predictions, filled on C_r.
-    pi_A -- (n, J) held-out P(A = a_j | L, R = 1), filled on complete cases
-        with A = a[j].
-    pi_RA -- (n,) held-out P(R_A = 1 | L, C_s), filled on complete cases.
+    pi_A -- (n, J) held-out P(exposure = a_j | confounders, complete_case = 1), filled on complete
+        cases with exposure = a[j].
+    pi_RA -- (n,) held-out P(exposure_observed = 1 | confounders, C_s), filled on complete cases.
     pi_RL_cumulative -- (n, s+1) held-out prod_{h <= k} pi_RLh in column k,
-        filled on C[:, k-1]; column 0 is 1.
+        filled on observed_through_stage[:, k-1]; column 0 is 1.
     estimates -- (J,) cross-fitted estimates.
 
     Returns:
     D -- (n, J) matrix; column j is the influence function for target a[j],
         evaluated for every subject.
     """
-    s = C.shape[1] - 1
-    R = ~np.isnan(A) & C[:, s]
+    s = observed_through_stage.shape[1] - 1
+    complete_case = ~np.isnan(exposure) & observed_through_stage[:, s]
     D = T_updated[0] - estimates[None, :]
     for k in range(1, s + 1):
-        rows = C[:, k]
+        rows = observed_through_stage[:, k]
         D[rows] += ((T_updated[k][rows] - T_updated[k - 1][rows])
                     / pi_RL_cumulative[rows, k, None])
-    for j, a_value in enumerate(a):
-        treated = R & (A == a_value)
+    for j, target_exposure in enumerate(target_exposures):
+        treated = complete_case & (exposure == target_exposure)
         weight = 1 / (pi_A[treated, j] * pi_RA[treated] * pi_RL_cumulative[treated, s])
-        D[treated, j] += weight * (Y[treated] - T_updated[s][treated, j])
+        D[treated, j] += weight * (outcome[treated] - T_updated[s][treated, j])
     return D
 
 

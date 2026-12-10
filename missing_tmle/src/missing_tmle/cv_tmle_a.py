@@ -11,7 +11,8 @@ from .cross_fitting import make_folds, default_strata, cross_fit_missing_data_tm
 from .tmle_a import fit_pi_RL
 
 
-def CVTMLEA(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
+def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target_exposures, folds=5,
+            random_state=None, estimators=None,
             link_function_suite=None, tolerance=None, return_intermediates=False,
             residual_tolerance=1e-8, return_inference=False, ci_level=0.95,
             groups=None, probability_bound=None):
@@ -28,20 +29,20 @@ def CVTMLEA(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
     (influence_functions.influence_cross_fitted).
 
     Keyword arguments:
-    Y -- (n,) outcome, fully observed and finite.
-    A -- (n,) exposure, np.nan where missing.
-    L_O -- (n, p) fully observed confounders; one confounder may be (n,).
-    L_M -- (n, q) partially missing confounders, np.nan where missing; one
+    outcome -- (n,) outcome, fully observed and finite.
+    exposure -- (n,) exposure, np.nan where missing.
+    observed_confounders -- (n, p) fully observed confounders; one confounder may be (n,).
+    missing_confounders -- (n, q) partially missing confounders, np.nan where missing; one
         confounder may be (n,).
-    a -- (J,) distinct target exposure values, or a single value. Results
+    target_exposures -- (J,) distinct target exposure values, or a single value. Results
         follow this order.
     folds -- the number of folds K; an array of n fold labels; or a
         scikit-learn splitter, whose test sets must cover every row exactly once
         with each training set the rest of the rows. With an integer, folds are
-        stratified on observed A and on the observation pattern (R_A, R_L), using
-        random_state. A splitter such as StratifiedKFold(5, shuffle=True,
-        random_state=0) stratifies on the same strata; GroupKFold(5) with
-        groups keeps clusters together, though the standard errors still treat
+        stratified on observed exposure and on the observation pattern
+        (exposure_observed, all_confounders_observed), using random_state. A splitter such as
+        StratifiedKFold(5, shuffle=True, random_state=0) stratifies on the same strata;
+        GroupKFold(5) with groups keeps clusters together, though the standard errors still treat
         rows as independent. Every training set needs complete cases with each
         target in a (default 5).
     random_state -- seed or numpy Generator for the stratified fold assignment,
@@ -58,7 +59,7 @@ def CVTMLEA(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
     probability_bound -- as in TMLEA (default None).
 
     Returns:
-    estimates -- by default, a (J,) array in the order of a, the mean of the
+    estimates -- by default, a (J,) array in the order of target_exposures, the mean of the
         held-out targeted T_0 predictions.
     With return_inference=True, a dictionary with estimates, se, ci_lower,
         ci_upper, ci_level, influence and a, as in TMLEA.
@@ -67,19 +68,19 @@ def CVTMLEA(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
         models: list of K per-fold dictionaries of fitted pi models;
         eta_1: list of K per-fold outcome models;
         eta_0: list of K lists, each with one model per target;
-        T_1_initial, T_1_updated: (n, J) held-out predictions, filled on R_L
+        T_1_initial, T_1_updated: (n, J) held-out predictions, filled on all_confounders_observed
             and NaN elsewhere;
         T_0_initial, T_0_updated: (n, J) held-out predictions, filled for every
             subject;
         epsilon_1, epsilon_0: (J,) pooled fluctuations.
     """
-    Y = np.asarray(Y, dtype=float)
-    A = np.asarray(A, dtype=float)
-    L_O = np.asarray(L_O, dtype=float)
-    L_M = np.asarray(L_M, dtype=float)
+    outcome = np.asarray(outcome, dtype=float)
+    exposure = np.asarray(exposure, dtype=float)
+    observed_confounders = np.asarray(observed_confounders, dtype=float)
+    missing_confounders = np.asarray(missing_confounders, dtype=float)
     estimator_choices, link_function_suite = resolve_estimators(
         estimators, link_function_suite, probability_bound)
-    a = np.atleast_1d(np.asarray(a))
+    target_exposures = np.atleast_1d(np.asarray(target_exposures))
 
     if link_function_suite is None:
         link_function_suite = LOGISTIC_LINK_FUNCTION_SUITE.copy()
@@ -93,36 +94,41 @@ def CVTMLEA(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
         if not callable(link_function_suite.get(name)):
             raise ValueError(f'link_function_suite must provide callable {name!r}.')
     if (link_function_suite['estimate_eta_1'] is estimate_logistic_regression
-            and not np.isin(Y, [0, 1]).all()):
-        raise ValueError('The default logistic outcome estimator requires binary Y.')
+            and not np.isin(outcome, [0, 1]).all()):
+        raise ValueError('The default logistic outcome estimator requires binary outcome.')
 
-    if L_O.ndim == 1:
-        L_O = L_O[:, None]
-    if L_M.ndim == 1:
-        L_M = L_M[:, None]
+    if observed_confounders.ndim == 1:
+        observed_confounders = observed_confounders[:, None]
+    if missing_confounders.ndim == 1:
+        missing_confounders = missing_confounders[:, None]
 
-    if Y.ndim != 1 or A.shape != Y.shape or len(Y) == 0:
-        raise ValueError('Y and A must be nonempty 1D arrays of equal length.')
-    if (L_O.ndim != 2 or L_M.ndim != 2
-            or len(L_O) != len(Y) or len(L_M) != len(Y)):
-        raise ValueError('L_O and L_M must have one row per subject.')
-    if not np.isfinite(Y).all() or not np.isfinite(L_O).all():
-        raise ValueError('Y and L_O must be fully observed and finite.')
-    if np.isinf(A).any() or np.isinf(L_M).any():
+    if outcome.ndim != 1 or exposure.shape != outcome.shape or len(outcome) == 0:
+        raise ValueError('outcome and exposure must be nonempty 1D arrays of equal length.')
+    if (observed_confounders.ndim != 2 or missing_confounders.ndim != 2
+            or len(observed_confounders) != len(outcome) or len(missing_confounders) != len(outcome)):
+        raise ValueError('observed_confounders and missing_confounders must have one row per subject.')
+    if not np.isfinite(outcome).all() or not np.isfinite(observed_confounders).all():
+        raise ValueError('outcome and observed_confounders must be fully observed and finite.')
+    if np.isinf(exposure).any() or np.isinf(missing_confounders).any():
         raise ValueError('Use np.nan for missing values, not infinity.')
-    if a.ndim != 1 or a.size == 0 or np.unique(a).size != a.size:
+    if target_exposures.ndim != 1 or target_exposures.size == 0 or np.unique(target_exposures).size != target_exposures.size:
         raise ValueError('a must be a nonempty 1D array of distinct targets.')
 
-    R_L = ~np.isnan(L_M).any(axis=1)
-    C = np.column_stack((np.ones(len(Y), dtype=bool), R_L))
-    if not np.isin(a, A[~np.isnan(A) & R_L]).all():
+    all_confounders_observed = ~np.isnan(missing_confounders).any(axis=1)
+    observed_through_stage = np.column_stack((np.ones(len(outcome), dtype=bool),
+                                              all_confounders_observed))
+    if not np.isin(target_exposures,
+                   exposure[~np.isnan(exposure) & all_confounders_observed]).all():
         raise ValueError('Each requested target must occur among complete cases.')
 
 
-    labels = make_folds(len(Y), folds, default_strata(A, C), random_state, groups)
+    labels = make_folds(len(outcome), folds, default_strata(exposure, observed_through_stage),
+                        random_state, groups)
     fit = cross_fit_missing_data_tmle(
-        Y, A, L_O, L_M, a, C, [0, L_M.shape[1]], labels,
-        lambda train: [fit_pi_RL(R_L[train], L_O[train], estimator_choices['pi_RL'])],
+        outcome, exposure, observed_confounders, missing_confounders, target_exposures,
+        observed_through_stage, [0, missing_confounders.shape[1]], labels,
+        lambda train: [fit_pi_RL(all_confounders_observed[train], observed_confounders[train],
+                                 estimator_choices['pi_RL'])],
         estimator_choices, link_function_suite,
         [link_function_suite['estimate_eta_0']], tolerance, residual_tolerance,
     )
@@ -132,11 +138,12 @@ def CVTMLEA(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
         return estimates
 
     inference = wald_inference(estimates, influence_cross_fitted(
-        Y, A, a, C, fit['T_updated'], fit['pi_A'], fit['pi_RA'],
+        outcome, exposure, target_exposures, observed_through_stage, fit['T_updated'], fit['pi_A'],
+        fit['pi_RA'],
         fit['pi_RL_cumulative'], estimates,
     ), ci_level)
     if not return_intermediates:
-        return dict(inference, a=a.copy())
+        return dict(inference, target_exposures=target_exposures.copy())
 
     fold_models = fit['fold_models']
     return {
@@ -144,7 +151,7 @@ def CVTMLEA(Y, A, L_O, L_M, a, folds=5, random_state=None, estimators=None,
         'estimates': estimates,
         'targeting_diagnostics': {'step_3': fit['diagnostics'][1],
                                   'step_5': fit['diagnostics'][0]},
-        'a': a.copy(),
+        'target_exposures': target_exposures.copy(),
         'folds': labels,
         'models': [{key: f[key] for key in ('pi_A', 'pi_RA')} | {'pi_RL': f['pi_RL'][0]}
                    for f in fold_models],

@@ -49,7 +49,7 @@ SHAPES = ('linear', 'additive', 'interactions', 'smooth', 'riskscore')
 LARGE_N_SHAPES = ('smooth', 'riskscore')
 CONTINUOUS = tuple(f'L_M{j}' for j in range(1, 6))
 BINARY = tuple(f'L_M{j}' for j in range(6, 10))
-L = ('L_O',) + CONTINUOUS + BINARY
+confounder_names = ('L_O',) + CONTINUOUS + BINARY
 BINARY_SHIFT = dict(zip(BINARY, (0., -.5, .5, 0.)))
 
 TAILS = ('normal', 't5')
@@ -146,8 +146,8 @@ def make_many_covariates(shape, tails='normal'):
         raise ValueError(f'Unknown shape {shape!r}; choose from {SHAPES}.')
     if tails not in TAILS:
         raise ValueError(f'Unknown tails {tails!r}; choose from {TAILS}.')
-    exposure = Bernoulli(lambda c: expit(-.2 + covariate_eta(c, shape)), uses=L)
-    outcome = Bernoulli(lambda c: expit(outcome_eta(c, shape)), uses=('A',) + L)
+    exposure = Bernoulli(lambda c: expit(-.2 + covariate_eta(c, shape)), uses=confounder_names)
+    outcome = Bernoulli(lambda c: expit(outcome_eta(c, shape)), uses=('A',) + confounder_names)
     missingness = {'R': Bernoulli(lambda c: expit(R_INTERCEPT - 1.5 * c.L_O), uses='L_O')}
     name = f'K10-{shape}' if tails == 'normal' else f'K10t-{shape}'
     return Scenario(name, _covariates(tails), exposure, outcome, 'joint', missingness,

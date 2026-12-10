@@ -73,7 +73,7 @@ STRUCTURES = {'I': 'joint', 'IA': 'A', 'IB': 'B'}
 POSITIVITY_GAMMAS = (1, 2, 3)
 MISSING_SHARES = (.15, .30, .50)
 
-L = ('L_O', 'L_M1', 'L_M2')
+confounder_names = ('L_O', 'L_M1', 'L_M2')
 
 COVARIATES = [
     Var('U1', 'U', Normal()),
@@ -190,18 +190,20 @@ def make_family(family, structure, gamma=1., missing_share=.30, name=None, missi
         if structure != 'I' or missing_share not in MISSING_SHIFT:
             raise ValueError(f'missing_share must be one of {MISSING_SHARES}, in structure I.')
 
-    outcome = Bernoulli(lambda c: expit(outcome_eta(c, nonlinear_outcome)), uses=('A',) + L)
+    outcome = Bernoulli(lambda c: expit(outcome_eta(c, nonlinear_outcome)),
+                        uses=('A',) + confounder_names)
 
     if structure == 'I':
         covariates = COVARIATES
-        exposure = Bernoulli(lambda c: expit(gamma * exposure_eta(c, nonlinear_pi)), uses=L)
+        exposure = Bernoulli(lambda c: expit(gamma * exposure_eta(c, nonlinear_pi)),
+                             uses=confounder_names)
         r0 = b['R'] + MISSING_SHIFT[missing_share]
         indicators = {'R': Bernoulli(lambda c: expit(r0 - 1.5 * c.L_O), uses='L_O')}
     else:
         covariates = COVARIATES + UNMEASURED
         exposure = Bernoulli(
             lambda c: expit(gamma * exposure_eta(c, nonlinear_pi) + 3 * c.U4 + c.U6),
-            uses=L + ('U4', 'U6'))
+            uses=confounder_names + ('U4', 'U6'))
         r_l = Bernoulli(lambda c: expit(b.get('R_L', b.get('R_L1')) + c.U5 - c.U6 + 1.5 * c.L_O),
                         uses=('U5', 'U6', 'L_O'))
         if structure == 'IA':
@@ -209,7 +211,7 @@ def make_family(family, structure, gamma=1., missing_share=.30, name=None, missi
                 'R_L': r_l,
                 'R_A': Bernoulli(lambda c: expit(b['R_A'] + 2 * c.U4 - c.U5 + c.A
                                                  + _r_a_eta(c, nonlinear_r) + c.R_L),
-                                 uses=('U4', 'U5', 'A', 'R_L') + L),
+                                 uses=('U4', 'U5', 'A', 'R_L') + confounder_names),
             }
         else:
             def r_l2(c):
@@ -223,7 +225,7 @@ def make_family(family, structure, gamma=1., missing_share=.30, name=None, missi
                 'R_A': Bernoulli(lambda c: expit(b['R_A'] + 2 * c.U4 - c.U5 + c.A
                                                  + _r_a_eta(c, nonlinear_r)
                                                  + c.R_L1 - c.R_L2),
-                                 uses=('U4', 'U5', 'A', 'R_L1', 'R_L2') + L),
+                                 uses=('U4', 'U5', 'A', 'R_L1', 'R_L2') + confounder_names),
             }
 
     if name is None:
