@@ -81,7 +81,7 @@ are generated from those variables. The binary outcome has the logit
 
 ```math
 \begin{aligned}
-\operatorname{logit}\Pr(Y=1\mid A,L)
+\mathrm{logit}\,\Pr(Y=1\mid A,L)
   ={}& -1 + A - L_{M,1} - L_{M,2} + L_O \\
      & {}- 2 L_{M,1}L_{M,2} - 2 L_{M,1}L_O .
 \end{aligned}
@@ -256,11 +256,11 @@ generating logits and the joint observation logit are
 
 ```math
 \begin{aligned}
-\operatorname{logit}\Pr(A=1\mid L)
+\mathrm{logit}\,\Pr(A=1\mid L)
   &= -0.2 + f(L), \\
-\operatorname{logit}\Pr(Y=1\mid A,L)
+\mathrm{logit}\,\Pr(Y=1\mid A,L)
   &= -0.5 + A + f(L) - 0.5 A L_{M,1}, \\
-\operatorname{logit}\Pr(R=1\mid L_O)
+\mathrm{logit}\,\Pr(R=1\mid L_O)
   &= 1.704 - 1.5L_O .
 \end{aligned}
 ```
@@ -302,14 +302,14 @@ working logits.
 **`misspecified_outcome`**
 
 ```math
-\operatorname{logit} T_1
+\mathrm{logit}\,T_1
   = \kappa_0 + \kappa_1 A + \kappa_2 L_O + \kappa_3 L_{M,1}L_{M,2}.
 ```
 
 **`misspecified_exposure`**
 
 ```math
-\operatorname{logit} \pi_A
+\mathrm{logit}\,\pi_A
   = \alpha_0 + \alpha_1 L_O + \alpha_2 L_{M,2}.
 ```
 
