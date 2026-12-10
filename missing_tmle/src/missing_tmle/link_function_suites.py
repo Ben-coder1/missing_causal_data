@@ -103,7 +103,7 @@ def warn_inverse_link_boundaries(predictions, inverse_link, context):
         )
 
 
-def _solve_epsilon(k, offset, weights, inverse_link, tolerance, solver):
+def _solve_epsilon(weighted_outcome_sum, offset, weights, inverse_link, tolerance, solver):
     """Numerically solve sum(weights * inverse_link(offset + epsilon)) = k for epsilon.
 
     Assumes a continuous, increasing inverse link. Both the weights and k are
@@ -112,7 +112,7 @@ def _solve_epsilon(k, offset, weights, inverse_link, tolerance, solver):
     60 brackets are tried, starting at [-1, 1] and doubling in width each time.
 
     Keyword arguments:
-    k -- finite scalar weighted-sum target, sum(weights * response) over the
+    weighted_outcome_sum -- finite scalar weighted-sum target, sum(weights * response) over the
         fitting rows.
     offset -- (n_fit,) finite initial predictions on the link scale.
     weights -- (n_fit,) finite positive weights.
@@ -123,7 +123,7 @@ def _solve_epsilon(k, offset, weights, inverse_link, tolerance, solver):
         as brentq or bisect.
 
     Returns:
-    epsilon -- scalar fluctuation on the link scale. Raises ValueError when no
+    fluctuation -- scalar fluctuation on the link scale. Raises ValueError when no
         finite root exists (for expit, unless 0 < k < sum(weights)) or none can
         be bracketed.
     """
@@ -131,10 +131,10 @@ def _solve_epsilon(k, offset, weights, inverse_link, tolerance, solver):
         tolerance = 1e-8
     if not np.isfinite(tolerance) or tolerance <= 0:
         raise ValueError('tolerance must be positive and finite.')
-    k = np.asarray(k, dtype=float)
+    weighted_outcome_sum = np.asarray(weighted_outcome_sum, dtype=float)
     offset = np.asarray(offset, dtype=float)
     weights = np.asarray(weights, dtype=float)
-    if k.ndim != 0 or not np.isfinite(k):
+    if weighted_outcome_sum.ndim != 0 or not np.isfinite(weighted_outcome_sum):
         raise ValueError('k must be a finite scalar weighted-sum target.')
     if offset.ndim != 1 or offset.size == 0 or weights.shape != offset.shape:
         raise ValueError('offset and weights must be nonempty 1D arrays of equal length.')
@@ -144,15 +144,15 @@ def _solve_epsilon(k, offset, weights, inverse_link, tolerance, solver):
     weight_scale = weights.max()
     weights = weights / weight_scale
     scaled_weight_sum = weights.sum()
-    target = (float(k) / weight_scale) / scaled_weight_sum
+    target = (float(weighted_outcome_sum) / weight_scale) / scaled_weight_sum
     weights = weights / scaled_weight_sum
     if not np.isfinite(target):
         raise ValueError('The normalized weighted-sum target is not finite.')
     if inverse_link is expit and not 0 < target < 1:
         raise ValueError('No finite logistic epsilon exists unless 0 < k < sum(weights).')
 
-    def weighted_sum_difference(epsilon):
-        difference = np.sum(weights * inverse_link(offset + epsilon)) - target
+    def weighted_sum_difference(fluctuation):
+        difference = np.sum(weights * inverse_link(offset + fluctuation)) - target
         if not np.isfinite(difference):
             raise ValueError('The inverse link produced a nonfinite weighted-sum difference.')
         return difference
@@ -174,14 +174,14 @@ def _solve_epsilon(k, offset, weights, inverse_link, tolerance, solver):
     raise ValueError('Could not bracket a finite targeting solution.')
 
 
-def estimate_epsilon_bisection(k, offset, weights, inverse_link, tolerance=None):
+def estimate_epsilon_bisection(weighted_outcome_sum, offset, weights, inverse_link, tolerance=None):
     """Solve for the fluctuation epsilon by bisection.
 
     An explicitly selectable alternative to the Brent default; pass it as the
     suite's estimate_epsilon.
 
     Keyword arguments:
-    k -- finite scalar weighted-sum target, sum(weights * response) over the
+    weighted_outcome_sum -- finite scalar weighted-sum target, sum(weights * response) over the
         fitting rows; the targeting steps build it.
     offset -- (n_fit,) finite initial predictions on the link scale.
     weights -- (n_fit,) finite positive weights.
@@ -190,19 +190,19 @@ def estimate_epsilon_bisection(k, offset, weights, inverse_link, tolerance=None)
         (default None).
 
     Returns:
-    epsilon -- scalar fluctuation on the link scale solving
+    fluctuation -- scalar fluctuation on the link scale solving
         sum(weights * inverse_link(offset + epsilon)) = k.
     """
-    return _solve_epsilon(k, offset, weights, inverse_link, tolerance, bisect)
+    return _solve_epsilon(weighted_outcome_sum, offset, weights, inverse_link, tolerance, bisect)
 
 
-def estimate_epsilon_brent(k, offset, weights, inverse_link, tolerance=None):
+def estimate_epsilon_brent(weighted_outcome_sum, offset, weights, inverse_link, tolerance=None):
     """Solve for the fluctuation epsilon by Brent's method (the default solver).
 
     Used when a link function suite supplies no estimate_epsilon.
 
     Keyword arguments:
-    k -- finite scalar weighted-sum target, sum(weights * response) over the
+    weighted_outcome_sum -- finite scalar weighted-sum target, sum(weights * response) over the
         fitting rows; the targeting steps build it.
     offset -- (n_fit,) finite initial predictions on the link scale.
     weights -- (n_fit,) finite positive weights.
@@ -211,13 +211,13 @@ def estimate_epsilon_brent(k, offset, weights, inverse_link, tolerance=None):
         (default None).
 
     Returns:
-    epsilon -- scalar fluctuation on the link scale solving
+    fluctuation -- scalar fluctuation on the link scale solving
         sum(weights * inverse_link(offset + epsilon)) = k.
     """
-    return _solve_epsilon(k, offset, weights, inverse_link, tolerance, brentq)
+    return _solve_epsilon(weighted_outcome_sum, offset, weights, inverse_link, tolerance, brentq)
 
 
-def estimate_logistic_epsilon(k, offset, weights, inverse_link, tolerance=None):
+def estimate_logistic_epsilon(weighted_outcome_sum, offset, weights, inverse_link, tolerance=None):
     """Solve for epsilon by Brent's method; the default logistic suite's solver.
 
     It forwards the supplied inverse_link to estimate_epsilon_brent. With the
@@ -225,7 +225,7 @@ def estimate_logistic_epsilon(k, offset, weights, inverse_link, tolerance=None):
     This is a numerical solver; it does not receive responses or fit a model.
 
     Keyword arguments:
-    k -- finite scalar weighted-sum target, sum(weights * response) over the
+    weighted_outcome_sum -- finite scalar weighted-sum target, sum(weights * response) over the
         fitting rows; the targeting steps build it.
     offset -- (n_fit,) finite initial predictions on the link scale.
     weights -- (n_fit,) finite positive weights.
@@ -234,21 +234,21 @@ def estimate_logistic_epsilon(k, offset, weights, inverse_link, tolerance=None):
         (default None).
 
     Returns:
-    epsilon -- scalar fluctuation on the link scale solving
+    fluctuation -- scalar fluctuation on the link scale solving
         sum(weights * inverse_link(offset + epsilon)) = k.
     """
-    return estimate_epsilon_brent(k, offset, weights, inverse_link, tolerance)
+    return estimate_epsilon_brent(weighted_outcome_sum, offset, weights, inverse_link, tolerance)
 
 
-def check_epsilon_solution(k, offset, weights, epsilon, inverse_link,
+def check_epsilon_solution(weighted_outcome_sum, offset, weights, fluctuation, inverse_link,
                            tolerance=None, residual_tolerance=1e-8):
     """Check a solved fluctuation against its equation, whichever solver produced it.
 
     Keyword arguments:
-    k -- scalar weighted-sum target the solve aimed for.
+    weighted_outcome_sum -- scalar weighted-sum target the solve aimed for.
     offset -- (n_fit,) initial predictions on the link scale.
     weights -- (n_fit,) positive weights.
-    epsilon -- the solver's returned fluctuation.
+    fluctuation -- the solver's returned fluctuation.
     inverse_link -- the inverse link function.
     tolerance -- the solver's epsilon tolerance, recorded in the diagnostic
         only; None records 1e-8 (default None).
@@ -266,18 +266,18 @@ def check_epsilon_solution(k, offset, weights, epsilon, inverse_link,
     """
     if not np.isfinite(residual_tolerance) or residual_tolerance <= 0:
         raise ValueError('residual_tolerance must be positive and finite.')
-    if np.ndim(epsilon) != 0 or not np.isfinite(epsilon):
+    if np.ndim(fluctuation) != 0 or not np.isfinite(fluctuation):
         raise ValueError('The epsilon solver must return a finite scalar.')
     if not np.isfinite(offset).all():
         raise ValueError('Offsets must be finite to check the epsilon solution.')
     with np.errstate(over='ignore', invalid='ignore'):
-        predictions = np.asarray(inverse_link(offset + epsilon))
+        predictions = np.asarray(inverse_link(offset + fluctuation))
     if predictions.shape != offset.shape or not np.isfinite(predictions).all():
         raise ValueError('The inverse link produced invalid or overflowing predictions.')
     scale = weights.max()
     scaled_weights = weights / scale
     normalized_weights = scaled_weights / scaled_weights.sum()
-    difference = np.sum(normalized_weights * predictions) - (k / scale) / scaled_weights.sum()
+    difference = np.sum(normalized_weights * predictions) - (weighted_outcome_sum / scale) / scaled_weights.sum()
     error = abs(float(difference))
     if not np.isfinite(error) or error > residual_tolerance:
         raise RuntimeError(

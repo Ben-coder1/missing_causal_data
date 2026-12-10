@@ -127,12 +127,12 @@ class FirstTargetingTests(unittest.TestCase):
             call = shared.call_args_list[target_index + 1]
             np.testing.assert_array_equal(call.args[0], X)
             np.testing.assert_array_equal(call.args[1],
-                                          result['T_1_updated'][all_confounders_observed, target_index])
-            reference = sm.GLM(result['T_1_updated'][all_confounders_observed, target_index], X,
+                                          result['targeted_outcome_predictions'][all_confounders_observed, target_index])
+            reference = sm.GLM(result['targeted_outcome_predictions'][all_confounders_observed, target_index], X,
                                family=sm.families.Binomial()).fit()
-            np.testing.assert_allclose(result['T_0_initial'][all_confounders_observed, target_index],
+            np.testing.assert_allclose(result['initial_baseline_predictions'][all_confounders_observed, target_index],
                                        reference.predict(X))
-        self.assertTrue(np.isnan(result['T_0_initial'][~all_confounders_observed]).all())
+        self.assertTrue(np.isnan(result['initial_baseline_predictions'][~all_confounders_observed]).all())
         self.assertNotIn('estimate_backward_model', suite)
 
         shared.reset_mock()
@@ -147,16 +147,17 @@ class FirstTargetingTests(unittest.TestCase):
         outcome = np.array([0, 1, 0, 1, 1, 0.])
         offset = np.array([-2, 1, .5, -1, 2, -.5])
         weights = np.array([1, 3, 2, 5, 1, 4.])
-        k = np.sum(weights * outcome)
-        epsilon = estimate_logistic_epsilon(k, offset, weights, expit)
+        weighted_outcome_sum = np.sum(weights * outcome)
+        fluctuation = estimate_logistic_epsilon(weighted_outcome_sum, offset, weights, expit)
         reference = sm.GLM(outcome, np.ones((len(outcome), 1)),
                            offset=offset, freq_weights=weights,
                            family=sm.families.Binomial()).fit()
-        self.assertAlmostEqual(epsilon, reference.params[0], places=7)
-        self.assertAlmostEqual(np.average(outcome - expit(offset + epsilon),
+        self.assertAlmostEqual(fluctuation, reference.params[0], places=7)
+        self.assertAlmostEqual(np.average(outcome - expit(offset + fluctuation),
                                          weights=weights), 0, places=8)
-        scaled = estimate_logistic_epsilon(k * 1000, offset, weights * 1000, expit)
-        self.assertAlmostEqual(epsilon, scaled)
+        scaled = estimate_logistic_epsilon(weighted_outcome_sum * 1000, offset, weights * 1000,
+                                           expit)
+        self.assertAlmostEqual(fluctuation, scaled)
 
     def test_suite_solver_and_brent_fallback(self):
         rng = np.random.default_rng(7)
@@ -192,14 +193,14 @@ class FirstTargetingTests(unittest.TestCase):
 
     def test_expanded_bracket_and_custom_tolerance(self):
         outcome = np.array([0., 1.])
-        epsilon = estimate_epsilon_bisection(3., np.full(2, 20.),
+        fluctuation = estimate_epsilon_bisection(3., np.full(2, 20.),
                                             np.array([1., 3.]), expit, 1e-11)
-        self.assertAlmostEqual(epsilon, logit(.75) - 20, places=9)
+        self.assertAlmostEqual(fluctuation, logit(.75) - 20, places=9)
         identity = lambda x: x
-        epsilon = estimate_epsilon_bisection(70.,
+        fluctuation = estimate_epsilon_bisection(70.,
                                             np.array([1., 2.]),
                                             np.array([1., 3.]), identity)
-        self.assertAlmostEqual(epsilon, 15.75, places=7)
+        self.assertAlmostEqual(fluctuation, 15.75, places=7)
 
     def test_invalid_or_boundary_inputs(self):
         for value in (0., 1.):
@@ -210,9 +211,9 @@ class FirstTargetingTests(unittest.TestCase):
             estimate_epsilon_bisection(1., [0, 0], [1, 1], expit, 0)
         with self.assertRaises(ValueError):
             estimate_epsilon_bisection(1., [0, np.inf], [1, 1], expit)
-        for k in (-1., 3., np.nan, np.inf, [1.]):
+        for weighted_outcome_sum in (-1., 3., np.nan, np.inf, [1.]):
             with self.assertRaises(ValueError):
-                estimate_logistic_epsilon(k, [0, 0], [1, 1], expit)
+                estimate_logistic_epsilon(weighted_outcome_sum, [0, 0], [1, 1], expit)
 
     def test_multiclass_targeting_equations_and_alignment(self):
         rng = np.random.default_rng(42)
@@ -229,7 +230,7 @@ class FirstTargetingTests(unittest.TestCase):
         all_confounders_observed = ~np.isnan(missing_confounders).any(axis=1)
         complete_case = all_confounders_observed & ~np.isnan(exposure)
         confounders = np.column_stack((observed_confounders, missing_confounders))
-        updated = result['T_1_updated']
+        updated = result['targeted_outcome_predictions']
         self.assertEqual(updated.shape, (n, 3))
         self.assertTrue(np.isnan(updated[~all_confounders_observed]).all())
         self.assertTrue(np.isfinite(updated[all_confounders_observed & np.isnan(exposure)]).all())
@@ -248,12 +249,12 @@ class FirstTargetingTests(unittest.TestCase):
             self.assertAlmostEqual(residual, 0, places=8)
             np.testing.assert_allclose(
                 updated[all_confounders_observed, target_index],
-                expit(logit(result['T_1_initial'][all_confounders_observed, target_index])
-                                      + result['epsilon_1'][target_index]))
+                expit(logit(result['initial_outcome_predictions'][all_confounders_observed, target_index])
+                                      + result['outcome_fluctuation'][target_index]))
 
         # Step 5 uses fractional T_1 responses only on all_confounders_observed == 1, but
         # generates updated T_0 predictions for the entire original sample.
-        updated_0 = result['T_0_updated']
+        updated_0 = result['targeted_baseline_predictions']
         self.assertEqual(updated_0.shape, (n, 3))
         self.assertTrue(np.isfinite(updated_0).all())
         weights_0 = 1 / predict(result['models']['confounder_observed'],
@@ -263,12 +264,13 @@ class FirstTargetingTests(unittest.TestCase):
             residual = np.average(updated[all_confounders_observed, target_index] - updated_0[all_confounders_observed, target_index],
                                   weights=weights_0)
             self.assertAlmostEqual(residual, 0, places=8)
-            offset = logit(result['T_0_initial'][all_confounders_observed, target_index])
+            offset = logit(result['initial_baseline_predictions'][all_confounders_observed, target_index])
             reference = sm.GLM(updated[all_confounders_observed, target_index],
                                np.ones((all_confounders_observed.sum(), 1)),
                                offset=offset, freq_weights=weights_0,
                                family=sm.families.Binomial()).fit()
-            self.assertAlmostEqual(result['epsilon_0'][target_index], reference.params[0], places=7)
+            self.assertAlmostEqual(result['baseline_fluctuation'][target_index],
+                                   reference.params[0], places=7)
             expected = expit(logit(result['baseline_models'][target_index].predict(X_all))
                              + reference.params[0])
             np.testing.assert_allclose(updated_0[:, target_index], expected, atol=1e-8)

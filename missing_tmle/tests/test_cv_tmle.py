@@ -154,8 +154,9 @@ class CrossFittedTMLETests(unittest.TestCase):
                 for diagnostics in stages:
                     for diagnostic in diagnostics:
                         self.assertLess(diagnostic['weighted_mean_error'], 1e-8)
-            np.testing.assert_allclose(out['T_0_updated'].mean(axis=0), out['estimates'])
-            self.assertTrue(np.isfinite(out['T_0_updated']).all())
+            np.testing.assert_allclose(out['targeted_baseline_predictions'].mean(axis=0),
+                                       out['estimates'])
+            self.assertTrue(np.isfinite(out['targeted_baseline_predictions']).all())
 
     def test_a_and_b_agree_with_one_partially_observed_confounder(self):
         outcome, exposure, observed_confounders, missing_confounders = simulate(1200, 3,
@@ -216,9 +217,10 @@ class CrossFittedTMLETests(unittest.TestCase):
                                  folds=labels, return_intermediates=True)
                          for y in (outcome, changed))
         held_out = (labels == 0) & ~np.isnan(missing_confounders).any(axis=1)
-        np.testing.assert_array_equal(first['T_q_initial'][held_out], second['T_q_initial'][held_out])
+        np.testing.assert_array_equal(first['initial_outcome_predictions'][held_out],
+                                      second['initial_outcome_predictions'][held_out])
         other = (labels == 1) & ~np.isnan(missing_confounders).any(axis=1)
-        self.assertGreater(np.abs(first['T_q_initial'][other] - second['T_q_initial'][other]).max(), .01)
+        self.assertGreater(np.abs(first['initial_outcome_predictions'][other] - second['initial_outcome_predictions'][other]).max(), .01)
 
         # The same for the probability models: drop missing_confounders in half of fold 0.
         changed = missing_confounders.copy()
@@ -264,9 +266,10 @@ class CrossFittedTMLETests(unittest.TestCase):
                              [2, 3, 4, 4])
         np.testing.assert_allclose(out['influence'].mean(axis=0), 0, atol=1e-7)
         # Stages 2 and 3 have the same regression target, so logistic nu is zero.
-        np.testing.assert_allclose(out['nu_backward'][2], 0, atol=1e-8)
+        np.testing.assert_allclose(out['backward_fluctuations'][2], 0, atol=1e-8)
         c3 = ~np.isnan(missing_confounders[:, :3]).any(axis=1)
-        np.testing.assert_allclose(out['T_updated'][2][c3], out['T_updated'][3][c3], atol=1e-6)
+        np.testing.assert_allclose(out['targeted_stage_predictions'][2][c3],
+                                   out['targeted_stage_predictions'][3][c3], atol=1e-6)
 
     def test_full_lookback_is_close_to_a(self):
         outcome, exposure, observed_confounders, missing_confounders = simulate(4000, 11,
@@ -346,7 +349,7 @@ class CrossFittedTMLETests(unittest.TestCase):
                     product *= out['models'][fold]['confounder_observed'][earlier_stage].predict_proba(X)[:, -1]
                 weight[rows] = 1 / product
             rows = observed_through_stage[:, stage]
-            residual = out['T_updated'][stage][rows, 0] - out['T_updated'][stage - 1][rows, 0]
+            residual = out['targeted_stage_predictions'][stage][rows, 0] - out['targeted_stage_predictions'][stage - 1][rows, 0]
             self.assertLess(abs(np.sum(weight[rows] * residual)) / weight[rows].sum(), 1e-7)
 
     def test_fold_with_no_held_out_rows_of_a_target(self):

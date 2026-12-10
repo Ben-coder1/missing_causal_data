@@ -70,11 +70,11 @@ def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target
         models: list of n_folds per-fold dictionaries of fitted probability models;
         outcome_model: list of n_folds per-fold outcome models;
         baseline_models: list of n_folds lists, each with one model per target;
-        T_1_initial, T_1_updated: (n, n_targets) held-out predictions, filled on
-            all_confounders_observed and NaN elsewhere;
-        T_0_initial, T_0_updated: (n, n_targets) held-out predictions, filled for every
-            subject;
-        epsilon_1, epsilon_0: (n_targets,) pooled fluctuations.
+        initial_outcome_predictions, targeted_outcome_predictions: (n, n_targets) held-out
+            predictions, filled on all_confounders_observed and NaN elsewhere;
+        initial_baseline_predictions, targeted_baseline_predictions: (n, n_targets) held-out
+            predictions, filled for every subject;
+        outcome_fluctuation, baseline_fluctuation: (n_targets,) pooled fluctuations.
     """
     outcome = np.asarray(outcome, dtype=float)
     exposure = np.asarray(exposure, dtype=float)
@@ -140,7 +140,8 @@ def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target
         return estimates
 
     inference = wald_inference(estimates, influence_cross_fitted(
-        outcome, exposure, target_exposures, observed_through_stage, fit['T_updated'],
+        outcome, exposure, target_exposures, observed_through_stage,
+        fit['targeted_stage_predictions'],
         fit['exposure'],
         fit['exposure_observed'],
         fit['cumulative_confounder_observed_probability'], estimates,
@@ -160,12 +161,12 @@ def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target
                                             'exposure_observed')} | {'confounder_observed': f['confounder_observed'][0]}
                    for f in fold_models],
         'outcome_model': [f['outcome_model'] for f in fold_models],
-        'T_1_initial': fit['T_initial'][1],
-        'epsilon_1': fit['fluctuations'][1],
-        'T_1_updated': fit['T_updated'][1],
+        'initial_outcome_predictions': fit['initial_stage_predictions'][1],
+        'outcome_fluctuation': fit['fluctuations'][1],
+        'targeted_outcome_predictions': fit['targeted_stage_predictions'][1],
         'baseline_models': [f['backward_models'][0] for f in fold_models],
-        'T_0_initial': fit['T_initial'][0],
-        'epsilon_0': fit['fluctuations'][0],
-        'T_0_updated': fit['T_updated'][0],
+        'initial_baseline_predictions': fit['initial_stage_predictions'][0],
+        'baseline_fluctuation': fit['fluctuations'][0],
+        'targeted_baseline_predictions': fit['targeted_stage_predictions'][0],
         'link_function_suite': link_function_suite.copy(),
     }

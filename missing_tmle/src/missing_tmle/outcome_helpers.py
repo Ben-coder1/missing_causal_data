@@ -33,7 +33,7 @@ def predict_T_1_initial(outcome_model, confounders, all_confounders_observed, ta
 
     The prediction sets exposure to each target in turn, so it is made on every row of
     the mask, including rows whose exposure is missing or differs from the target.
-    This is T_1_initial for TMLE-A and T_q_initial for TMLE-B.
+    TMLE-A and TMLE-B both use these as their initial outcome predictions.
 
     Keyword arguments:
     outcome_model -- fitted outcome model from fit_eta_1.
@@ -45,15 +45,15 @@ def predict_T_1_initial(outcome_model, confounders, all_confounders_observed, ta
     target_exposures -- (n_targets,) target exposure values.
 
     Returns:
-    T_1_initial -- (n, n_targets) array; column j holds the predictions at exposure = a[j] on
-        the all_confounders_observed rows and NaN elsewhere.
+    initial_outcome_predictions -- (n, n_targets) array; column j holds the predictions at exposure
+        = a[j] on the all_confounders_observed rows and NaN elsewhere.
     """
-    T_1_initial = np.full((len(confounders), len(target_exposures)), np.nan)
+    initial_outcome_predictions = np.full((len(confounders), len(target_exposures)), np.nan)
     for target_index, target_exposure in enumerate(target_exposures):
         X = np.column_stack((
             np.ones(all_confounders_observed.sum()),
             np.full(all_confounders_observed.sum(), target_exposure),
             confounders[all_confounders_observed],
         ))
-        T_1_initial[all_confounders_observed, target_index] = outcome_model.predict(X)
-    return T_1_initial
+        initial_outcome_predictions[all_confounders_observed, target_index] = outcome_model.predict(X)
+    return initial_outcome_predictions

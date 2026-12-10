@@ -28,12 +28,12 @@ def _initial_outcome(data, models, complete_case, predict_rows, target_exposure)
                                      data.observed_confounders[complete_case],
                                      data.missing_confounders[complete_case]),
                            data.outcome[complete_case])
-    T = np.full(data.n, np.nan)
+    predictions = np.full(data.n, np.nan)
     rows = predict_rows
-    T[rows] = outcome_model.predict(outcome_X(np.full(rows.sum(), target_exposure),
+    predictions[rows] = outcome_model.predict(outcome_X(np.full(rows.sum(), target_exposure),
                                       data.observed_confounders[rows],
                                       data.missing_confounders[rows]))
-    return T
+    return predictions
 
 
 def ice(data, models, target_exposure=1, rng=None):
@@ -50,31 +50,33 @@ def ice(data, models, target_exposure=1, rng=None):
 
     if ident in ('joint', 'A'):
         each_confounder_observed = observed_through_stage[:, -1]
-        T1 = _initial_outcome(data, models, complete_case, each_confounder_observed,
+        outcome_predictions = _initial_outcome(data, models, complete_case,
+                                               each_confounder_observed,
                               target_exposure)
         baseline_model = fit_regression(models['backward'],
                                backward_X(observed_confounders[each_confounder_observed],
                                           missing_confounders[each_confounder_observed, :0]),
-                               T1[each_confounder_observed])
-        T0 = baseline_model.predict(backward_X(observed_confounders, missing_confounders[:, :0]))
-        return {'estimate': float(T0.mean())}
+                               outcome_predictions[each_confounder_observed])
+        baseline_predictions = baseline_model.predict(backward_X(observed_confounders,
+                                                                 missing_confounders[:, :0]))
+        return {'estimate': float(baseline_predictions.mean())}
 
     if ident == 'B':
         n_missing_confounders = missing_confounders.shape[1]
-        T = _initial_outcome(data, models, complete_case,
+        predictions = _initial_outcome(data, models, complete_case,
                              observed_through_stage[:, n_missing_confounders],
                              target_exposure)
         for stage in range(n_missing_confounders, 0, -1):
             fit_rows, predict_rows = observed_through_stage[:, stage], observed_through_stage[:, stage - 1]
-            eta = fit_regression(models['backward'],
+            backward_model = fit_regression(models['backward'],
                                  backward_X(observed_confounders[fit_rows],
                                             missing_confounders[fit_rows, :stage - 1]),
-                                 T[fit_rows])
-            T_next = np.full(data.n, np.nan)
-            T_next[predict_rows] = eta.predict(
+                                 predictions[fit_rows])
+            next_stage_predictions = np.full(data.n, np.nan)
+            next_stage_predictions[predict_rows] = backward_model.predict(
                 backward_X(observed_confounders[predict_rows],
                            missing_confounders[predict_rows, :stage - 1]))
-            T = T_next
-        return {'estimate': float(T.mean())}
+            predictions = next_stage_predictions
+        return {'estimate': float(predictions.mean())}
 
     raise ValueError(f'Unknown identification {ident!r}.')

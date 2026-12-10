@@ -131,7 +131,8 @@ class InfluenceFunctionTests(unittest.TestCase):
         outcome, exposure, observed_confounders, missing_confounders = simulate(800, 4)
         out = TMLEA(outcome, exposure, observed_confounders, missing_confounders, np.array([1]),
                     return_intermediates=True)
-        for key in ('se', 'ci_lower', 'ci_upper', 'influence', 'T_0_updated', 'models'):
+        for key in ('se', 'ci_lower', 'ci_upper', 'influence', 'targeted_baseline_predictions',
+                    'models'):
             self.assertIn(key, out)
 
     def test_single_and_multiple_targets_agree(self):
@@ -153,7 +154,7 @@ class InfluenceFunctionTests(unittest.TestCase):
         out = TMLEA(outcome, exposure, observed_confounders, missing_confounders, np.array([1]),
                     return_intermediates=True)
         confounders = np.column_stack((observed_confounders, missing_confounders))
-        Q = out['T_1_updated'][:, 0]
+        Q = out['targeted_outcome_predictions'][:, 0]
         exposure_probability = predict_class_probability(out['models']['exposure'], confounders, 1)
         expected = (exposure == 1) / exposure_probability * (outcome - Q) + Q - out['estimates'][0]
         # T_0 is a regression of Q on observed_confounders, so it differs from Q; the EIF terms
@@ -165,7 +166,8 @@ class InfluenceFunctionTests(unittest.TestCase):
                                                                                 n_missing_confounders=2)
         out = TMLEB(outcome, exposure, observed_confounders, missing_confounders, np.array([1]),
                     return_intermediates=True)
-        models, T = out['models'], {stage: fold[:, 0] for stage, fold in out['T_updated'].items()}
+        models, targeted_stage_predictions = out['models'], {stage: fold[:, 0] for stage,
+                                                             fold in out['targeted_stage_predictions'].items()}
         n = len(outcome)
         C1 = ~np.isnan(missing_confounders[:, 0])
         C2 = C1 & ~np.isnan(missing_confounders[:, 1])
@@ -174,16 +176,16 @@ class InfluenceFunctionTests(unittest.TestCase):
         p2[C1] = predict_class_probability(models['confounder_observed'][1],
                                            np.column_stack((observed_confounders[C1],
                                                             missing_confounders[C1, :1])), True)
-        D = T[0] - out['estimates'][0]
-        D[C1] += (T[1][C1] - T[0][C1]) / p1[C1]
-        D[C2] += (T[2][C2] - T[1][C2]) / (p1[C2] * p2[C2])
+        D = targeted_stage_predictions[0] - out['estimates'][0]
+        D[C1] += (targeted_stage_predictions[1][C1] - targeted_stage_predictions[0][C1]) / p1[C1]
+        D[C2] += (targeted_stage_predictions[2][C2] - targeted_stage_predictions[1][C2]) / (p1[C2] * p2[C2])
         treated = C2 & (exposure == 1)
         confounders = np.column_stack((observed_confounders, missing_confounders))
         exposure_probability = predict_class_probability(models['exposure'], confounders[treated],
                                                          1)
         exposure_observed_probability = predict_class_probability(models['exposure_observed'],
                                                                   confounders[treated], True)
-        D[treated] += (outcome[treated] - T[2][treated]) / (exposure_probability * exposure_observed_probability * p1[treated] * p2[treated])
+        D[treated] += (outcome[treated] - targeted_stage_predictions[2][treated]) / (exposure_probability * exposure_observed_probability * p1[treated] * p2[treated])
         np.testing.assert_allclose(out['influence'][:, 0], D, atol=1e-10)
 
     def test_contrast_uses_the_difference_of_influence_columns(self):
@@ -223,17 +225,18 @@ class InfluenceFunctionTests(unittest.TestCase):
                     link_function_suite=suite, return_intermediates=True)
 
         # Step 3: ids 1-4 have T_1 = 0.5 and equal weight 1/(0.5*0.8*0.5) = 5;
-        # their outcome mean is 3/4, so T_1* = 0.75 and epsilon_1 = logit(3/4) = log 3.
+        # their outcome mean is 3/4, so T_1* = 0.75 and outcome_fluctuation = logit(3/4) = log 3.
         # Odds times 3 elsewhere on all_confounders_observed: id 5, 0.25 -> 0.5; id 6, 0.1 -> 0.25.
-        np.testing.assert_allclose(out['epsilon_1'], [np.log(3)], atol=1e-7)
-        np.testing.assert_allclose(out['T_1_updated'][:, 0],
+        np.testing.assert_allclose(out['outcome_fluctuation'], [np.log(3)], atol=1e-7)
+        np.testing.assert_allclose(out['targeted_outcome_predictions'][:, 0],
                                    [.75, .75, .75, .75, .5, .25, NAN, NAN], atol=1e-7)
 
         # Steps 4-5: T_0 = 0.5 on ids 1-6, equal weight 1/0.5 = 2; the mean of T_1*
-        # there is (4*0.75 + 0.5 + 0.25)/6 = 5/8, so epsilon_0 = log(5/3) and
+        # there is (4*0.75 + 0.5 + 0.25)/6 = 5/8, so baseline_fluctuation = log(5/3) and
         # T_0* = 5/8 for all 8 subjects. Step 6: psi = 5/8.
-        np.testing.assert_allclose(out['epsilon_0'], [np.log(5 / 3)], atol=1e-7)
-        np.testing.assert_allclose(out['T_0_updated'][:, 0], np.full(8, 5 / 8), atol=1e-7)
+        np.testing.assert_allclose(out['baseline_fluctuation'], [np.log(5 / 3)], atol=1e-7)
+        np.testing.assert_allclose(out['targeted_baseline_predictions'][:, 0], np.full(8, 5 / 8),
+                                   atol=1e-7)
         np.testing.assert_allclose(out['estimates'], [5 / 8], atol=1e-7)
 
         # Eq. 3: D = 5 (outcome - T_1*) on ids 1-4 + 2 (T_1* - T_0*) on ids 1-6 + (T_0* - psi).
@@ -272,21 +275,22 @@ class InfluenceFunctionTests(unittest.TestCase):
         # Step 3: weight 1/(0.5*0.5*0.8*0.5) = 10 on ids 1-4, all with T_2 = 0.5 and
         # outcome mean 3/4, so epsilon = log 3 and T_2* = (0.75, 0.75, 0.75, 0.75, 0.5, 0.25)
         # on ids 1-6, exactly as in TMLE-A.
-        np.testing.assert_allclose(out['epsilon_q'], [np.log(3)], atol=1e-7)
-        np.testing.assert_allclose(out['T_updated'][2][:, 0],
+        np.testing.assert_allclose(out['outcome_fluctuation'], [np.log(3)], atol=1e-7)
+        np.testing.assert_allclose(out['targeted_stage_predictions'][2][:, 0],
                                    [.75, .75, .75, .75, .5, .25, NAN, NAN], atol=1e-7)
 
         # Stage 2 -> 1: on ids 1-6 the initial T_1 (.75, .75, .5, .5, .75, .5) already
         # has the same mean as T_2* (3.75/6) under the equal weight 1/(0.8*0.5), so
         # nu_1 = 0 and T_1* is the initial T_1, also on id 7 (0.25).
-        np.testing.assert_allclose(out['nu_backward'][1], [0], atol=1e-7)
-        np.testing.assert_allclose(out['T_updated'][1][:, 0],
+        np.testing.assert_allclose(out['backward_fluctuations'][1], [0], atol=1e-7)
+        np.testing.assert_allclose(out['targeted_stage_predictions'][1][:, 0],
                                    [.75, .75, .5, .5, .75, .5, .25, NAN], atol=1e-7)
 
         # Stage 1 -> 0: T_0 = 0.5 on ids 1-7 with equal weight 1/0.8; the mean of T_1*
         # there is 4/7, so nu_0 = logit(4/7) = log(4/3) and T_0* = psi = 4/7 for everyone.
-        np.testing.assert_allclose(out['nu_backward'][0], [np.log(4 / 3)], atol=1e-7)
-        np.testing.assert_allclose(out['T_updated'][0][:, 0], np.full(8, 4 / 7), atol=1e-7)
+        np.testing.assert_allclose(out['backward_fluctuations'][0], [np.log(4 / 3)], atol=1e-7)
+        np.testing.assert_allclose(out['targeted_stage_predictions'][0][:, 0], np.full(8, 4 / 7),
+                                   atol=1e-7)
         np.testing.assert_allclose(out['estimates'], [4 / 7], atol=1e-7)
 
         # Eq. 5: D = (T_0* - psi) + 1.25 (T_1* - T_0*) on C_1 + 2.5 (T_2* - T_1*) on C_2

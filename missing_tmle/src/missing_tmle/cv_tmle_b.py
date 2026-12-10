@@ -176,12 +176,13 @@ def CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, target
         outcome_model: list of n_folds per-fold outcome models;
         backward_models: dictionary from stage r = 0, ..., n_missing_confounders-1 to a list of
             n_folds lists, each with one model per target;
-        T_initial, T_updated: dictionaries from stage r = 0, ..., n_missing_confounders to
+        initial_stage_predictions, targeted_stage_predictions: dictionaries from stage r = 0, ...,
+            n_missing_confounders to
             (n, n_targets) held-out predictions, both filled on C_r and NaN elsewhere (unlike
             TMLEB's initial predictions), so both stage 0 arrays are filled for
             every subject;
-        epsilon_q and nu_backward (stages r = 0, ..., n_missing_confounders-1): pooled
-            fluctuations.
+        outcome_fluctuation and backward_fluctuations (stages r = 0, ...,
+            n_missing_confounders-1): pooled fluctuations.
     """
     outcome = np.asarray(outcome, dtype=float)
     exposure = np.asarray(exposure, dtype=float)
@@ -262,7 +263,8 @@ def CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, target
         return estimates
 
     inference = wald_inference(estimates, influence_cross_fitted(
-        outcome, exposure, target_exposures, observed_through_stage, fit['T_updated'],
+        outcome, exposure, target_exposures, observed_through_stage,
+        fit['targeted_stage_predictions'],
         fit['exposure'],
         fit['exposure_observed'],
         fit['cumulative_confounder_observed_probability'], estimates,
@@ -285,14 +287,14 @@ def CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, target
         'models': [{key: f[key] for key in ('exposure', 'exposure_observed',
                                             'confounder_observed')} for f in fold_models],
         'outcome_model': [f['outcome_model'] for f in fold_models],
-        'T_q_initial': fit['T_initial'][n_missing_confounders],
-        'epsilon_q': fit['fluctuations'][n_missing_confounders],
-        'T_q_updated': fit['T_updated'][n_missing_confounders],
+        'initial_outcome_predictions': fit['initial_stage_predictions'][n_missing_confounders],
+        'outcome_fluctuation': fit['fluctuations'][n_missing_confounders],
+        'targeted_outcome_predictions': fit['targeted_stage_predictions'][n_missing_confounders],
         'backward_models': {r: [f['backward_models'][r] for f in fold_models] for r in backward},
-        'T_initial': fit['T_initial'],
-        'nu_backward': {r: fit['fluctuations'][r] for r in backward},
-        'T_updated': fit['T_updated'],
-        'T_0_initial': fit['T_initial'][0],
-        'T_0_updated': fit['T_updated'][0],
+        'initial_stage_predictions': fit['initial_stage_predictions'],
+        'backward_fluctuations': {r: fit['fluctuations'][r] for r in backward},
+        'targeted_stage_predictions': fit['targeted_stage_predictions'],
+        'initial_baseline_predictions': fit['initial_stage_predictions'][0],
+        'targeted_baseline_predictions': fit['targeted_stage_predictions'][0],
         'link_function_suite': link_function_suite.copy(),
     }

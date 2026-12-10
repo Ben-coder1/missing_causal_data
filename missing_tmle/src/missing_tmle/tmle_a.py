@@ -40,15 +40,15 @@ def fit_pi_RL(all_confounders_observed, observed_confounders, estimator):
                                  all_confounders_observed, 'confounder_observed_model')
 
 
-def fit_eta_0(T_1_updated, observed_confounders, all_confounders_observed, target_exposures,
+def fit_eta_0(targeted_outcome_predictions, observed_confounders, all_confounders_observed,
+              target_exposures,
               link_function_suite):
     """Step 4: regress the updated T_1 on [1, observed_confounders] among rows with
     all_confounders_observed = 1, once per target.
 
     Keyword arguments:
-    T_1_updated -- (n, n_targets) targeted step 3 predictions, filled where all_confounders_observed
-        is
-        True.
+    targeted_outcome_predictions -- (n, n_targets) targeted step 3 predictions, filled where
+        all_confounders_observed is True.
     observed_confounders -- (n, n_observed_confounders) fully observed confounders.
     all_confounders_observed -- (n,) boolean mask of rows with every missing_confounders column
         observed; the fitting sample.
@@ -59,7 +59,7 @@ def fit_eta_0(T_1_updated, observed_confounders, all_confounders_observed, targe
     Returns:
     baseline_models -- list of n_targets fitted models, one per target in the order of
         target_exposures, each predicting
-        E(T_1_updated | observed_confounders, all_confounders_observed = 1) from
+        E(targeted_outcome_predictions | observed_confounders, all_confounders_observed = 1) from
         [1, observed_confounders].
     """
     X = np.column_stack((np.ones(all_confounders_observed.sum()),
@@ -67,7 +67,7 @@ def fit_eta_0(T_1_updated, observed_confounders, all_confounders_observed, targe
     baseline_models = []
     for target_index, target_exposure in enumerate(target_exposures):
         model = link_function_suite['estimate_backward_model'](X,
-                                                      T_1_updated[all_confounders_observed, target_index])
+                                                      targeted_outcome_predictions[all_confounders_observed, target_index])
         baseline_models.append(model)
     return baseline_models
 
@@ -82,24 +82,25 @@ def predict_T_0_initial(baseline_models, observed_confounders, all_confounders_o
         observed.
 
     Returns:
-    T_0_initial -- (n, n_targets) initial stage 0 predictions; column j comes from
+    initial_baseline_predictions -- (n, n_targets) initial stage 0 predictions; column j comes from
         baseline_models[j], filled on the all_confounders_observed rows and NaN elsewhere.
     """
     X = np.column_stack((np.ones(all_confounders_observed.sum()),
                          observed_confounders[all_confounders_observed]))
-    T_0_initial = np.full((len(observed_confounders), len(baseline_models)), np.nan)
+    initial_baseline_predictions = np.full((len(observed_confounders), len(baseline_models)),
+                                           np.nan)
     for target_index, model in enumerate(baseline_models):
-        T_0_initial[all_confounders_observed, target_index] = model.predict(X)
-    return T_0_initial
+        initial_baseline_predictions[all_confounders_observed, target_index] = model.predict(X)
+    return initial_baseline_predictions
 
 
 def target_T_1(outcome, exposure, confounders, observed_confounders, complete_case,
-               all_confounders_observed, target_exposures, models, T_1_initial,
+               all_confounders_observed, target_exposures, models, initial_outcome_predictions,
                link_function_suite, tolerance=None, residual_tolerance=1e-8):
     """Step 3: solve one fluctuation per target and update T_1 where all_confounders_observed = 1.
 
     For target a_j the fluctuation is fitted on complete cases with exposure = a_j,
-    with offset g(T_1_initial) and weight 1 /
+    with offset g(initial_outcome_predictions) and weight 1 /
     (exposure_probability exposure_observed_probability confounder_observed_probability). It then
     updates every row with observed confounders, even if exposure is missing or differs from a_j;
     rows with missing confounders remain NaN.
@@ -117,7 +118,7 @@ def target_T_1(outcome, exposure, confounders, observed_confounders, complete_ca
     target_exposures -- (n_targets,) target exposure values.
     models -- fitted probability models with keys exposure, exposure_observed and
         confounder_observed.
-    T_1_initial -- (n, n_targets) initial predictions from predict_T_1_initial,
+    initial_outcome_predictions -- (n, n_targets) initial predictions from predict_T_1_initial,
         filled on all_confounders_observed.
     link_function_suite -- resolved link function suite; uses g, inverse_link and
         estimate_epsilon.
@@ -127,13 +128,14 @@ def target_T_1(outcome, exposure, confounders, observed_confounders, complete_ca
         (default 1e-8).
 
     Returns:
-    epsilon_1 -- (n_targets,) fluctuation for each target, in the order of target_exposures.
-    T_1_updated -- (n, n_targets) targeted predictions, filled on all_confounders_observed and NaN
-        elsewhere.
+    outcome_fluctuation -- (n_targets,) fluctuation for each target, in the order of
+        target_exposures.
+    targeted_outcome_predictions -- (n, n_targets) targeted predictions, filled on
+        all_confounders_observed and NaN elsewhere.
     diagnostics -- list of n_targets dictionaries from check_epsilon_solution.
     """
-    epsilon_1 = np.empty(len(target_exposures))
-    T_1_updated = np.full_like(T_1_initial, np.nan)
+    outcome_fluctuation = np.empty(len(target_exposures))
+    targeted_outcome_predictions = np.full_like(initial_outcome_predictions, np.nan)
     diagnostics = []
 
     for target_index, target_exposure in enumerate(target_exposures):
@@ -153,38 +155,40 @@ def target_T_1(outcome, exposure, confounders, observed_confounders, complete_ca
         if np.any(denominator == 0):
             raise ValueError('Targeting probability product underflowed to zero.')
         weights = 1 / denominator
-        offset = link_function_suite['link'](T_1_initial[selected, target_index])
-        k = np.sum(weights * outcome[selected])
+        offset = link_function_suite['link'](initial_outcome_predictions[selected, target_index])
+        weighted_outcome_sum = np.sum(weights * outcome[selected])
 
-        epsilon_1[target_index] = link_function_suite['estimate_epsilon'](
-            k, offset, weights, link_function_suite['inverse_link'],
+        outcome_fluctuation[target_index] = link_function_suite['estimate_epsilon'](
+            weighted_outcome_sum, offset, weights, link_function_suite['inverse_link'],
             tolerance=tolerance,
         )
         diagnostics.append(check_epsilon_solution(
-            k, offset, weights, epsilon_1[target_index], link_function_suite['inverse_link'],
+            weighted_outcome_sum, offset, weights, outcome_fluctuation[target_index],
+            link_function_suite['inverse_link'],
             tolerance, residual_tolerance,
         ))
 
         # Update everyone with observed confounders, even if exposure is missing or differs
         # from target_exposure. Missing confounder rows remain NaN.
-        all_offsets = link_function_suite['link'](T_1_initial[all_confounders_observed, target_index])
+        all_offsets = link_function_suite['link'](initial_outcome_predictions[all_confounders_observed, target_index])
         if not np.isfinite(all_offsets).all():
             raise ValueError('Initial predictions must have finite link values; no clipping is applied.')
-        T_1_updated[all_confounders_observed, target_index] = link_function_suite['inverse_link'](
-            all_offsets + epsilon_1[target_index]
+        targeted_outcome_predictions[all_confounders_observed, target_index] = link_function_suite['inverse_link'](
+            all_offsets + outcome_fluctuation[target_index]
         )
-        if not np.isfinite(T_1_updated[all_confounders_observed, target_index]).all():
+        if not np.isfinite(targeted_outcome_predictions[all_confounders_observed, target_index]).all():
             raise ValueError('The inverse link overflowed or produced nonfinite T_1 predictions.')
         warn_inverse_link_boundaries(
-            T_1_updated[all_confounders_observed, target_index],
+            targeted_outcome_predictions[all_confounders_observed, target_index],
             link_function_suite['inverse_link'],
             f'T_1 update for exposure {target_exposure!r}',
         )
 
-    return epsilon_1, T_1_updated, diagnostics
+    return outcome_fluctuation, targeted_outcome_predictions, diagnostics
 
 
-def target_T_0(T_1_updated, T_0_initial, baseline_models, observed_confounders,
+def target_T_0(targeted_outcome_predictions, initial_baseline_predictions, baseline_models,
+               observed_confounders,
                all_confounders_observed,
                models,
                link_function_suite, tolerance=None, residual_tolerance=1e-8):
@@ -192,14 +196,16 @@ def target_T_0(T_1_updated, T_0_initial, baseline_models, observed_confounders,
     all subjects.
 
     The fluctuation is fitted on rows with observed confounders, with the
-    updated T_1 as the response, offset g(T_0_initial) and weight 1 /
-    confounder_observed_probability.
-    Because observed_confounders is fully observed, baseline_models is then evaluated and updated
-    for every subject, including those whose missing_confounders is missing.
+    updated T_1 as the response, offset g(initial_baseline_predictions) and weight 1 /
+    confounder_observed_probability. Because observed_confounders is fully observed, baseline_models
+    is then evaluated and updated for every subject, including those whose missing_confounders is
+    missing.
 
     Keyword arguments:
-    T_1_updated -- (n, n_targets) targeted step 3 predictions, filled on all_confounders_observed.
-    T_0_initial -- (n, n_targets) initial stage 0 predictions, filled on all_confounders_observed.
+    targeted_outcome_predictions -- (n, n_targets) targeted step 3 predictions, filled on
+        all_confounders_observed.
+    initial_baseline_predictions -- (n, n_targets) initial stage 0 predictions, filled on
+        all_confounders_observed.
     baseline_models -- list of n_targets fitted step 4 models, one per target.
     observed_confounders -- (n, n_observed_confounders) fully observed confounders.
     all_confounders_observed -- (n,) boolean mask of rows with every missing_confounders column
@@ -213,26 +219,27 @@ def target_T_0(T_1_updated, T_0_initial, baseline_models, observed_confounders,
         (default 1e-8).
 
     Returns:
-    epsilon_0 -- (n_targets,) fluctuation for each target column.
-    T_0_updated -- (n, n_targets) targeted final predictions for every subject.
+    baseline_fluctuation -- (n_targets,) fluctuation for each target column.
+    targeted_baseline_predictions -- (n, n_targets) targeted final predictions for every subject.
     diagnostics -- list of n_targets dictionaries from check_epsilon_solution.
     """
     weights = 1 / predict_class_probability(models['confounder_observed'],
                                             observed_confounders[all_confounders_observed], True)
     X_all = np.column_stack((np.ones(len(observed_confounders)), observed_confounders))
-    epsilon_0 = np.empty(len(baseline_models))
-    T_0_updated = np.empty((len(observed_confounders), len(baseline_models)))
+    baseline_fluctuation = np.empty(len(baseline_models))
+    targeted_baseline_predictions = np.empty((len(observed_confounders), len(baseline_models)))
     diagnostics = []
 
     for target_index, model in enumerate(baseline_models):
-        offset = link_function_suite['link'](T_0_initial[all_confounders_observed, target_index])
-        k = np.sum(weights * T_1_updated[all_confounders_observed, target_index])
-        epsilon_0[target_index] = link_function_suite['estimate_epsilon'](
-            k, offset, weights,
+        offset = link_function_suite['link'](initial_baseline_predictions[all_confounders_observed, target_index])
+        weighted_outcome_sum = np.sum(weights * targeted_outcome_predictions[all_confounders_observed, target_index])
+        baseline_fluctuation[target_index] = link_function_suite['estimate_epsilon'](
+            weighted_outcome_sum, offset, weights,
             link_function_suite['inverse_link'], tolerance=tolerance,
         )
         diagnostics.append(check_epsilon_solution(
-            k, offset, weights, epsilon_0[target_index], link_function_suite['inverse_link'],
+            weighted_outcome_sum, offset, weights, baseline_fluctuation[target_index],
+            link_function_suite['inverse_link'],
             tolerance, residual_tolerance,
         ))
 
@@ -241,17 +248,17 @@ def target_T_0(T_1_updated, T_0_initial, baseline_models, observed_confounders,
         all_offsets = link_function_suite['link'](model.predict(X_all))
         if not np.isfinite(all_offsets).all():
             raise ValueError('Initial T_0 predictions must have finite link values; no clipping is applied.')
-        T_0_updated[:, target_index] = link_function_suite['inverse_link'](
-            all_offsets + epsilon_0[target_index]
+        targeted_baseline_predictions[:, target_index] = link_function_suite['inverse_link'](
+            all_offsets + baseline_fluctuation[target_index]
         )
-        if not np.isfinite(T_0_updated[:, target_index]).all():
+        if not np.isfinite(targeted_baseline_predictions[:, target_index]).all():
             raise ValueError('The inverse link overflowed or produced nonfinite T_0 predictions.')
         warn_inverse_link_boundaries(
-            T_0_updated[:, target_index], link_function_suite['inverse_link'],
+            targeted_baseline_predictions[:, target_index], link_function_suite['inverse_link'],
             f'T_0 update for target column {target_index}',
         )
 
-    return epsilon_0, T_0_updated, diagnostics
+    return baseline_fluctuation, targeted_baseline_predictions, diagnostics
 
 
 def TMLEA(outcome, exposure, observed_confounders, missing_confounders, target_exposures,
@@ -338,7 +345,7 @@ def TMLEA(outcome, exposure, observed_confounders, missing_confounders, target_e
 
     Returns:
     estimates -- by default, a (n_targets,) array in the order of target_exposures, where
-        estimates[j] = mean(T_0_updated[:, j]) over ALL subjects.
+        estimates[j] = mean(targeted_baseline_predictions[:, j]) over ALL subjects.
     With return_inference=True, a dictionary instead, with
         estimates: the (n_targets,) estimates;
         se: (n_targets,) standard errors, sd(influence) / sqrt(n);
@@ -355,13 +362,14 @@ def TMLEA(outcome, exposure, observed_confounders, missing_confounders, target_e
         models: the fitted probability models, with keys exposure, exposure_observed and
             confounder_observed;
         outcome_model: the fitted outcome model;
-        T_1_initial, T_1_updated: (n, n_targets) step 2 and step 3 predictions, NaN on
-            rows with missing confounders;
-        epsilon_1: (n_targets,) step 3 fluctuations;
+        initial_outcome_predictions, targeted_outcome_predictions: (n, n_targets) step 2 and step 3
+            predictions, NaN on rows with missing confounders;
+        outcome_fluctuation: (n_targets,) step 3 fluctuations;
         baseline_models: list of n_targets step 4 models;
-        T_0_initial: (n, n_targets) step 4 predictions, NaN outside all_confounders_observed = 1;
-        epsilon_0: (n_targets,) step 5 fluctuations;
-        T_0_updated: (n, n_targets) final predictions for every subject;
+        initial_baseline_predictions: (n, n_targets) step 4 predictions, NaN outside
+            all_confounders_observed = 1;
+        baseline_fluctuation: (n_targets,) step 5 fluctuations;
+        targeted_baseline_predictions: (n, n_targets) final predictions for every subject;
         link_function_suite: a copy of the resolved suite.
     """
     outcome = np.asarray(outcome, dtype=float)
@@ -422,32 +430,35 @@ def TMLEA(outcome, exposure, observed_confounders, missing_confounders, target_e
                            estimator_choices['confounder_observed']),
     }
     outcome_model = fit_eta_1(outcome, exposure, confounders, complete_case, link_function_suite)
-    T_1_initial = predict_T_1_initial(outcome_model, confounders, all_confounders_observed,
+    initial_outcome_predictions = predict_T_1_initial(outcome_model, confounders,
+                                                      all_confounders_observed,
                                       target_exposures)
-    epsilon_1, T_1_updated, diagnostics_1 = target_T_1(
+    outcome_fluctuation, targeted_outcome_predictions, diagnostics_1 = target_T_1(
         outcome, exposure, confounders, observed_confounders, complete_case,
-        all_confounders_observed, target_exposures, models, T_1_initial,
+        all_confounders_observed, target_exposures, models, initial_outcome_predictions,
         link_function_suite, tolerance, residual_tolerance,
     )
-    baseline_models = fit_eta_0(T_1_updated, observed_confounders, all_confounders_observed,
+    baseline_models = fit_eta_0(targeted_outcome_predictions, observed_confounders,
+                                all_confounders_observed,
                                 target_exposures,
                       link_function_suite)
-    T_0_initial = predict_T_0_initial(baseline_models, observed_confounders,
+    initial_baseline_predictions = predict_T_0_initial(baseline_models, observed_confounders,
                                       all_confounders_observed)
-    epsilon_0, T_0_updated, diagnostics_0 = target_T_0(
-        T_1_updated, T_0_initial, baseline_models, observed_confounders, all_confounders_observed,
+    baseline_fluctuation, targeted_baseline_predictions, diagnostics_0 = target_T_0(
+        targeted_outcome_predictions, initial_baseline_predictions, baseline_models,
+        observed_confounders, all_confounders_observed,
         models,
         link_function_suite, tolerance, residual_tolerance,
     )
 
     # Step 6: empirical average of the final predictions over all subjects.
-    estimates = T_0_updated.mean(axis=0)
+    estimates = targeted_baseline_predictions.mean(axis=0)
     if not (return_intermediates or return_inference):
         return estimates
 
     inference = wald_inference(estimates, influence_tmle_a(
         outcome, exposure, observed_confounders, missing_confounders, target_exposures, models,
-        T_1_updated, T_0_updated, estimates,
+        targeted_outcome_predictions, targeted_baseline_predictions, estimates,
     ), ci_level)
     if not return_intermediates:
         return dict(inference, target_exposures=target_exposures.copy())
@@ -459,12 +470,12 @@ def TMLEA(outcome, exposure, observed_confounders, missing_confounders, target_e
         'target_exposures': target_exposures.copy(),
         'models': models,
         'outcome_model': outcome_model,
-        'T_1_initial': T_1_initial,
-        'epsilon_1': epsilon_1,
-        'T_1_updated': T_1_updated,
+        'initial_outcome_predictions': initial_outcome_predictions,
+        'outcome_fluctuation': outcome_fluctuation,
+        'targeted_outcome_predictions': targeted_outcome_predictions,
         'baseline_models': baseline_models,
-        'T_0_initial': T_0_initial,
-        'epsilon_0': epsilon_0,
-        'T_0_updated': T_0_updated,
+        'initial_baseline_predictions': initial_baseline_predictions,
+        'baseline_fluctuation': baseline_fluctuation,
+        'targeted_baseline_predictions': targeted_baseline_predictions,
         'link_function_suite': link_function_suite.copy(),
     }

@@ -61,16 +61,18 @@ class BackwardStepTests(unittest.TestCase):
             with self.subTest(stage=stage):
                 selected = observed_through_stage[:, stage]
                 pseudo = expit(.2 + .25 * observed_confounders[:, 0] + .3 * missing_confounders[:, stage-1])
-                T_k = np.column_stack((pseudo, .15 + .6 * pseudo))
-                T_k[~selected] = np.nan
-                eta, initial = tmle_b.fit_T_k_minus_1(
-                    T_k, observed_confounders, missing_confounders, observed_through_stage, stage,
+                targeted_current_stage = np.column_stack((pseudo, .15 + .6 * pseudo))
+                targeted_current_stage[~selected] = np.nan
+                previous_stage_models, initial = tmle_b.fit_T_k_minus_1(
+                    targeted_current_stage, observed_confounders, missing_confounders,
+                    observed_through_stage, stage,
                     fit_regression,
                 )
                 # Only the first k observation models should be evaluated.
                 models = {'confounder_observed': confounder_observed_probability[:stage] + [ForbiddenProbability()] * (3-stage)}
-                nu, updated, diagnostics = tmle_b.target_T_k_minus_1(
-                    T_k, initial, eta, observed_confounders, missing_confounders,
+                previous_stage_fluctuation, updated, diagnostics = tmle_b.target_T_k_minus_1(
+                    targeted_current_stage, initial, previous_stage_models, observed_confounders,
+                    missing_confounders,
                     observed_through_stage, stage, models,
                     LOGISTIC_LINK_FUNCTION_SUITE, tolerance=1e-10,
                 )
@@ -85,13 +87,15 @@ class BackwardStepTests(unittest.TestCase):
                 self.assertTrue(np.isnan(updated[~observed_through_stage[:, stage-1]]).all())
                 for target_index in range(2):
                     fit = sm.GLM(
-                        T_k[selected, target_index], np.ones((selected.sum(), 1)),
+                        targeted_current_stage[selected, target_index],
+                        np.ones((selected.sum(), 1)),
                         family=sm.families.Binomial(),
                         offset=logit(initial[selected, target_index]),
                         freq_weights=weights,
                     ).fit()
-                    self.assertAlmostEqual(nu[target_index], fit.params[0], places=7)
-                    residual = np.sum(weights * (T_k[selected, target_index] - updated[selected, target_index]))
+                    self.assertAlmostEqual(previous_stage_fluctuation[target_index], fit.params[0],
+                                           places=7)
+                    residual = np.sum(weights * (targeted_current_stage[selected, target_index] - updated[selected, target_index]))
                     self.assertLess(abs(residual / weights.sum()), 1e-8)
                     self.assertTrue(diagnostics[target_index]['converged'])
 
@@ -118,16 +122,19 @@ class BackwardStepTests(unittest.TestCase):
             updated[3] = result[1].copy()
             return result
 
-        def capture_a(T_k, lo, lm, masks, stage, regression):
+        def capture_a(targeted_current_stage, observed_confounders, missing_confounders,
+                      observed_through_stage, stage, regression):
             events.append(('A', stage))
-            np.testing.assert_allclose(T_k, updated[stage], equal_nan=True)
-            result = fit_a(T_k, lo, lm, masks, stage, regression)
+            np.testing.assert_allclose(targeted_current_stage, updated[stage], equal_nan=True)
+            result = fit_a(targeted_current_stage, observed_confounders, missing_confounders,
+                           observed_through_stage, stage, regression)
             fitted[stage-1] = result[0]
             # Step A must retain only the previous k-1 confounders in its features.
             for model in result[0]:
                 if isinstance(model, MeanRegression):
                     self.assertEqual(model.X_.shape,
-                                     (masks[:, stage].sum(), 1 + lo.shape[1] + stage-1))
+                                     (observed_through_stage[:, stage].sum(),
+                                      1 + observed_confounders.shape[1] + stage-1))
             return result
 
         def capture_b(*args, **kwargs):
@@ -159,8 +166,10 @@ class BackwardStepTests(unittest.TestCase):
                                 [2, 0], return_intermediates=True)
         actual = TMLEB(outcome, exposure, observed_confounders, missing_confounders, [2, 0],
                        return_intermediates=True)
-        np.testing.assert_allclose(actual['nu_backward'][0], expected['epsilon_0'], atol=1e-9)
-        np.testing.assert_allclose(actual['T_0_updated'], expected['T_0_updated'], atol=1e-9)
+        np.testing.assert_allclose(actual['backward_fluctuations'][0],
+                                   expected['baseline_fluctuation'], atol=1e-9)
+        np.testing.assert_allclose(actual['targeted_baseline_predictions'],
+                                   expected['targeted_baseline_predictions'], atol=1e-9)
         np.testing.assert_allclose(actual['estimates'], expected['estimates'], atol=1e-9)
 
     def test_final_estimates_and_stage_outputs_preserve_target_order(self):
@@ -172,23 +181,23 @@ class BackwardStepTests(unittest.TestCase):
         reversed_estimates = TMLEB(outcome, exposure, observed_confounders, missing_confounders,
                                    targets[::-1])
         self.assertEqual(estimates.shape, (2,))
-        np.testing.assert_allclose(estimates, result['T_0_updated'].mean(axis=0))
+        np.testing.assert_allclose(estimates, result['targeted_baseline_predictions'].mean(axis=0))
         np.testing.assert_allclose(estimates, result['estimates'])
         np.testing.assert_allclose(reversed_estimates, estimates[::-1])
-        self.assertTrue(np.isfinite(result['T_0_updated']).all())
-        self.assertEqual(set(result['T_updated']), {0, 1, 2, 3})
-        self.assertEqual(set(result['T_initial']), {0, 1, 2, 3})
+        self.assertTrue(np.isfinite(result['targeted_baseline_predictions']).all())
+        self.assertEqual(set(result['targeted_stage_predictions']), {0, 1, 2, 3})
+        self.assertEqual(set(result['initial_stage_predictions']), {0, 1, 2, 3})
         self.assertEqual(set(result['backward_models']), {0, 1, 2})
-        self.assertEqual(set(result['nu_backward']), {0, 1, 2})
+        self.assertEqual(set(result['backward_fluctuations']), {0, 1, 2})
         self.assertEqual(set(result['targeting_diagnostics']['step_4']), {0, 1, 2})
         self.assertFalse(np.shares_memory(result['target_exposures'], targets))
         for r in range(3):
             initial_rows = ~np.isnan(missing_confounders[:, :r+1]).any(axis=1)
             updated_rows = ~np.isnan(missing_confounders[:, :r]).any(axis=1)
-            self.assertTrue(np.isfinite(result['T_initial'][r][initial_rows]).all())
-            self.assertTrue(np.isnan(result['T_initial'][r][~initial_rows]).all())
-            self.assertTrue(np.isfinite(result['T_updated'][r][updated_rows]).all())
-            self.assertTrue(np.isnan(result['T_updated'][r][~updated_rows]).all())
+            self.assertTrue(np.isfinite(result['initial_stage_predictions'][r][initial_rows]).all())
+            self.assertTrue(np.isnan(result['initial_stage_predictions'][r][~initial_rows]).all())
+            self.assertTrue(np.isfinite(result['targeted_stage_predictions'][r][updated_rows]).all())
+            self.assertTrue(np.isnan(result['targeted_stage_predictions'][r][~updated_rows]).all())
             self.assertEqual(len(result['link_function_suite']['estimate_backward_model']), 3)
             self.assertTrue(all(d['converged'] for d in result['targeting_diagnostics']['step_4'][r]))
 
@@ -197,10 +206,11 @@ class BackwardStepTests(unittest.TestCase):
         result = TMLEB(outcome, exposure, observed_confounders, missing_confounders, [2, 0],
                        return_intermediates=True)
         self.assertEqual(result['backward_models'], {})
-        self.assertEqual(result['nu_backward'], {})
+        self.assertEqual(result['backward_fluctuations'], {})
         self.assertEqual(result['targeting_diagnostics']['step_4'], {})
         self.assertEqual(result['models']['confounder_observed'], [])
-        np.testing.assert_allclose(result['estimates'], result['T_q_updated'].mean(axis=0))
+        np.testing.assert_allclose(result['estimates'],
+                                   result['targeted_outcome_predictions'].mean(axis=0))
 
     def test_shared_estimator_and_incorrect_backward_list_length(self):
         outcome, exposure, observed_confounders, missing_confounders = self.make_data(2)

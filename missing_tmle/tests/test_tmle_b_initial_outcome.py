@@ -41,15 +41,15 @@ class InitialOutcomeTests(unittest.TestCase):
                 with patch.dict(TMLEB.__globals__, {'predict_T_1_initial': capture_predictions}):
                     TMLEB(outcome, exposure, observed_confounders, missing_confounders, [2, 0])
                 self.assertEqual(len(predictions), 1)
-                T_q_initial = predictions[0]
+                initial_outcome_predictions = predictions[0]
                 observed_l = ~np.isnan(missing_confounders).any(axis=1)
-                self.assertEqual(T_q_initial.shape, (len(outcome), 2))
-                self.assertTrue(np.isnan(T_q_initial[~observed_l]).all())
-                self.assertTrue(np.isfinite(T_q_initial[observed_l]).all())
-                self.assertTrue(((T_q_initial[observed_l] > 0)
-                                 & (T_q_initial[observed_l] < 1)).all())
+                self.assertEqual(initial_outcome_predictions.shape, (len(outcome), 2))
+                self.assertTrue(np.isnan(initial_outcome_predictions[~observed_l]).all())
+                self.assertTrue(np.isfinite(initial_outcome_predictions[observed_l]).all())
+                self.assertTrue(((initial_outcome_predictions[observed_l] > 0)
+                                 & (initial_outcome_predictions[observed_l] < 1)).all())
                 self.assertTrue((observed_l & np.isnan(exposure)).any())
-                self.assertTrue(np.isfinite(T_q_initial[observed_l & np.isnan(exposure)]).all())
+                self.assertTrue(np.isfinite(initial_outcome_predictions[observed_l & np.isnan(exposure)]).all())
 
     def test_stage_override_fits_once_and_preserves_target_order(self):
         outcome, exposure, observed_confounders, missing_confounders = self.make_data(4)

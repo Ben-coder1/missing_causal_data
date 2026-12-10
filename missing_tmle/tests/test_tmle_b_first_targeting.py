@@ -62,16 +62,17 @@ class FirstTargetingTests(unittest.TestCase):
         outcome, exposure, confounders, observed_confounders, missing_confounders, complete_case, all_confounders_observed, targets, models, initial = args
         calls = []
 
-        def solver(k, offset, weights, inverse, tolerance=None):
+        def solver(weighted_outcome_sum, offset, weights, inverse, tolerance=None):
             calls.append(tolerance)
-            return estimate_epsilon_brent(k, offset, weights, inverse, tolerance=tolerance)
+            return estimate_epsilon_brent(weighted_outcome_sum, offset, weights, inverse,
+                                          tolerance=tolerance)
 
         suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, estimate_epsilon=solver)
-        epsilon, updated, diagnostics = tmle_b.target_T_q(
+        fluctuation, updated, diagnostics = tmle_b.target_T_q(
             *args, suite, tolerance=1e-10, residual_tolerance=1e-9,
         )
         self.assertEqual(calls, [1e-10, 1e-10])
-        self.assertEqual(epsilon.shape, (2,))
+        self.assertEqual(fluctuation.shape, (2,))
         self.assertTrue(np.isnan(updated[~all_confounders_observed]).all())
         self.assertTrue((all_confounders_observed & np.isnan(exposure)).any())
         for target_index, target_exposure in enumerate(targets):
@@ -89,12 +90,12 @@ class FirstTargetingTests(unittest.TestCase):
                 family=sm.families.Binomial(), offset=logit(initial[selected, target_index]),
                 freq_weights=weights,
             ).fit()
-            self.assertAlmostEqual(epsilon[target_index], fit.params[0], places=7)
+            self.assertAlmostEqual(fluctuation[target_index], fit.params[0], places=7)
             residual = np.sum(weights * (outcome[selected] - updated[selected, target_index])) / weights.sum()
             self.assertLess(abs(residual), 1e-9)
             np.testing.assert_allclose(
                 updated[all_confounders_observed, target_index],
-                expit(logit(initial[all_confounders_observed, target_index]) + epsilon[target_index]),
+                expit(logit(initial[all_confounders_observed, target_index]) + fluctuation[target_index]),
             )
             self.assertTrue(diagnostics[target_index]['converged'])
 
