@@ -10,7 +10,7 @@ from sklearn.dummy import DummyRegressor
 
 SRC = Path(__file__).resolve().parents[1] / 'src'
 sys.path.insert(0, str(SRC))
-from missing_tmle.outcome_helpers import predict_T_1_initial
+from missing_tmle.outcome_helpers import predict_initial_outcome
 
 from missing_tmle.tmle_b import TMLEB  # noqa: E402
 
@@ -27,18 +27,19 @@ class InitialOutcomeTests(unittest.TestCase):
         missing_confounders[::7, :] = np.nan
         return outcome, exposure, observed_confounders, missing_confounders
 
-    def test_default_regression_predicts_for_missing_exposures_at_any_q(self):
+    def test_default_regression_predicts_for_missing_exposures_at_any_n_missing_confounders(self):
         for n_missing_confounders in (1, 4):
             with self.subTest(n_missing_confounders=n_missing_confounders):
                 outcome, exposure, observed_confounders, missing_confounders = self.make_data(n_missing_confounders)
                 predictions = []
 
                 def capture_predictions(*args):
-                    result = predict_T_1_initial(*args)
+                    result = predict_initial_outcome(*args)
                     predictions.append(result)
                     return result
 
-                with patch.dict(TMLEB.__globals__, {'predict_T_1_initial': capture_predictions}):
+                with patch.dict(TMLEB.__globals__,
+                                {'predict_initial_outcome': capture_predictions}):
                     TMLEB(outcome, exposure, observed_confounders, missing_confounders, [2, 0])
                 self.assertEqual(len(predictions), 1)
                 initial_outcome_predictions = predictions[0]
@@ -69,7 +70,7 @@ class InitialOutcomeTests(unittest.TestCase):
             raise AssertionError('The stage-specific override must take precedence.')
 
         def capture_predictions(*args):
-            result = predict_T_1_initial(*args)
+            result = predict_initial_outcome(*args)
             predictions.append(result)
             return result
 
@@ -78,7 +79,7 @@ class InitialOutcomeTests(unittest.TestCase):
             'estimate_backward_model': DummyRegressor(),
             'link': lambda x: x, 'inverse_link': lambda x: x,
         }
-        with patch.dict(TMLEB.__globals__, {'predict_T_1_initial': capture_predictions}):
+        with patch.dict(TMLEB.__globals__, {'predict_initial_outcome': capture_predictions}):
             TMLEB(outcome, exposure, observed_confounders, missing_confounders, [2, 0],
                   link_function_suite=suite)
         self.assertEqual(len(fits), 1)
@@ -100,7 +101,7 @@ class InitialOutcomeTests(unittest.TestCase):
         self.assertIs(suite['estimate_outcome_model'], fit_outcome)
         self.assertIs(suite['regression'], unused_shared_regression)
 
-    def test_default_outcome_regression_requires_binary_y(self):
+    def test_default_outcome_regression_requires_binary_outcome(self):
         outcome, exposure, observed_confounders, missing_confounders = self.make_data(1)
         with self.assertRaisesRegex(ValueError, 'requires binary outcome'):
             TMLEB(outcome + .5, exposure, observed_confounders, missing_confounders, [0, 2])

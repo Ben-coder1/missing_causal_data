@@ -98,7 +98,7 @@ def influence_tmle_a(outcome, exposure, observed_confounders, missing_confounder
     confounders = np.column_stack((observed_confounders, missing_confounders))
     confounder_observed_probability = np.full(len(outcome), np.nan)
     confounder_observed_probability[all_confounders_observed] = predict_class_probability(models['confounder_observed'],
-                                                                observed_confounders[all_confounders_observed], True)
+                                                                                          observed_confounders[all_confounders_observed], True)
 
     D = targeted_baseline_predictions - estimates[None, :]
     for target_index, target_exposure in enumerate(target_exposures):

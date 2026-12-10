@@ -119,7 +119,7 @@ class BuilderTests(unittest.TestCase):
         with self.assertRaises(ScenarioError):
             small_scenario('B', missingness={'R_L': Bernoulli(.8), 'R_A': Bernoulli(.8)})
 
-    def test_outcome_dependent_missingness_draws_Y_first(self):
+    def test_outcome_dependent_missingness_draws_outcome_first(self):
         sc = small_scenario(missingness={'R': Bernoulli(lambda c: expit(1 - c.Y), uses='Y')},
                             check=False)
         self.assertTrue(sc.y_first)
@@ -147,13 +147,13 @@ class IdentificationTests(unittest.TestCase):
         with self.assertRaises(IdentificationError):
             small_scenario(outcome=outcome)
 
-    def test_joint_R_may_not_use_missing_variables(self):
+    def test_joint_missingness_may_not_use_missing_variables(self):
         for uses in ('L_M1', 'A', 'U1'):
             with self.subTest(uses=uses), self.assertRaises(IdentificationError):
                 small_scenario(missingness={'R': Bernoulli(.8, uses=uses)})
         small_scenario(missingness={'R': Bernoulli(.8, uses=('L_O', 'U5'))})
 
-    def test_joint_R_may_not_use_Y(self):
+    def test_joint_missingness_may_not_use_outcome(self):
         with self.assertRaises(IdentificationError):
             small_scenario(missingness={'R': Bernoulli(.8, uses=('L_O', 'Y'))})
 
@@ -180,7 +180,7 @@ class IdentificationTests(unittest.TestCase):
         self.assertAlmostEqual(sc.truth(1), .6)
         self.assertEqual(sc.truth_details(1)['method'], 'exact')
 
-    def test_I_A_R_L_must_be_MAR_given_L_O(self):
+    def test_I_A_confounder_missingness_must_be_MAR_given_observed_confounders(self):
         ok = {'R_L': Bernoulli(.8, uses=('L_O', 'U5')),
               'R_A': Bernoulli(.8, uses=('A', 'L_M1', 'R_L', 'U1'))}
         small_scenario('A', missingness=ok)
@@ -191,7 +191,7 @@ class IdentificationTests(unittest.TestCase):
         with self.assertRaises(IdentificationError):
             small_scenario('A', missingness=dict(ok, R_A=Bernoulli(.8, uses='Y')))
 
-    def test_I_B_R_Lk_may_use_earlier_L_M_only(self):
+    def test_I_B_stage_missingness_may_use_earlier_missing_confounders_only(self):
         ok = {'R_L1': Bernoulli(.8, uses='L_O'),
               'R_L2': Bernoulli(.8, uses=('L_O', 'L_M1', 'R_L1')),
               'R_A': Bernoulli(.8, uses=('A', 'L_M2'))}

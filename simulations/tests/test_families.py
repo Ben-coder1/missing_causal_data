@@ -76,7 +76,7 @@ class FamilyTests(unittest.TestCase):
         y1 = rng.random(p.shape) < p
         self.assertAlmostEqual(y1.mean(), sc.truth(1), delta=.002)
 
-    def test_positivity_dial_pushes_pi_A_to_the_edges(self):
+    def test_positivity_dial_pushes_exposure_probability_to_the_edges(self):
         extreme = []
         for gamma in POSITIVITY_GAMMAS:
             name = 'D2-I' if gamma == 1 else f'D2-I-pos{gamma}'

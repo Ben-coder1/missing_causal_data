@@ -14,7 +14,7 @@ from sklearn.dummy import DummyRegressor
 
 SRC = Path(__file__).resolve().parents[1] / 'src'
 sys.path.insert(0, str(SRC))
-from missing_tmle.link_function_suites import estimate_epsilon_bisection, estimate_logistic_epsilon
+from missing_tmle.link_function_suites import estimate_fluctuation_bisection, estimate_logistic_fluctuation
 from missing_tmle import link_function_suites
 
 from missing_tmle import tmle_a as tmle  # noqa: E402
@@ -38,7 +38,7 @@ class FirstTargetingTests(unittest.TestCase):
                    'confounder_observed': 'logistic'}
         result = tmle.TMLEA(outcome, exposure, observed_confounders, missing_confounders, [2, 0],
                             estimators=choices,
-                               link_function_suite=suite, return_intermediates=True)
+                            link_function_suite=suite, return_intermediates=True)
         self.assertTrue(np.isfinite(result['estimates']).all())
         self.assertFalse(hasattr(classifier, 'classes_'))
         self.assertFalse(hasattr(outcome_regression, 'constant_'))
@@ -77,7 +77,7 @@ class FirstTargetingTests(unittest.TestCase):
                 self.assertTrue(np.isfinite(result['estimates']).all())
                 if not missing_a:
                     p = tmle.predict_class_probability(result['models']['exposure_observed'],
-                                                         np.zeros((3, 2)), True)
+                                                       np.zeros((3, 2)), True)
                     np.testing.assert_array_equal(p, np.ones(3))
                 if not missing_l:
                     p = tmle.predict_class_probability(result['models']['confounder_observed'],
@@ -88,10 +88,10 @@ class FirstTargetingTests(unittest.TestCase):
                         self.assertTrue(diagnostic['converged'])
                         self.assertLessEqual(diagnostic['weighted_mean_error'], 1e-8)
                         self.assertEqual(diagnostic['residual_tolerance'], 1e-8)
-                        self.assertEqual(diagnostic['epsilon_tolerance'], 1e-8)
+                        self.assertEqual(diagnostic['fluctuation_tolerance'], 1e-8)
 
     def test_numerical_check_rejects_bad_solver_and_overflow(self):
-        check = link_function_suites.check_epsilon_solution
+        check = link_function_suites.check_fluctuation_solution
         with self.assertRaisesRegex(RuntimeError, 'weighted-mean error'):
             check(1., np.zeros(2), np.ones(2), 20., expit)
         with self.assertRaisesRegex(ValueError, 'overflowing'):
@@ -118,7 +118,7 @@ class FirstTargetingTests(unittest.TestCase):
         suite['regression'] = shared
         result = tmle.TMLEA(outcome, exposure, observed_confounders, missing_confounders, targets,
                             link_function_suite=suite,
-                               return_intermediates=True)
+                            return_intermediates=True)
         self.assertEqual(shared.call_count, 3)  # One pooled outcome_model, two baseline_models.
         np.testing.assert_array_equal(shared.call_args_list[0].args[1], outcome[complete_case])
         X = np.column_stack((np.ones(all_confounders_observed.sum()),
@@ -148,15 +148,15 @@ class FirstTargetingTests(unittest.TestCase):
         offset = np.array([-2, 1, .5, -1, 2, -.5])
         weights = np.array([1, 3, 2, 5, 1, 4.])
         weighted_outcome_sum = np.sum(weights * outcome)
-        fluctuation = estimate_logistic_epsilon(weighted_outcome_sum, offset, weights, expit)
+        fluctuation = estimate_logistic_fluctuation(weighted_outcome_sum, offset, weights, expit)
         reference = sm.GLM(outcome, np.ones((len(outcome), 1)),
                            offset=offset, freq_weights=weights,
                            family=sm.families.Binomial()).fit()
         self.assertAlmostEqual(fluctuation, reference.params[0], places=7)
         self.assertAlmostEqual(np.average(outcome - expit(offset + fluctuation),
-                                         weights=weights), 0, places=8)
-        scaled = estimate_logistic_epsilon(weighted_outcome_sum * 1000, offset, weights * 1000,
-                                           expit)
+                                          weights=weights), 0, places=8)
+        scaled = estimate_logistic_fluctuation(weighted_outcome_sum * 1000, offset, weights * 1000,
+                                               expit)
         self.assertAlmostEqual(fluctuation, scaled)
 
     def test_suite_solver_and_brent_fallback(self):
@@ -174,18 +174,18 @@ class FirstTargetingTests(unittest.TestCase):
             tmle.TMLEA(*args)
             self.assertEqual(brent.call_count, 4)  # Two targets, two targeting stages.
         suite = link_function_suites.LOGISTIC_LINK_FUNCTION_SUITE.copy()
-        del suite['estimate_epsilon']
+        del suite['estimate_fluctuation']
         with patch.object(link_function_suites, 'brentq',
                           wraps=link_function_suites.brentq) as brent:
             tmle.TMLEA(*args, link_function_suite=suite, tolerance=1e-10)
             self.assertEqual(brent.call_count, 4)
-        self.assertNotIn('estimate_epsilon', suite)  # Caller dictionary unchanged.
-        suite['estimate_epsilon'] = unittest.mock.Mock(
-            side_effect=estimate_logistic_epsilon)
+        self.assertNotIn('estimate_fluctuation', suite)  # Caller dictionary unchanged.
+        suite['estimate_fluctuation'] = unittest.mock.Mock(
+            side_effect=estimate_logistic_fluctuation)
         tmle.TMLEA(*args, link_function_suite=suite, tolerance=1e-9)
-        self.assertEqual(suite['estimate_epsilon'].call_count, 4)
-        self.assertEqual(suite['estimate_epsilon'].call_args.kwargs['tolerance'], 1e-9)
-        suite['estimate_epsilon'] = estimate_epsilon_bisection
+        self.assertEqual(suite['estimate_fluctuation'].call_count, 4)
+        self.assertEqual(suite['estimate_fluctuation'].call_args.kwargs['tolerance'], 1e-9)
+        suite['estimate_fluctuation'] = estimate_fluctuation_bisection
         with patch.object(link_function_suites, 'bisect',
                           wraps=link_function_suites.bisect) as bisection:
             tmle.TMLEA(*args, link_function_suite=suite)
@@ -193,27 +193,27 @@ class FirstTargetingTests(unittest.TestCase):
 
     def test_expanded_bracket_and_custom_tolerance(self):
         outcome = np.array([0., 1.])
-        fluctuation = estimate_epsilon_bisection(3., np.full(2, 20.),
-                                            np.array([1., 3.]), expit, 1e-11)
+        fluctuation = estimate_fluctuation_bisection(3., np.full(2, 20.),
+                                                     np.array([1., 3.]), expit, 1e-11)
         self.assertAlmostEqual(fluctuation, logit(.75) - 20, places=9)
         identity = lambda x: x
-        fluctuation = estimate_epsilon_bisection(70.,
-                                            np.array([1., 2.]),
-                                            np.array([1., 3.]), identity)
+        fluctuation = estimate_fluctuation_bisection(70.,
+                                                     np.array([1., 2.]),
+                                                     np.array([1., 3.]), identity)
         self.assertAlmostEqual(fluctuation, 15.75, places=7)
 
     def test_invalid_or_boundary_inputs(self):
         for value in (0., 1.):
             with self.assertRaisesRegex(ValueError, 'finite logistic'):
-                estimate_logistic_epsilon(3 * value, np.zeros(3),
-                                          np.ones(3), expit)
+                estimate_logistic_fluctuation(3 * value, np.zeros(3),
+                                              np.ones(3), expit)
         with self.assertRaises(ValueError):
-            estimate_epsilon_bisection(1., [0, 0], [1, 1], expit, 0)
+            estimate_fluctuation_bisection(1., [0, 0], [1, 1], expit, 0)
         with self.assertRaises(ValueError):
-            estimate_epsilon_bisection(1., [0, np.inf], [1, 1], expit)
+            estimate_fluctuation_bisection(1., [0, np.inf], [1, 1], expit)
         for weighted_outcome_sum in (-1., 3., np.nan, np.inf, [1.]):
             with self.assertRaises(ValueError):
-                estimate_logistic_epsilon(weighted_outcome_sum, [0, 0], [1, 1], expit)
+                estimate_logistic_fluctuation(weighted_outcome_sum, [0, 0], [1, 1], expit)
 
     def test_multiclass_targeting_equations_and_alignment(self):
         rng = np.random.default_rng(42)
@@ -250,7 +250,7 @@ class FirstTargetingTests(unittest.TestCase):
             np.testing.assert_allclose(
                 updated[all_confounders_observed, target_index],
                 expit(logit(result['initial_outcome_predictions'][all_confounders_observed, target_index])
-                                      + result['outcome_fluctuation'][target_index]))
+                      + result['outcome_fluctuation'][target_index]))
 
         # Step 5 uses fractional T_1 responses only on all_confounders_observed == 1, but
         # generates updated T_0 predictions for the entire original sample.
@@ -291,7 +291,7 @@ class FirstTargetingTests(unittest.TestCase):
         self.assertEqual(single.shape, (1,))
         np.testing.assert_allclose(single, estimates[:1])
 
-    def test_pi_RL_regresses_all_confounders_observed_on_L_O_for_everyone(self):
+    def test_confounder_observed_model_uses_observed_confounders_for_everyone(self):
         # With n_missing_confounders = 2 columns missing separately, all_confounders_observed must
         # mean "every
         # missing_confounders

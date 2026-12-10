@@ -77,7 +77,7 @@ class SpecTests(unittest.TestCase):
 
 
 class SpecLayoutTests(unittest.TestCase):
-    def test_scenario_II_misspecifies_pi_RA_like_the_authors(self):
+    def test_scenario_II_misspecifies_the_exposure_observed_model_like_the_authors(self):
         X = np.array([[1., 0., 1.], [0., 1., 1.]])  # [observed_confounders, L_M1, L_M2]
         for s, expected in (('I', 7), ('II', 2), ('III', 7)):
             d = SCENARIOS[s](np.random.default_rng(30), 200)
@@ -257,7 +257,7 @@ class RunnerTests(unittest.TestCase):
         from unittest import mock
         values = iter(estimates)
         with mock.patch.object(run_study, 'run_method',
-                               lambda *a: {'estimate': next(values)}):
+                               lambda *args: {'estimate': next(values)}):
             return run_study.run_task(('I', 0, 200, boot, ['correct'], list(methods),
                                        ['spec'], 'test', None))[0]
 

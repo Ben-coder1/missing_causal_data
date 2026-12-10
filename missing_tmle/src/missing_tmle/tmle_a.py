@@ -3,19 +3,20 @@
 import numpy as np
 from .model_dictionaries import AlwaysObserved
 from .probability_helpers import (
-    make_estimator, fit_pi_A, fit_pi_RA, fit_probability_model, predict_class_probability,
+    make_estimator, fit_exposure_model, fit_exposure_observed_model, fit_probability_model,
+    predict_class_probability,
     resolve_estimators,
 )
-from .outcome_helpers import fit_eta_1, predict_T_1_initial
+from .outcome_helpers import fit_outcome_model, predict_initial_outcome
 from .link_function_suites import (
-    LOGISTIC_LINK_FUNCTION_SUITE, estimate_epsilon_brent,
-    estimate_logistic_regression, resolve_regression, check_epsilon_solution,
+    LOGISTIC_LINK_FUNCTION_SUITE, estimate_fluctuation_brent,
+    estimate_logistic_regression, resolve_regression, check_fluctuation_solution,
     warn_inverse_link_boundaries,
 )
 from .influence_functions import influence_tmle_a, wald_inference
 
 
-def fit_pi_RL(all_confounders_observed, observed_confounders, estimator):
+def fit_confounder_observed_models(all_confounders_observed, observed_confounders, estimator):
     """Fit the confounder-observation model,
     P(all_confounders_observed = 1 | observed_confounders), on all subjects.
 
@@ -40,9 +41,9 @@ def fit_pi_RL(all_confounders_observed, observed_confounders, estimator):
                                  all_confounders_observed, 'confounder_observed_model')
 
 
-def fit_eta_0(targeted_outcome_predictions, observed_confounders, all_confounders_observed,
-              target_exposures,
-              link_function_suite):
+def fit_baseline_model(targeted_outcome_predictions, observed_confounders, all_confounders_observed,
+                       target_exposures,
+                       link_function_suite):
     """Step 4: regress the updated T_1 on [1, observed_confounders] among rows with
     all_confounders_observed = 1, once per target.
 
@@ -67,16 +68,16 @@ def fit_eta_0(targeted_outcome_predictions, observed_confounders, all_confounder
     baseline_models = []
     for target_index, target_exposure in enumerate(target_exposures):
         model = link_function_suite['estimate_backward_model'](X,
-                                                      targeted_outcome_predictions[all_confounders_observed, target_index])
+                                                               targeted_outcome_predictions[all_confounders_observed, target_index])
         baseline_models.append(model)
     return baseline_models
 
 
-def predict_T_0_initial(baseline_models, observed_confounders, all_confounders_observed):
+def predict_initial_baseline(baseline_models, observed_confounders, all_confounders_observed):
     """Step 4: predict from each baseline model on its fitting sample.
 
     Keyword arguments:
-    baseline_models -- list of n_targets fitted models from fit_eta_0.
+    baseline_models -- list of n_targets fitted models from fit_baseline_model.
     observed_confounders -- (n, n_observed_confounders) fully observed confounders.
     all_confounders_observed -- (n,) boolean mask of rows with every missing_confounders column
         observed.
@@ -94,9 +95,10 @@ def predict_T_0_initial(baseline_models, observed_confounders, all_confounders_o
     return initial_baseline_predictions
 
 
-def target_T_1(outcome, exposure, confounders, observed_confounders, complete_case,
-               all_confounders_observed, target_exposures, models, initial_outcome_predictions,
-               link_function_suite, tolerance=None, residual_tolerance=1e-8):
+def target_outcome_predictions(outcome, exposure, confounders, observed_confounders, complete_case,
+                               all_confounders_observed, target_exposures, models,
+                               initial_outcome_predictions,
+                               link_function_suite, tolerance=None, residual_tolerance=1e-8):
     """Step 3: solve one fluctuation per target and update T_1 where all_confounders_observed = 1.
 
     For target a_j the fluctuation is fitted on complete cases with exposure = a_j,
@@ -118,10 +120,10 @@ def target_T_1(outcome, exposure, confounders, observed_confounders, complete_ca
     target_exposures -- (n_targets,) target exposure values.
     models -- fitted probability models with keys exposure, exposure_observed and
         confounder_observed.
-    initial_outcome_predictions -- (n, n_targets) initial predictions from predict_T_1_initial,
+    initial_outcome_predictions -- (n, n_targets) initial predictions from predict_initial_outcome,
         filled on all_confounders_observed.
     link_function_suite -- resolved link function suite; uses g, inverse_link and
-        estimate_epsilon.
+        estimate_fluctuation.
     tolerance -- absolute tolerance on each epsilon, passed to the solver;
         None lets the built-in solvers use 1e-8 (default None).
     residual_tolerance -- bound on each weighted-mean equation error
@@ -132,7 +134,7 @@ def target_T_1(outcome, exposure, confounders, observed_confounders, complete_ca
         target_exposures.
     targeted_outcome_predictions -- (n, n_targets) targeted predictions, filled on
         all_confounders_observed and NaN elsewhere.
-    diagnostics -- list of n_targets dictionaries from check_epsilon_solution.
+    diagnostics -- list of n_targets dictionaries from check_fluctuation_solution.
     """
     outcome_fluctuation = np.empty(len(target_exposures))
     targeted_outcome_predictions = np.full_like(initial_outcome_predictions, np.nan)
@@ -158,11 +160,11 @@ def target_T_1(outcome, exposure, confounders, observed_confounders, complete_ca
         offset = link_function_suite['link'](initial_outcome_predictions[selected, target_index])
         weighted_outcome_sum = np.sum(weights * outcome[selected])
 
-        outcome_fluctuation[target_index] = link_function_suite['estimate_epsilon'](
+        outcome_fluctuation[target_index] = link_function_suite['estimate_fluctuation'](
             weighted_outcome_sum, offset, weights, link_function_suite['inverse_link'],
             tolerance=tolerance,
         )
-        diagnostics.append(check_epsilon_solution(
+        diagnostics.append(check_fluctuation_solution(
             weighted_outcome_sum, offset, weights, outcome_fluctuation[target_index],
             link_function_suite['inverse_link'],
             tolerance, residual_tolerance,
@@ -187,11 +189,12 @@ def target_T_1(outcome, exposure, confounders, observed_confounders, complete_ca
     return outcome_fluctuation, targeted_outcome_predictions, diagnostics
 
 
-def target_T_0(targeted_outcome_predictions, initial_baseline_predictions, baseline_models,
-               observed_confounders,
-               all_confounders_observed,
-               models,
-               link_function_suite, tolerance=None, residual_tolerance=1e-8):
+def target_baseline_predictions(targeted_outcome_predictions, initial_baseline_predictions,
+                                baseline_models,
+                                observed_confounders,
+                                all_confounders_observed,
+                                models,
+                                link_function_suite, tolerance=None, residual_tolerance=1e-8):
     """Step 5: solve one fluctuation per target on all_confounders_observed = 1, then update T_0 for
     all subjects.
 
@@ -212,7 +215,7 @@ def target_T_0(targeted_outcome_predictions, initial_baseline_predictions, basel
         observed.
     models -- fitted probability models; models['confounder_observed'] is used.
     link_function_suite -- resolved link function suite; uses g, inverse_link and
-        estimate_epsilon.
+        estimate_fluctuation.
     tolerance -- absolute tolerance on each epsilon, passed to the solver;
         None lets the built-in solvers use 1e-8 (default None).
     residual_tolerance -- bound on each weighted-mean equation error
@@ -221,7 +224,7 @@ def target_T_0(targeted_outcome_predictions, initial_baseline_predictions, basel
     Returns:
     baseline_fluctuation -- (n_targets,) fluctuation for each target column.
     targeted_baseline_predictions -- (n, n_targets) targeted final predictions for every subject.
-    diagnostics -- list of n_targets dictionaries from check_epsilon_solution.
+    diagnostics -- list of n_targets dictionaries from check_fluctuation_solution.
     """
     weights = 1 / predict_class_probability(models['confounder_observed'],
                                             observed_confounders[all_confounders_observed], True)
@@ -233,11 +236,11 @@ def target_T_0(targeted_outcome_predictions, initial_baseline_predictions, basel
     for target_index, model in enumerate(baseline_models):
         offset = link_function_suite['link'](initial_baseline_predictions[all_confounders_observed, target_index])
         weighted_outcome_sum = np.sum(weights * targeted_outcome_predictions[all_confounders_observed, target_index])
-        baseline_fluctuation[target_index] = link_function_suite['estimate_epsilon'](
+        baseline_fluctuation[target_index] = link_function_suite['estimate_fluctuation'](
             weighted_outcome_sum, offset, weights,
             link_function_suite['inverse_link'], tolerance=tolerance,
         )
-        diagnostics.append(check_epsilon_solution(
+        diagnostics.append(check_fluctuation_solution(
             weighted_outcome_sum, offset, weights, baseline_fluctuation[target_index],
             link_function_suite['inverse_link'],
             tolerance, residual_tolerance,
@@ -316,12 +319,12 @@ def TMLEA(outcome, exposure, observed_confounders, missing_confounders, target_e
         estimate_outcome_model, estimate_backward_model: optional stage-specific overrides
             (names, fitting functions or models) taking precedence over
             regression;
-        estimate_epsilon: optional solver (k, offset, weights, inverse_link,
+        estimate_fluctuation: optional solver (k, offset, weights, inverse_link,
             tolerance=None) returning the scalar epsilon that solves
             sum(weights * inverse_link(offset + epsilon)) = k; the targeting steps
             build k. Defaults to Brent's method, which needs a continuous,
             increasing inverse link; bisection is available as
-            estimate_epsilon_bisection.
+            estimate_fluctuation_bisection.
         None uses LOGISTIC_LINK_FUNCTION_SUITE (default None).
     tolerance -- absolute tolerance on each epsilon, passed to the solver;
         None lets the built-in solvers use 1e-8 (default None).
@@ -385,10 +388,10 @@ def TMLEA(outcome, exposure, observed_confounders, missing_confounders, target_e
     if not isinstance(link_function_suite, dict):
         raise TypeError('link_function_suite must be a dictionary.')
     link_function_suite = link_function_suite.copy()
-    link_function_suite.setdefault('estimate_epsilon', estimate_epsilon_brent)
+    link_function_suite.setdefault('estimate_fluctuation', estimate_fluctuation_brent)
     for name in ('estimate_outcome_model', 'estimate_backward_model'):
         link_function_suite[name] = resolve_regression(link_function_suite, name)
-    for name in ('link', 'inverse_link', 'estimate_epsilon'):
+    for name in ('link', 'inverse_link', 'estimate_fluctuation'):
         if not callable(link_function_suite.get(name)):
             raise ValueError(f'link_function_suite must provide callable {name!r}.')
     if (link_function_suite['estimate_outcome_model'] is
@@ -423,28 +426,32 @@ def TMLEA(outcome, exposure, observed_confounders, missing_confounders, target_e
 
 
     models = {
-        'exposure': fit_pi_A(exposure, confounders, complete_case, estimator_choices['exposure']),
-        'exposure_observed': fit_pi_RA(exposure_observed, confounders, all_confounders_observed,
-                           estimator_choices['exposure_observed']),
-        'confounder_observed': fit_pi_RL(all_confounders_observed, observed_confounders,
-                           estimator_choices['confounder_observed']),
+        'exposure': fit_exposure_model(exposure, confounders, complete_case,
+                                       estimator_choices['exposure']),
+        'exposure_observed': fit_exposure_observed_model(exposure_observed, confounders,
+                                                         all_confounders_observed,
+                                                         estimator_choices['exposure_observed']),
+        'confounder_observed': fit_confounder_observed_models(all_confounders_observed,
+                                                              observed_confounders,
+                                                              estimator_choices['confounder_observed']),
     }
-    outcome_model = fit_eta_1(outcome, exposure, confounders, complete_case, link_function_suite)
-    initial_outcome_predictions = predict_T_1_initial(outcome_model, confounders,
-                                                      all_confounders_observed,
-                                      target_exposures)
-    outcome_fluctuation, targeted_outcome_predictions, diagnostics_1 = target_T_1(
+    outcome_model = fit_outcome_model(outcome, exposure, confounders, complete_case,
+                                      link_function_suite)
+    initial_outcome_predictions = predict_initial_outcome(outcome_model, confounders,
+                                                          all_confounders_observed,
+                                                          target_exposures)
+    outcome_fluctuation, targeted_outcome_predictions, diagnostics_1 = target_outcome_predictions(
         outcome, exposure, confounders, observed_confounders, complete_case,
         all_confounders_observed, target_exposures, models, initial_outcome_predictions,
         link_function_suite, tolerance, residual_tolerance,
     )
-    baseline_models = fit_eta_0(targeted_outcome_predictions, observed_confounders,
-                                all_confounders_observed,
-                                target_exposures,
-                      link_function_suite)
-    initial_baseline_predictions = predict_T_0_initial(baseline_models, observed_confounders,
-                                      all_confounders_observed)
-    baseline_fluctuation, targeted_baseline_predictions, diagnostics_0 = target_T_0(
+    baseline_models = fit_baseline_model(targeted_outcome_predictions, observed_confounders,
+                                         all_confounders_observed,
+                                         target_exposures,
+                                         link_function_suite)
+    initial_baseline_predictions = predict_initial_baseline(baseline_models, observed_confounders,
+                                                            all_confounders_observed)
+    baseline_fluctuation, targeted_baseline_predictions, diagnostics_0 = target_baseline_predictions(
         targeted_outcome_predictions, initial_baseline_predictions, baseline_models,
         observed_confounders, all_confounders_observed,
         models,

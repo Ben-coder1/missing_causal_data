@@ -104,7 +104,7 @@ def summarize_frame(raw, truth=None):
     rows = []
     # one row per scenario x spec x model x sample size (a run may hold several n)
     for (scenario, spec, label, n), group in raw.groupby(['scenario', 'spec', 'label', 'n'],
-                                                        sort=False, dropna=False):
+                                                         sort=False, dropna=False):
         unavailable = group['error'].str.startswith('not available')
         # A row without a finite estimate is a failure even if no error was recorded.
         failed = ((group['error'] != '') | group['estimate'].isna()) & ~unavailable

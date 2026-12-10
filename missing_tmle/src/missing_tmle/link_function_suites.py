@@ -103,7 +103,7 @@ def warn_inverse_link_boundaries(predictions, inverse_link, context):
         )
 
 
-def _solve_epsilon(weighted_outcome_sum, offset, weights, inverse_link, tolerance, solver):
+def _solve_fluctuation(weighted_outcome_sum, offset, weights, inverse_link, tolerance, solver):
     """Numerically solve sum(weights * inverse_link(offset + epsilon)) = k for epsilon.
 
     Assumes a continuous, increasing inverse link. Both the weights and k are
@@ -174,11 +174,12 @@ def _solve_epsilon(weighted_outcome_sum, offset, weights, inverse_link, toleranc
     raise ValueError('Could not bracket a finite targeting solution.')
 
 
-def estimate_epsilon_bisection(weighted_outcome_sum, offset, weights, inverse_link, tolerance=None):
+def estimate_fluctuation_bisection(weighted_outcome_sum, offset, weights, inverse_link,
+                                   tolerance=None):
     """Solve for the fluctuation epsilon by bisection.
 
     An explicitly selectable alternative to the Brent default; pass it as the
-    suite's estimate_epsilon.
+    suite's estimate_fluctuation.
 
     Keyword arguments:
     weighted_outcome_sum -- finite scalar weighted-sum target, sum(weights * response) over the
@@ -193,13 +194,14 @@ def estimate_epsilon_bisection(weighted_outcome_sum, offset, weights, inverse_li
     fluctuation -- scalar fluctuation on the link scale solving
         sum(weights * inverse_link(offset + epsilon)) = k.
     """
-    return _solve_epsilon(weighted_outcome_sum, offset, weights, inverse_link, tolerance, bisect)
+    return _solve_fluctuation(weighted_outcome_sum, offset, weights, inverse_link, tolerance,
+                              bisect)
 
 
-def estimate_epsilon_brent(weighted_outcome_sum, offset, weights, inverse_link, tolerance=None):
+def estimate_fluctuation_brent(weighted_outcome_sum, offset, weights, inverse_link, tolerance=None):
     """Solve for the fluctuation epsilon by Brent's method (the default solver).
 
-    Used when a link function suite supplies no estimate_epsilon.
+    Used when a link function suite supplies no estimate_fluctuation.
 
     Keyword arguments:
     weighted_outcome_sum -- finite scalar weighted-sum target, sum(weights * response) over the
@@ -214,13 +216,15 @@ def estimate_epsilon_brent(weighted_outcome_sum, offset, weights, inverse_link, 
     fluctuation -- scalar fluctuation on the link scale solving
         sum(weights * inverse_link(offset + epsilon)) = k.
     """
-    return _solve_epsilon(weighted_outcome_sum, offset, weights, inverse_link, tolerance, brentq)
+    return _solve_fluctuation(weighted_outcome_sum, offset, weights, inverse_link, tolerance,
+                              brentq)
 
 
-def estimate_logistic_epsilon(weighted_outcome_sum, offset, weights, inverse_link, tolerance=None):
+def estimate_logistic_fluctuation(weighted_outcome_sum, offset, weights, inverse_link,
+                                  tolerance=None):
     """Solve for epsilon by Brent's method; the default logistic suite's solver.
 
-    It forwards the supplied inverse_link to estimate_epsilon_brent. With the
+    It forwards the supplied inverse_link to estimate_fluctuation_brent. With the
     logistic inverse link a finite root needs 0 < k < sum(weights).
     This is a numerical solver; it does not receive responses or fit a model.
 
@@ -237,11 +241,12 @@ def estimate_logistic_epsilon(weighted_outcome_sum, offset, weights, inverse_lin
     fluctuation -- scalar fluctuation on the link scale solving
         sum(weights * inverse_link(offset + epsilon)) = k.
     """
-    return estimate_epsilon_brent(weighted_outcome_sum, offset, weights, inverse_link, tolerance)
+    return estimate_fluctuation_brent(weighted_outcome_sum, offset, weights, inverse_link,
+                                      tolerance)
 
 
-def check_epsilon_solution(weighted_outcome_sum, offset, weights, fluctuation, inverse_link,
-                           tolerance=None, residual_tolerance=1e-8):
+def check_fluctuation_solution(weighted_outcome_sum, offset, weights, fluctuation, inverse_link,
+                               tolerance=None, residual_tolerance=1e-8):
     """Check a solved fluctuation against its equation, whichever solver produced it.
 
     Keyword arguments:
@@ -257,7 +262,7 @@ def check_epsilon_solution(weighted_outcome_sum, offset, weights, fluctuation, i
         solver's epsilon tolerance (default 1e-8).
 
     Returns:
-    diagnostic -- dictionary with epsilon_tolerance, residual_tolerance,
+    diagnostic -- dictionary with fluctuation_tolerance, residual_tolerance,
         weighted_mean_error (the achieved error) and converged (True). Raises
         ValueError unless residual_tolerance is finite and positive, epsilon is
         a finite scalar, the offsets are finite and the inverse link gives
@@ -285,7 +290,7 @@ def check_epsilon_solution(weighted_outcome_sum, offset, weights, fluctuation, i
             f'exceeds residual_tolerance={residual_tolerance:.3g}.'
         )
     return {
-        'epsilon_tolerance': 1e-8 if tolerance is None else tolerance,
+        'fluctuation_tolerance': 1e-8 if tolerance is None else tolerance,
         'residual_tolerance': residual_tolerance,
         'weighted_mean_error': error,
         'converged': True,
@@ -296,5 +301,5 @@ LOGISTIC_LINK_FUNCTION_SUITE = {
     'link': logit,
     'inverse_link': expit,
     'regression': 'logistic',
-    'estimate_epsilon': estimate_logistic_epsilon,
+    'estimate_fluctuation': estimate_logistic_fluctuation,
 }

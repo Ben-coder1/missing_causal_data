@@ -11,7 +11,7 @@ import statsmodels.api as sm
 
 SRC = Path(__file__).resolve().parents[1] / 'src'
 sys.path.insert(0, str(SRC))
-from missing_tmle.link_function_suites import LOGISTIC_LINK_FUNCTION_SUITE, estimate_epsilon_brent
+from missing_tmle.link_function_suites import LOGISTIC_LINK_FUNCTION_SUITE, estimate_fluctuation_brent
 
 from missing_tmle import tmle_a  # noqa: E402
 from missing_tmle import tmle_b  # noqa: E402
@@ -46,29 +46,30 @@ class FirstTargetingTests(unittest.TestCase):
         initial = expit(.2 + .1 * observed_confounders[:, :1] + .15 * targets[None, :])
         initial[~all_confounders_observed] = np.nan
         models = {
-            'exposure': tmle_b.fit_pi_A(exposure, confounders, complete_case,
-                                        'multinomial_logistic'),
-            'exposure_observed': tmle_b.fit_pi_RA(exposure_observed, confounders,
-                                                  all_confounders_observed,
-                                      'logistic'),
-            'confounder_observed': tmle_b.fit_pi_RL(observed_confounders, missing_confounders),
+            'exposure': tmle_b.fit_exposure_model(exposure, confounders, complete_case,
+                                                  'multinomial_logistic'),
+            'exposure_observed': tmle_b.fit_exposure_observed_model(exposure_observed, confounders,
+                                                                    all_confounders_observed,
+                                                                    'logistic'),
+            'confounder_observed': tmle_b.fit_confounder_observed_models(observed_confounders,
+                                                                         missing_confounders),
         }
         args = (outcome, exposure, confounders, observed_confounders, missing_confounders,
                 complete_case, all_confounders_observed, targets, models, initial)
         return args
 
-    def test_weighted_equation_matches_offset_glm_and_updates_all_observed_l(self):
+    def test_weighted_equation_matches_offset_glm_and_updates_all_confounders_observed(self):
         args = self.make_case(4)
         outcome, exposure, confounders, observed_confounders, missing_confounders, complete_case, all_confounders_observed, targets, models, initial = args
         calls = []
 
         def solver(weighted_outcome_sum, offset, weights, inverse, tolerance=None):
             calls.append(tolerance)
-            return estimate_epsilon_brent(weighted_outcome_sum, offset, weights, inverse,
-                                          tolerance=tolerance)
+            return estimate_fluctuation_brent(weighted_outcome_sum, offset, weights, inverse,
+                                              tolerance=tolerance)
 
-        suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, estimate_epsilon=solver)
-        fluctuation, updated, diagnostics = tmle_b.target_T_q(
+        suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, estimate_fluctuation=solver)
+        fluctuation, updated, diagnostics = tmle_b.target_outcome_predictions(
             *args, suite, tolerance=1e-10, residual_tolerance=1e-9,
         )
         self.assertEqual(calls, [1e-10, 1e-10])
@@ -102,13 +103,13 @@ class FirstTargetingTests(unittest.TestCase):
     def test_one_confounder_matches_tmle_a_first_targeting(self):
         args = self.make_case(1)
         outcome, exposure, confounders, observed_confounders, missing_confounders, complete_case, all_confounders_observed, targets, models, initial = args
-        expected = tmle_a.target_T_1(
+        expected = tmle_a.target_outcome_predictions(
             outcome, exposure, confounders, observed_confounders, complete_case,
             all_confounders_observed, targets,
             dict(models, confounder_observed=models['confounder_observed'][0]), initial,
             LOGISTIC_LINK_FUNCTION_SUITE,
         )
-        actual = tmle_b.target_T_q(*args, LOGISTIC_LINK_FUNCTION_SUITE)
+        actual = tmle_b.target_outcome_predictions(*args, LOGISTIC_LINK_FUNCTION_SUITE)
         np.testing.assert_allclose(actual[0], expected[0])
         np.testing.assert_allclose(actual[1], expected[1], equal_nan=True)
 
@@ -119,38 +120,38 @@ class FirstTargetingTests(unittest.TestCase):
             with self.subTest(probability=probability):
                 models['confounder_observed'] = [ConstantProbability(probability)]
                 with self.assertRaisesRegex(ValueError, 'probabilities in'):
-                    tmle_b.target_T_q(*args, LOGISTIC_LINK_FUNCTION_SUITE)
+                    tmle_b.target_outcome_predictions(*args, LOGISTIC_LINK_FUNCTION_SUITE)
         models['exposure_observed'] = ConstantProbability(1e-200)
         for probability, message in ((1e-200, 'underflowed'), (1e-110, 'overflowed')):
             with self.subTest(probability=probability):
                 models['confounder_observed'] = [ConstantProbability(probability)]
                 with self.assertRaisesRegex(ValueError, message):
-                    tmle_b.target_T_q(*args, LOGISTIC_LINK_FUNCTION_SUITE)
+                    tmle_b.target_outcome_predictions(*args, LOGISTIC_LINK_FUNCTION_SUITE)
 
         args = self.make_case(1)
-        bad_suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, estimate_epsilon=lambda *target_exposures,
+        bad_suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, estimate_fluctuation=lambda *args,
                          **kw: 100.)
         with self.assertRaisesRegex(RuntimeError, 'weighted-mean error'):
-            tmle_b.target_T_q(*args, bad_suite)
+            tmle_b.target_outcome_predictions(*args, bad_suite)
         # An invalid prediction outside the epsilon fitting sample is still rejected.
         observed_missing_a = args[6] & np.isnan(args[1])
         args[-1][np.flatnonzero(observed_missing_a)[0], 0] = 0
         with np.errstate(divide='ignore'):
             with self.assertRaisesRegex(ValueError, 'finite link values'):
-                tmle_b.target_T_q(*args, LOGISTIC_LINK_FUNCTION_SUITE)
+                tmle_b.target_outcome_predictions(*args, LOGISTIC_LINK_FUNCTION_SUITE)
 
     def test_main_function_runs_first_targeting(self):
         args = self.make_case(3)
         outcome, exposure, confounders, observed_confounders, missing_confounders, complete_case, all_confounders_observed, targets, models, initial = args
         results = []
-        target = tmle_b.target_T_q
+        target = tmle_b.target_outcome_predictions
 
         def capture_target(*target_exposures, **kw):
             result = target(*target_exposures, **kw)
             results.append(result)
             return result
 
-        with patch.dict(tmle_b.TMLEB.__globals__, {'target_T_q': capture_target}):
+        with patch.dict(tmle_b.TMLEB.__globals__, {'target_outcome_predictions': capture_target}):
             tmle_b.TMLEB(outcome, exposure, observed_confounders, missing_confounders, targets)
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0][0].shape, (len(targets),))

@@ -57,7 +57,7 @@ def main():
     neural_suite['regression'] = FractionalResponseNeuralNet()
     target_exposures = np.array([2, 0, 1])
     for label, suite in [('Neural pi / logistic outcomes', logistic_suite),
-                          ('Neural pi / neural outcomes', neural_suite)]:
+                         ('Neural pi / neural outcomes', neural_suite)]:
         estimates = TMLEA(outcome, exposure, observed_confounders, missing_confounders,
                           target_exposures, estimators=estimators,
                           link_function_suite=suite)

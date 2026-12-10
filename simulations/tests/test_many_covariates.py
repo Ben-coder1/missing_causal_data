@@ -13,7 +13,7 @@ sys.path.insert(0, str(HERE))
 
 from config import STUDIES  # noqa: E402
 from dgp import SCENARIOS  # noqa: E402
-from dgp.many_covariates import MANY_COVARIATE_SCENARIOS, SHAPES, TAILS, covariate_eta  # noqa: E402
+from dgp.many_covariates import MANY_COVARIATE_SCENARIOS, SHAPES, TAILS, covariate_linear_predictor  # noqa: E402
 from methods import METHODS  # noqa: E402
 from nuisance.working_models import choose_models  # noqa: E402
 
@@ -43,7 +43,7 @@ class ManyCovariateTests(unittest.TestCase):
             self.assertAlmostEqual(heavy[name].std(), normal[name].std(), delta=.02)
             self.assertGreater(kurtosis(heavy[name]), kurtosis(normal[name]) + 1)
 
-    def test_about_30_percent_of_A_missing(self):
+    def test_about_30_percent_of_exposure_missing(self):
         for name, sc in MANY_COVARIATE_SCENARIOS.items():
             with self.subTest(scenario=name):
                 self.assertAlmostEqual(sc.diagnostics(n=200_000, seed=1)['missing_A'], .30, delta=.01)
@@ -52,7 +52,8 @@ class ManyCovariateTests(unittest.TestCase):
         rng = np.random.default_rng(0)
         c = {name: rng.normal(size=1000) for name in ('L_M1', 'L_M2', 'L_M3', 'L_M4', 'L_M5')}
         c.update({name: rng.integers(0, 2, 1000) for name in ('L_O', 'L_M6', 'L_M7', 'L_M8', 'L_M9')})
-        lin, inter = covariate_eta(c, 'linear'), covariate_eta(c, 'interactions')
+        lin, inter = covariate_linear_predictor(c, 'linear'), covariate_linear_predictor(c,
+                                                                                         'interactions')
         products = (.6 * c['L_M1'] * c['L_M2'] - .8 * c['L_M3'] * c['L_M6'] + .8 * c['L_O'] * c['L_M7']
                     - .5 * c['L_M4'] * c['L_M5'] + .6 * c['L_M1'] * c['L_M4'] * c['L_M8'] - .3)
         np.testing.assert_allclose(inter - lin, products)

@@ -42,7 +42,7 @@ def fit_regression(template, X, y):
     return copy_model(template).fit(X, y)
 
 
-def prob(model, X, value):
+def class_probability(model, X, value):
     """P(class == value | X), selecting the predict_proba column by class label.
 
     Keyword arguments:
@@ -76,11 +76,11 @@ def masks(data):
     """
     exposure_observed = data.exposure_observed
     observed_through_stage = np.column_stack((np.ones(data.n, bool),
-                           np.logical_and.accumulate(data.each_confounder_observed, axis=1)))
+                                              np.logical_and.accumulate(data.each_confounder_observed, axis=1)))
     return exposure_observed, observed_through_stage, exposure_observed & observed_through_stage[:, -1]
 
 
-def outcome_X(exposure_values, observed_confounders, missing_confounders):
+def outcome_design(exposure_values, observed_confounders, missing_confounders):
     """Package layout for the outcome model: (m, 1 + 1 + p + q) array
     [1, exposure, observed_confounders, missing_confounders].
 
@@ -91,7 +91,7 @@ def outcome_X(exposure_values, observed_confounders, missing_confounders):
                             observed_confounders, missing_confounders))
 
 
-def backward_X(observed_confounders, earlier_missing_confounders):
+def backward_design(observed_confounders, earlier_missing_confounders):
     """Package layout for backward regressions:
     [1, observed_confounders, missing_confounders[:, :k-1]].
 

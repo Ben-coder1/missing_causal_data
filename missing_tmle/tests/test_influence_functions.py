@@ -264,8 +264,9 @@ class InfluenceFunctionTests(unittest.TestCase):
                      # Stage 1 regression sees [1, observed_confounders]; stage 2 sees
                      # [1, observed_confounders, L_M1].
                      estimate_backward_model=[Constant(.5),
-                                     LookUp({1: .75, 2: .75, 3: .5, 4: .5, 5: .75, 6: .5, 7: .25},
-                                            column=1)])
+                                              LookUp({1: .75, 2: .75, 3: .5, 4: .5, 5: .75, 6: .5,
+                                                      7: .25},
+                                                     column=1)])
         estimators = {'exposure': ConstantProbability(.5),
                       'exposure_observed': ConstantProbability(.5),
                       'confounder_observed': [ConstantProbability(.8), ConstantProbability(.5)]}

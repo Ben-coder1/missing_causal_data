@@ -25,7 +25,7 @@ from missing_tmle.tmle_b import TMLEB  # noqa: E402
 from missing_tmle.cv_tmle_a import CVTMLEA  # noqa: E402
 from missing_tmle import cv_tmle_b as CVTMLEB_MODULE  # noqa: E402
 CVTMLEB = CVTMLEB_MODULE.CVTMLEB
-from missing_tmle.tmle_b import fit_pi_RL as FIT_PI_RL_B  # noqa: E402
+from missing_tmle.tmle_b import fit_confounder_observed_models as FIT_CONFOUNDER_OBSERVED_MODELS_B  # noqa: E402
 
 warnings.filterwarnings('ignore', category=FutureWarning)
 
@@ -158,7 +158,7 @@ class CrossFittedTMLETests(unittest.TestCase):
                                        out['estimates'])
             self.assertTrue(np.isfinite(out['targeted_baseline_predictions']).all())
 
-    def test_a_and_b_agree_with_one_partially_observed_confounder(self):
+    def test_tmle_a_and_tmle_b_agree_with_one_partially_observed_confounder(self):
         outcome, exposure, observed_confounders, missing_confounders = simulate(1200, 3,
                                                                                 n_missing_confounders=1)
         target_exposures = np.array([1, 0])
@@ -239,10 +239,13 @@ class CrossFittedTMLETests(unittest.TestCase):
         outcome, exposure, observed_confounders, missing_confounders = simulate(1500, 9,
                                                                                 n_missing_confounders=3)
         observed_through_stage = np.column_stack((np.ones(len(outcome), dtype=bool),
-                             np.logical_and.accumulate(~np.isnan(missing_confounders), axis=1)))
-        new = CVTMLEB_MODULE.fit_pi_RL(observed_confounders, missing_confounders,
-                                       observed_through_stage, [0, 1, 2, 3], 'logistic')
-        old = FIT_PI_RL_B(observed_confounders, missing_confounders, 'logistic')
+                                                  np.logical_and.accumulate(~np.isnan(missing_confounders), axis=1)))
+        new = CVTMLEB_MODULE.fit_confounder_observed_models(observed_confounders,
+                                                            missing_confounders,
+                                                            observed_through_stage, [0, 1, 2, 3],
+                                                            'logistic')
+        old = FIT_CONFOUNDER_OBSERVED_MODELS_B(observed_confounders, missing_confounders,
+                                               'logistic')
         for stage, (left, right) in enumerate(zip(new, old)):
             X = np.column_stack((observed_confounders,
                                  np.nan_to_num(missing_confounders[:, :stage])))
@@ -271,7 +274,7 @@ class CrossFittedTMLETests(unittest.TestCase):
         np.testing.assert_allclose(out['targeted_stage_predictions'][2][c3],
                                    out['targeted_stage_predictions'][3][c3], atol=1e-6)
 
-    def test_full_lookback_is_close_to_a(self):
+    def test_full_lookback_is_close_to_tmle_a(self):
         outcome, exposure, observed_confounders, missing_confounders = simulate(4000, 11,
                                                                                 n_missing_confounders=3)
         folds = make_folds(len(outcome), 5, random_state=0)
@@ -316,7 +319,7 @@ class CrossFittedTMLETests(unittest.TestCase):
         outcome, exposure, observed_confounders, missing_confounders = simulate(1500, 15,
                                                                                 n_missing_confounders=4)
         observed_through_stage = np.column_stack((np.ones(len(outcome), dtype=bool),
-                             np.logical_and.accumulate(~np.isnan(missing_confounders), axis=1)))
+                                                  np.logical_and.accumulate(~np.isnan(missing_confounders), axis=1)))
         labels = make_folds(len(outcome), 3, random_state=0)
         log = []
 

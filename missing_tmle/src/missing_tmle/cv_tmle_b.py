@@ -4,13 +4,13 @@ import numpy as np
 from .probability_helpers import add_note, resolve_estimators
 from .link_function_suites import (
     LOGISTIC_LINK_FUNCTION_SUITE, estimate_logistic_regression, resolve_regression,
-    estimate_epsilon_brent,
+    estimate_fluctuation_brent,
 )
 from .influence_functions import influence_cross_fitted, wald_inference
 from .cross_fitting import make_folds, default_strata, cross_fit_missing_data_tmle
 # TMLE-A's confounder_observed model fit takes any indicator and predictors, so it is reused
 # unchanged for each stage.
-from .tmle_a import fit_pi_RL as fit_one_pi_RL
+from .tmle_a import fit_confounder_observed_models as fit_one_confounder_observed_model
 
 
 def columns_per_stage(lookback, n_missing_confounders):
@@ -51,8 +51,9 @@ def columns_per_stage(lookback, n_missing_confounders):
     return stage_column_counts
 
 
-def fit_pi_RL(observed_confounders, missing_confounders, observed_through_stage,
-              stage_column_counts, estimator):
+def fit_confounder_observed_models(observed_confounders, missing_confounders,
+                                   observed_through_stage,
+                                   stage_column_counts, estimator):
     """Fit the n_missing_confounders stage models
     P(C_k = 1 | C_(k-1) = 1, observed_confounders, first stage_column_counts[k-1] columns of
     missing_confounders).
@@ -86,7 +87,7 @@ def fit_pi_RL(observed_confounders, missing_confounders, observed_through_stage,
         if not rows.any():
             raise ValueError(f'No subjects have all confounders preceding stage {stage} observed.')
         try:
-            models.append(fit_one_pi_RL(
+            models.append(fit_one_confounder_observed_model(
                 observed_through_stage[rows, stage],
                 np.column_stack((observed_confounders[rows],
                                  missing_confounders[rows, :stage_column_counts[stage - 1]])),
@@ -213,7 +214,7 @@ def CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, target
     if not isinstance(link_function_suite, dict):
         raise TypeError('link_function_suite must be a dictionary.')
     link_function_suite = link_function_suite.copy()
-    link_function_suite.setdefault('estimate_epsilon', estimate_epsilon_brent)
+    link_function_suite.setdefault('estimate_fluctuation', estimate_fluctuation_brent)
     link_function_suite['estimate_outcome_model'] = resolve_regression(link_function_suite,
                                                                        'estimate_outcome_model')
     n_missing_confounders = missing_confounders.shape[1]
@@ -229,7 +230,7 @@ def CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, target
         for choice in backward_choices
     ]
     link_function_suite['estimate_backward_model'] = backward_regressions
-    for name in ('link', 'inverse_link', 'estimate_epsilon'):
+    for name in ('link', 'inverse_link', 'estimate_fluctuation'):
         if not callable(link_function_suite.get(name)):
             raise ValueError(f'link_function_suite must provide callable {name!r}.')
     if (link_function_suite['estimate_outcome_model'] is estimate_logistic_regression
@@ -251,9 +252,11 @@ def CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, target
     fit = cross_fit_missing_data_tmle(
         outcome, exposure, observed_confounders, missing_confounders, target_exposures,
         observed_through_stage, stage_column_counts, labels,
-        lambda train: fit_pi_RL(observed_confounders[train], missing_confounders[train],
-                                observed_through_stage[train], stage_column_counts,
-                                estimator_choices['confounder_observed']),
+        lambda train: fit_confounder_observed_models(observed_confounders[train],
+                                                     missing_confounders[train],
+                                                     observed_through_stage[train],
+                                                     stage_column_counts,
+                                                     estimator_choices['confounder_observed']),
         estimator_choices, link_function_suite, backward_regressions,
         tolerance, residual_tolerance,
     )

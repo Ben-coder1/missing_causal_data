@@ -53,9 +53,9 @@ class BackwardStepTests(unittest.TestCase):
     def test_backward_targeting_matches_fractional_offset_glm(self):
         outcome, exposure, observed_confounders, missing_confounders = self.make_data(3)
         observed_through_stage = np.column_stack((np.ones(len(outcome), dtype=bool),
-                               np.logical_and.accumulate(~np.isnan(missing_confounders), axis=1)))
-        confounder_observed_probability = tmle_b.fit_pi_RL(observed_confounders,
-                                                           missing_confounders)
+                                                  np.logical_and.accumulate(~np.isnan(missing_confounders), axis=1)))
+        confounder_observed_probability = tmle_b.fit_confounder_observed_models(observed_confounders,
+                                                                                missing_confounders)
         fit_regression = resolve_regression({'regression': 'logistic'}, 'estimate_backward_model')
         for stage in (2, 1):
             with self.subTest(stage=stage):
@@ -63,14 +63,14 @@ class BackwardStepTests(unittest.TestCase):
                 pseudo = expit(.2 + .25 * observed_confounders[:, 0] + .3 * missing_confounders[:, stage-1])
                 targeted_current_stage = np.column_stack((pseudo, .15 + .6 * pseudo))
                 targeted_current_stage[~selected] = np.nan
-                previous_stage_models, initial = tmle_b.fit_T_k_minus_1(
+                previous_stage_models, initial = tmle_b.fit_previous_stage(
                     targeted_current_stage, observed_confounders, missing_confounders,
                     observed_through_stage, stage,
                     fit_regression,
                 )
                 # Only the first k observation models should be evaluated.
                 models = {'confounder_observed': confounder_observed_probability[:stage] + [ForbiddenProbability()] * (3-stage)}
-                previous_stage_fluctuation, updated, diagnostics = tmle_b.target_T_k_minus_1(
+                previous_stage_fluctuation, updated, diagnostics = tmle_b.target_previous_stage(
                     targeted_current_stage, initial, previous_stage_models, observed_confounders,
                     missing_confounders,
                     observed_through_stage, stage, models,
@@ -113,9 +113,9 @@ class BackwardStepTests(unittest.TestCase):
         events = []
         updated = {}
         fitted = {}
-        initial_target = tmle_b.target_T_q
-        fit_a = tmle_b.fit_T_k_minus_1
-        target_b = tmle_b.target_T_k_minus_1
+        initial_target = tmle_b.target_outcome_predictions
+        fit_a = tmle_b.fit_previous_stage
+        target_b = tmle_b.target_previous_stage
 
         def capture_initial(*args, **kwargs):
             result = initial_target(*args, **kwargs)
@@ -146,8 +146,8 @@ class BackwardStepTests(unittest.TestCase):
             return result
 
         with patch.dict(TMLEB.__globals__, {
-            'target_T_q': capture_initial, 'fit_T_k_minus_1': capture_a,
-            'target_T_k_minus_1': capture_b,
+            'target_outcome_predictions': capture_initial, 'fit_previous_stage': capture_a,
+            'target_previous_stage': capture_b,
         }):
             TMLEB(outcome, exposure, observed_confounders, missing_confounders, [2, 0],
                   link_function_suite=suite)

@@ -47,7 +47,7 @@ class FitErrorNoteTests(unittest.TestCase):
                          r'While fitting exposure_model on \d+ rows and 4 feature columns')
         self.assertIn('class counts {0.0: ', notes(caught.exception))
 
-    def test_each_pi_model_is_named(self):
+    def test_each_probability_model_is_named(self):
         for key, name, method in [('exposure_observed', 'exposure_observed_model', TMLEA),
                                   ('confounder_observed', 'confounder_observed_model', TMLEA),
                                   ('confounder_observed', 'confounder_observed_model stage 1',

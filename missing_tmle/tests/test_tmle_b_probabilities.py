@@ -12,7 +12,7 @@ from missing_tmle.model_dictionaries import AlwaysObserved
 
 from missing_tmle import tmle_a  # noqa: E402
 from missing_tmle import tmle_b  # noqa: E402
-fit_pi_RL = tmle_b.fit_pi_RL
+fit_confounder_observed_models = tmle_b.fit_confounder_observed_models
 
 
 class RecordingClassifier:
@@ -38,7 +38,7 @@ class TMLEBProbabilityTests(unittest.TestCase):
         missing_confounders[::5, 1] = np.nan
         estimator = RecordingClassifier()
         choices = ['logistic', estimator]
-        models = fit_pi_RL(observed_confounders, missing_confounders, choices)
+        models = fit_confounder_observed_models(observed_confounders, missing_confounders, choices)
         self.assertEqual(len(models), 2)
         self.assertNotIsInstance(models[0], RecordingClassifier)
         self.assertIsInstance(models[1], RecordingClassifier)
@@ -50,14 +50,15 @@ class TMLEBProbabilityTests(unittest.TestCase):
         np.testing.assert_array_equal(models[1].y_,
                                       ~np.isnan(missing_confounders[observed_first, 1]))
 
-    def test_list_length_must_match_q_even_for_always_observed_stages(self):
+    def test_list_length_must_match_n_missing_confounders_even_for_always_observed_stages(self):
         observed_confounders = np.ones((4, 1))
         missing_confounders = np.ones((4, 2))
         for choices in ([], ['logistic'], ['logistic'] * 3):
             with self.subTest(length=len(choices)):
                 with self.assertRaisesRegex(ValueError,
                                             'one choice per missing_confounders column'):
-                    fit_pi_RL(observed_confounders, missing_confounders, choices)
+                    fit_confounder_observed_models(observed_confounders, missing_confounders,
+                                                   choices)
 
     def test_single_method_for_arbitrary_number_of_confounders(self):
         rng = np.random.default_rng(23)
@@ -66,7 +67,8 @@ class TMLEBProbabilityTests(unittest.TestCase):
             with self.subTest(n_missing_confounders=n_missing_confounders):
                 missing_confounders = rng.normal(size=(500, n_missing_confounders))
                 missing_confounders[rng.random(missing_confounders.shape) < .15] = np.nan
-                models = fit_pi_RL(observed_confounders, missing_confounders, 'logistic')
+                models = fit_confounder_observed_models(observed_confounders, missing_confounders,
+                                                        'logistic')
                 self.assertEqual(len(models), n_missing_confounders)
                 self.assertEqual(len({id(model) for model in models}), n_missing_confounders)
                 self.assertTrue(all(hasattr(model, 'classes_') for model in models))
@@ -74,11 +76,12 @@ class TMLEBProbabilityTests(unittest.TestCase):
     def test_partial_rows_and_independent_copies_of_supplied_model(self):
         observed_confounders = np.arange(6.)[:, None]
         missing_confounders = np.array([[1., 10., 100.], [np.nan, 20., 200.],
-                        [3., np.nan, 300.], [4., 40., np.nan],
-                        [np.nan, 50., 500.], [6., 60., 600.]])
+                                        [3., np.nan, 300.], [4., 40., np.nan],
+                                        [np.nan, 50., 500.], [6., 60., 600.]])
         original = missing_confounders.copy()
         estimator = RecordingClassifier()
-        models = fit_pi_RL(observed_confounders, missing_confounders, estimator)
+        models = fit_confounder_observed_models(observed_confounders, missing_confounders,
+                                                estimator)
         self.assertFalse(hasattr(estimator, 'classes_'))
         self.assertEqual(len({id(model) for model in models}), 3)
         np.testing.assert_array_equal(missing_confounders, original)
@@ -95,16 +98,18 @@ class TMLEBProbabilityTests(unittest.TestCase):
         observed_confounders = rng.normal(size=200)
         missing_confounders = rng.normal(size=200)
         missing_confounders[::4] = np.nan
-        model_a = tmle_a.fit_pi_RL(~np.isnan(missing_confounders), observed_confounders[:, None],
-                                   'logistic')
-        model_b, = fit_pi_RL(observed_confounders, missing_confounders)
+        model_a = tmle_a.fit_confounder_observed_models(~np.isnan(missing_confounders),
+                                                        observed_confounders[:, None],
+                                                        'logistic')
+        model_b, = fit_confounder_observed_models(observed_confounders, missing_confounders)
         np.testing.assert_allclose(model_b.predict_proba(observed_confounders[:, None]),
                                    model_a.predict_proba(observed_confounders[:, None]))
 
     def test_always_observed_is_conditional_on_preceding_confounders(self):
         observed_confounders = np.arange(4.)[:, None]
         missing_confounders = np.array([[1., 10.], [np.nan, np.nan], [3., 30.], [4., 40.]])
-        models = fit_pi_RL(observed_confounders, missing_confounders, RecordingClassifier())
+        models = fit_confounder_observed_models(observed_confounders, missing_confounders,
+                                                RecordingClassifier())
         self.assertIsInstance(models[1], AlwaysObserved)
         np.testing.assert_array_equal(models[1].predict_proba(np.zeros((3, 2)))[:, 1],
                                       np.ones(3))

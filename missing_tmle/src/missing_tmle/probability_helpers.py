@@ -82,7 +82,7 @@ def fit_probability_model(model, X, y, name):
     return model
 
 
-def fit_pi_A(exposure, confounders, complete_case, estimator):
+def fit_exposure_model(exposure, confounders, complete_case, estimator):
     """Fit the exposure model, P(exposure = a | confounders, complete_case = 1), on complete
     cases.
 
@@ -106,7 +106,8 @@ def fit_pi_A(exposure, confounders, complete_case, estimator):
                                  exposure[complete_case], 'exposure_model')
 
 
-def fit_pi_RA(exposure_observed, confounders, all_confounders_observed, estimator):
+def fit_exposure_observed_model(exposure_observed, confounders, all_confounders_observed,
+                                estimator):
     """Fit the exposure-observation model exposure_observed_probability,
     P(exposure_observed = 1 | confounders, all_confounders_observed = 1).
 

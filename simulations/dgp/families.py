@@ -87,7 +87,7 @@ UNMEASURED = [Var(name, 'U', Normal()) for name in ('U4', 'U5', 'U6')]
 
 
 # ------------------------------------------------------ linear predictors
-def exposure_eta(c, nonlinear):
+def exposure_linear_predictor(c, nonlinear):
     """The exposure's logit given L, without the IA/IB unmeasured terms.
 
     Keyword arguments:
@@ -103,7 +103,7 @@ def exposure_eta(c, nonlinear):
     return -.5 + .8 * c.L_M1 - c.L_M2 + c.L_O
 
 
-def outcome_eta(c, nonlinear):
+def outcome_linear_predictor(c, nonlinear):
     """The outcome's logit given A and L.
 
     Keyword arguments:
@@ -119,7 +119,7 @@ def outcome_eta(c, nonlinear):
     return -1 + c.A - .8 * c.L_M1 - c.L_M2 + c.L_O - c.L_M1 * c.L_O
 
 
-def _r_a_eta(c, nonlinear):
+def _exposure_observed_linear_predictor(c, nonlinear):
     """The L part of R_A's linear predictor (IA and IB): (n,) array.
 
     nonlinear adds -1.5 1{|L_M1| > 1}, so extreme L_M1 is missing A more often.
@@ -190,19 +190,19 @@ def make_family(family, structure, gamma=1., missing_share=.30, name=None, missi
         if structure != 'I' or missing_share not in MISSING_SHIFT:
             raise ValueError(f'missing_share must be one of {MISSING_SHARES}, in structure I.')
 
-    outcome = Bernoulli(lambda c: expit(outcome_eta(c, nonlinear_outcome)),
+    outcome = Bernoulli(lambda c: expit(outcome_linear_predictor(c, nonlinear_outcome)),
                         uses=('A',) + confounder_names)
 
     if structure == 'I':
         covariates = COVARIATES
-        exposure = Bernoulli(lambda c: expit(gamma * exposure_eta(c, nonlinear_pi)),
+        exposure = Bernoulli(lambda c: expit(gamma * exposure_linear_predictor(c, nonlinear_pi)),
                              uses=confounder_names)
         r0 = b['R'] + MISSING_SHIFT[missing_share]
         indicators = {'R': Bernoulli(lambda c: expit(r0 - 1.5 * c.L_O), uses='L_O')}
     else:
         covariates = COVARIATES + UNMEASURED
         exposure = Bernoulli(
-            lambda c: expit(gamma * exposure_eta(c, nonlinear_pi) + 3 * c.U4 + c.U6),
+            lambda c: expit(gamma * exposure_linear_predictor(c, nonlinear_pi) + 3 * c.U4 + c.U6),
             uses=confounder_names + ('U4', 'U6'))
         r_l = Bernoulli(lambda c: expit(b.get('R_L', b.get('R_L1')) + c.U5 - c.U6 + 1.5 * c.L_O),
                         uses=('U5', 'U6', 'L_O'))
@@ -210,7 +210,8 @@ def make_family(family, structure, gamma=1., missing_share=.30, name=None, missi
             indicators = {
                 'R_L': r_l,
                 'R_A': Bernoulli(lambda c: expit(b['R_A'] + 2 * c.U4 - c.U5 + c.A
-                                                 + _r_a_eta(c, nonlinear_r) + c.R_L),
+                                                 + _exposure_observed_linear_predictor(c,
+                                                                                       nonlinear_r) + c.R_L),
                                  uses=('U4', 'U5', 'A', 'R_L') + confounder_names),
             }
         else:
@@ -223,7 +224,8 @@ def make_family(family, structure, gamma=1., missing_share=.30, name=None, missi
                 'R_L1': r_l,
                 'R_L2': Bernoulli(r_l2, uses=('U5', 'U6', 'L_O', 'L_M2')),
                 'R_A': Bernoulli(lambda c: expit(b['R_A'] + 2 * c.U4 - c.U5 + c.A
-                                                 + _r_a_eta(c, nonlinear_r)
+                                                 + _exposure_observed_linear_predictor(c,
+                                                                                       nonlinear_r)
                                                  + c.R_L1 - c.R_L2),
                                  uses=('U4', 'U5', 'A', 'R_L1', 'R_L2') + confounder_names),
             }

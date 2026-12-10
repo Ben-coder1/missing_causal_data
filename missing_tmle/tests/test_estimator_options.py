@@ -105,7 +105,7 @@ class TestEstimatorOptions(unittest.TestCase):
                 np.testing.assert_array_equal(single['se'], listed['se'])
                 np.testing.assert_array_equal(single['target_exposures'], [1])
 
-    def test_probability_bound_clips_every_pi_model(self):
+    def test_probability_bound_clips_every_probability_model(self):
         # Each probability model in turn predicts 0, which stops the fit; with
         # probability_bound it becomes exactly the model that predicts the
         # bound. The data have exposure and missing_confounders missing, so every model is fitted.

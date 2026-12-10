@@ -9,7 +9,7 @@ Probability models are fitted exactly where the package fits them.
 
 import numpy as np
 
-from .common import fit_classifier, masks, prob
+from .common import fit_classifier, masks, class_probability
 
 
 def ipw(data, models, target_exposure=1, rng=None):
@@ -26,34 +26,36 @@ def ipw(data, models, target_exposure=1, rng=None):
     """
     ident = data.meta['identification']
     exposure_observed, observed_through_stage, complete_case = masks(data)
-    observed_confounders, missing_confounders, exposure, outcome = data.observed_confounders, data.missing_confounders, data.exposure, data.outcome
+    observed_confounders, missing_confounders = data.observed_confounders, data.missing_confounders
+    exposure, outcome = data.exposure, data.outcome
     confounders = np.column_stack((observed_confounders, missing_confounders))
     all_confounders_observed = observed_through_stage[:, -1]
     treated = complete_case & (exposure == target_exposure)
-    Lt = confounders[treated]
+    treated_confounders = confounders[treated]
 
     exposure_model = fit_classifier(models['exposure'], confounders[complete_case],
                                     exposure[complete_case])
     exposure_observed_model = fit_classifier(models['exposure_observed'],
                                              confounders[all_confounders_observed],
-                           exposure_observed[all_confounders_observed])
-    denominator = prob(exposure_model, Lt, target_exposure) * prob(exposure_observed_model, Lt,
-                                                                   True)
+                                             exposure_observed[all_confounders_observed])
+    denominator = (class_probability(exposure_model, treated_confounders, target_exposure)
+                   * class_probability(exposure_observed_model, treated_confounders, True))
 
     if ident in ('joint', 'A'):
         confounder_observed_model = fit_classifier(models['confounder_observed'],
                                                    observed_confounders, all_confounders_observed)
-        denominator *= prob(confounder_observed_model, observed_confounders[treated], True)
-        w = 1 / denominator
+        denominator *= class_probability(confounder_observed_model,
+                                         observed_confounders[treated], True)
+        weights = 1 / denominator
     elif ident == 'B':
         eligible = np.ones(data.n, bool)
         for stage in range(missing_confounders.shape[1]):
             X = np.column_stack((observed_confounders, missing_confounders[:, :stage]))
             model = fit_classifier(models['confounder_observed'], X[eligible],
                                    data.each_confounder_observed[eligible, stage])
-            denominator *= prob(model, X[treated], True)
+            denominator *= class_probability(model, X[treated], True)
             eligible &= data.each_confounder_observed[:, stage]
-        w = 1 / denominator
+        weights = 1 / denominator
     else:
         raise ValueError(f'Unknown identification {ident!r}.')
-    return {'estimate': float(np.sum(w * outcome[treated]) / np.sum(w))}
+    return {'estimate': float(np.sum(weights * outcome[treated]) / np.sum(weights))}

@@ -88,7 +88,7 @@ def risk_index(c):
     return c['L_M1'] + c['L_M2'] - c['L_M3'] + c['L_M4'] - c['L_M5'] + c['L_O']
 
 
-def covariate_eta(c, shape):
+def covariate_linear_predictor(c, shape):
     """f(c): the covariate part of both logits.
 
     Keyword arguments:
@@ -118,9 +118,9 @@ def covariate_eta(c, shape):
     return eta
 
 
-def outcome_eta(c, shape):
+def outcome_linear_predictor(c, shape):
     """(n,) outcome logit: -0.5 + A + f(c) - 0.5 A L_M1; c also maps 'A'."""
-    return -.5 + c['A'] + covariate_eta(c, shape) - .5 * c['A'] * c['L_M1']
+    return -.5 + c['A'] + covariate_linear_predictor(c, shape) - .5 * c['A'] * c['L_M1']
 
 
 # Calibrated R intercepts (calibrate()): about 30% of A missing. R depends on
@@ -146,8 +146,10 @@ def make_many_covariates(shape, tails='normal'):
         raise ValueError(f'Unknown shape {shape!r}; choose from {SHAPES}.')
     if tails not in TAILS:
         raise ValueError(f'Unknown tails {tails!r}; choose from {TAILS}.')
-    exposure = Bernoulli(lambda c: expit(-.2 + covariate_eta(c, shape)), uses=confounder_names)
-    outcome = Bernoulli(lambda c: expit(outcome_eta(c, shape)), uses=('A',) + confounder_names)
+    exposure = Bernoulli(lambda c: expit(-.2 + covariate_linear_predictor(c, shape)),
+                         uses=confounder_names)
+    outcome = Bernoulli(lambda c: expit(outcome_linear_predictor(c, shape)),
+                        uses=('A',) + confounder_names)
     missingness = {'R': Bernoulli(lambda c: expit(R_INTERCEPT - 1.5 * c.L_O), uses='L_O')}
     name = f'K10-{shape}' if tails == 'normal' else f'K10t-{shape}'
     return Scenario(name, _covariates(tails), exposure, outcome, 'joint', missingness,

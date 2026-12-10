@@ -3,7 +3,7 @@
 import numpy as np
 
 
-def fit_eta_1(outcome, exposure, confounders, complete_case, link_function_suite):
+def fit_outcome_model(outcome, exposure, confounders, complete_case, link_function_suite):
     """Fit the initial outcome model on complete cases, with predictors
     [1, exposure, confounders].
 
@@ -27,7 +27,7 @@ def fit_eta_1(outcome, exposure, confounders, complete_case, link_function_suite
     return link_function_suite['estimate_outcome_model'](X, outcome[complete_case])
 
 
-def predict_T_1_initial(outcome_model, confounders, all_confounders_observed, target_exposures):
+def predict_initial_outcome(outcome_model, confounders, all_confounders_observed, target_exposures):
     """Predict E(outcome | exposure = a_j, confounders, complete_case = 1) for each target wherever
     all confounders are observed.
 
@@ -36,7 +36,7 @@ def predict_T_1_initial(outcome_model, confounders, all_confounders_observed, ta
     TMLE-A and TMLE-B both use these as their initial outcome predictions.
 
     Keyword arguments:
-    outcome_model -- fitted outcome model from fit_eta_1.
+    outcome_model -- fitted outcome model from fit_outcome_model.
     confounders -- (n, n_observed_confounders+n_missing_confounders) all confounders
         [observed_confounders, missing_confounders], np.nan where missing.
     all_confounders_observed -- (n,) boolean mask of the rows to predict on, normally the rows with
