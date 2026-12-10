@@ -257,8 +257,7 @@ class InfluenceFunctionTests(unittest.TestCase):
         # C_1 = ids 1-7, C_2 = ids 1-6; complete cases = ids 1-5; targeting rows = ids 1-4.
         suite = dict(LOGISTIC_LINK_FUNCTION_SUITE,
                      # outcome_model sees X = [1, exposure, observed_confounders, L_M1, L_M2]; the
-                     # id is
-                     # column 2.
+                     # id is column 2.
                      estimate_outcome_model=LookUp({1: .5, 2: .5, 3: .5, 4: .5, 5: .25, 6: .1},
                                                    column=2),
                      # Stage 1 regression sees [1, observed_confounders]; stage 2 sees

@@ -293,11 +293,9 @@ class FirstTargetingTests(unittest.TestCase):
 
     def test_confounder_observed_model_uses_observed_confounders_for_everyone(self):
         # With n_missing_confounders = 2 columns missing separately, all_confounders_observed must
-        # mean "every
-        # missing_confounders
-        # column observed": a row missing only L_M2 counts as all_confounders_observed = 0. The
-        # model is fitted on all n rows, including rows with exposure missing, with
-        # observed_confounders as the only features.
+        # mean "every missing_confounders column observed": a row missing only L_M2 counts as
+        # all_confounders_observed = 0. The model is fitted on all n rows, including rows with
+        # exposure missing, with observed_confounders as the only features.
         rng = np.random.default_rng(17)
         n = 800
         observed_confounders = rng.normal(size=(n, 2))

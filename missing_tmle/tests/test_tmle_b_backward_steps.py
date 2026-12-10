@@ -191,15 +191,15 @@ class BackwardStepTests(unittest.TestCase):
         self.assertEqual(set(result['backward_fluctuations']), {0, 1, 2})
         self.assertEqual(set(result['targeting_diagnostics']['step_4']), {0, 1, 2})
         self.assertFalse(np.shares_memory(result['target_exposures'], targets))
-        for r in range(3):
-            initial_rows = ~np.isnan(missing_confounders[:, :r+1]).any(axis=1)
-            updated_rows = ~np.isnan(missing_confounders[:, :r]).any(axis=1)
-            self.assertTrue(np.isfinite(result['initial_stage_predictions'][r][initial_rows]).all())
-            self.assertTrue(np.isnan(result['initial_stage_predictions'][r][~initial_rows]).all())
-            self.assertTrue(np.isfinite(result['targeted_stage_predictions'][r][updated_rows]).all())
-            self.assertTrue(np.isnan(result['targeted_stage_predictions'][r][~updated_rows]).all())
+        for stage in range(3):
+            initial_rows = ~np.isnan(missing_confounders[:, :stage+1]).any(axis=1)
+            updated_rows = ~np.isnan(missing_confounders[:, :stage]).any(axis=1)
+            self.assertTrue(np.isfinite(result['initial_stage_predictions'][stage][initial_rows]).all())
+            self.assertTrue(np.isnan(result['initial_stage_predictions'][stage][~initial_rows]).all())
+            self.assertTrue(np.isfinite(result['targeted_stage_predictions'][stage][updated_rows]).all())
+            self.assertTrue(np.isnan(result['targeted_stage_predictions'][stage][~updated_rows]).all())
             self.assertEqual(len(result['link_function_suite']['estimate_backward_model']), 3)
-            self.assertTrue(all(d['converged'] for d in result['targeting_diagnostics']['step_4'][r]))
+            self.assertTrue(all(d['converged'] for d in result['targeting_diagnostics']['step_4'][stage]))
 
     def test_no_partially_observed_confounders_skips_backward_stages(self):
         outcome, exposure, observed_confounders, missing_confounders = self.make_data(0)

@@ -85,13 +85,15 @@ def arrays(frame, scenario):
     (Y, A, observed_confounders, missing_confounders): (n,), (n,), (n, 1) and (n, 2) float arrays,
     missing_confounders columns [LM1, LM2].
     """
-    LM1 = frame['LM1'].to_numpy(float)
-    LM2 = frame['LM2'].to_numpy(float)
+    missing_confounder_1 = frame['LM1'].to_numpy(float)
+    missing_confounder_2 = frame['LM2'].to_numpy(float)
     if scenario == 'III':
         # Their MNAR3 scripts: tmpdata$LM2 = ifelse(is.na(tmpdata$LM1), NA, tmpdata$LM2)
-        LM2 = np.where(np.isnan(LM1), np.nan, LM2)
+        missing_confounder_2 = np.where(np.isnan(missing_confounder_1), np.nan,
+                                        missing_confounder_2)
     return (frame['Y'].to_numpy(float), frame['A'].to_numpy(float),
-            frame[['LO']].to_numpy(float), np.column_stack((LM1, LM2)))
+            frame[['LO']].to_numpy(float),
+            np.column_stack((missing_confounder_1, missing_confounder_2)))
 
 
 def estimate(args):

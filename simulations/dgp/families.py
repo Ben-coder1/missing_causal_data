@@ -79,15 +79,19 @@ COVARIATES = [
     Var('U1', 'U', Normal()),
     Var('U2', 'U', Normal()),
     Var('U3', 'U', Bernoulli(.5)),
-    Var('L_O', 'L_O', Bernoulli(lambda c: expit(c.U1 - c.U3), uses=('U1', 'U3'))),
-    Var('L_M2', 'L_M', Bernoulli(lambda c: expit(1 + 1.5 * c.U1 - c.U2), uses=('U1', 'U2'))),
-    Var('L_M1', 'L_M', Normal(lambda c: .7 * c.U1 - .5 * c.U2, .5, uses=('U1', 'U2'))),
+    Var('L_O', 'L_O',
+        Bernoulli(lambda covariates: expit(covariates.U1 - covariates.U3), uses=('U1', 'U3'))),
+    Var('L_M2', 'L_M',
+        Bernoulli(lambda covariates: expit(1 + 1.5 * covariates.U1 - covariates.U2),
+                  uses=('U1', 'U2'))),
+    Var('L_M1', 'L_M',
+        Normal(lambda covariates: .7 * covariates.U1 - .5 * covariates.U2, .5, uses=('U1', 'U2'))),
 ]
 UNMEASURED = [Var(name, 'U', Normal()) for name in ('U4', 'U5', 'U6')]
 
 
 # ------------------------------------------------------ linear predictors
-def exposure_linear_predictor(c, nonlinear):
+def exposure_linear_predictor(covariates, nonlinear):
     """The exposure's logit given L, without the IA/IB unmeasured terms.
 
     Keyword arguments:
@@ -98,12 +102,12 @@ def exposure_linear_predictor(c, nonlinear):
     (n,) linear predictor on the logit scale.
     """
     if nonlinear:
-        return (-.5 + 1.2 * np.sin(1.5 * c.L_M1) - c.L_M2 + c.L_O
-                + .7 * c.L_M1 * c.L_M2)
-    return -.5 + .8 * c.L_M1 - c.L_M2 + c.L_O
+        return (-.5 + 1.2 * np.sin(1.5 * covariates.L_M1) - covariates.L_M2 + covariates.L_O
+                + .7 * covariates.L_M1 * covariates.L_M2)
+    return -.5 + .8 * covariates.L_M1 - covariates.L_M2 + covariates.L_O
 
 
-def outcome_linear_predictor(c, nonlinear):
+def outcome_linear_predictor(covariates, nonlinear):
     """The outcome's logit given A and L.
 
     Keyword arguments:
@@ -114,20 +118,20 @@ def outcome_linear_predictor(c, nonlinear):
     (n,) linear predictor on the logit scale.
     """
     if nonlinear:
-        return (-1 + c.A - .8 * c.L_M1 + .6 * c.L_M1 ** 2 - c.L_M2 + c.L_O
-                - 1.5 * (c.L_M1 > 0) * c.L_M2 + .5 * c.A * c.L_M1)
-    return -1 + c.A - .8 * c.L_M1 - c.L_M2 + c.L_O - c.L_M1 * c.L_O
+        return (-1 + covariates.A - .8 * covariates.L_M1 + .6 * covariates.L_M1 ** 2 - covariates.L_M2 + covariates.L_O
+                - 1.5 * (covariates.L_M1 > 0) * covariates.L_M2 + .5 * covariates.A * covariates.L_M1)
+    return -1 + covariates.A - .8 * covariates.L_M1 - covariates.L_M2 + covariates.L_O - covariates.L_M1 * covariates.L_O
 
 
-def _exposure_observed_linear_predictor(c, nonlinear):
+def _exposure_observed_linear_predictor(covariates, nonlinear):
     """The L part of R_A's linear predictor (IA and IB): (n,) array.
 
     nonlinear adds -1.5 1{|L_M1| > 1}, so extreme L_M1 is missing A more often.
     """
-    eta = c.L_O + .5 * c.L_M1 - c.L_M2
+    linear_predictor = covariates.L_O + .5 * covariates.L_M1 - covariates.L_M2
     if nonlinear:
-        eta = eta - 1.5 * (np.abs(c.L_M1) > 1)
-    return eta
+        linear_predictor = linear_predictor - 1.5 * (np.abs(covariates.L_M1) > 1)
+    return linear_predictor
 
 
 # Calibrated intercepts (see calibrate() and tests/test_families.py).
@@ -190,43 +194,48 @@ def make_family(family, structure, gamma=1., missing_share=.30, name=None, missi
         if structure != 'I' or missing_share not in MISSING_SHIFT:
             raise ValueError(f'missing_share must be one of {MISSING_SHARES}, in structure I.')
 
-    outcome = Bernoulli(lambda c: expit(outcome_linear_predictor(c, nonlinear_outcome)),
+    outcome = Bernoulli(lambda covariates: expit(outcome_linear_predictor(covariates,
+                                                                          nonlinear_outcome)),
                         uses=('A',) + confounder_names)
 
     if structure == 'I':
         covariates = COVARIATES
-        exposure = Bernoulli(lambda c: expit(gamma * exposure_linear_predictor(c, nonlinear_pi)),
+        exposure = Bernoulli(lambda covariates: expit(gamma * exposure_linear_predictor(covariates,
+                                                                                        nonlinear_pi)),
                              uses=confounder_names)
         r0 = b['R'] + MISSING_SHIFT[missing_share]
-        indicators = {'R': Bernoulli(lambda c: expit(r0 - 1.5 * c.L_O), uses='L_O')}
+        indicators = {'R': Bernoulli(lambda covariates: expit(r0 - 1.5 * covariates.L_O),
+                                     uses='L_O')}
     else:
         covariates = COVARIATES + UNMEASURED
         exposure = Bernoulli(
-            lambda c: expit(gamma * exposure_linear_predictor(c, nonlinear_pi) + 3 * c.U4 + c.U6),
+            lambda covariates: expit(gamma * exposure_linear_predictor(covariates,
+                                                                       nonlinear_pi) + 3 * covariates.U4 + covariates.U6),
             uses=confounder_names + ('U4', 'U6'))
-        r_l = Bernoulli(lambda c: expit(b.get('R_L', b.get('R_L1')) + c.U5 - c.U6 + 1.5 * c.L_O),
+        r_l = Bernoulli(lambda covariates: expit(b.get('R_L',
+                                                       b.get('R_L1')) + covariates.U5 - covariates.U6 + 1.5 * covariates.L_O),
                         uses=('U5', 'U6', 'L_O'))
         if structure == 'IA':
             indicators = {
                 'R_L': r_l,
-                'R_A': Bernoulli(lambda c: expit(b['R_A'] + 2 * c.U4 - c.U5 + c.A
-                                                 + _exposure_observed_linear_predictor(c,
-                                                                                       nonlinear_r) + c.R_L),
+                'R_A': Bernoulli(lambda covariates: expit(b['R_A'] + 2 * covariates.U4 - covariates.U5 + covariates.A
+                                                          + _exposure_observed_linear_predictor(covariates,
+                                                                                                nonlinear_r) + covariates.R_L),
                                  uses=('U4', 'U5', 'A', 'R_L') + confounder_names),
             }
         else:
-            def r_l2(c):
-                eta = b['R_L2'] + c.U5 - c.U6 + 1.5 * c.L_O - c.L_M2
+            def r_l2(covariates):
+                linear_predictor = b['R_L2'] + covariates.U5 - covariates.U6 + 1.5 * covariates.L_O - covariates.L_M2
                 if nonlinear_r:
-                    eta = eta + 1.5 * c.L_O * c.L_M2
-                return expit(eta)
+                    linear_predictor = linear_predictor + 1.5 * covariates.L_O * covariates.L_M2
+                return expit(linear_predictor)
             indicators = {
                 'R_L1': r_l,
                 'R_L2': Bernoulli(r_l2, uses=('U5', 'U6', 'L_O', 'L_M2')),
-                'R_A': Bernoulli(lambda c: expit(b['R_A'] + 2 * c.U4 - c.U5 + c.A
-                                                 + _exposure_observed_linear_predictor(c,
-                                                                                       nonlinear_r)
-                                                 + c.R_L1 - c.R_L2),
+                'R_A': Bernoulli(lambda covariates: expit(b['R_A'] + 2 * covariates.U4 - covariates.U5 + covariates.A
+                                                          + _exposure_observed_linear_predictor(covariates,
+                                                                                                nonlinear_r)
+                                                          + covariates.R_L1 - covariates.R_L2),
                                  uses=('U4', 'U5', 'A', 'R_L1', 'R_L2') + confounder_names),
             }
 
@@ -245,18 +254,19 @@ def _registry():
     scenarios = {}
     for family in FAMILIES:
         for structure in STRUCTURES:
-            sc = make_family(family, structure)
-            scenarios[sc.name] = sc
+            scenario = make_family(family, structure)
+            scenarios[scenario.name] = scenario
     for gamma in POSITIVITY_GAMMAS[1:]:
-        sc = make_family('D2', 'I', gamma=gamma, name=f'D2-I-pos{gamma}')
-        scenarios[sc.name] = sc
+        scenario = make_family('D2', 'I', gamma=gamma, name=f'D2-I-pos{gamma}')
+        scenarios[scenario.name] = scenario
     for share in (.15, .50):
-        sc = make_family('D2', 'I', missing_share=share, name=f'D2-I-miss{round(100 * share)}')
-        scenarios[sc.name] = sc
+        scenario = make_family('D2', 'I', missing_share=share,
+                               name=f'D2-I-miss{round(100 * share)}')
+        scenarios[scenario.name] = scenario
     for family, shape in (('D1', 'nonlinear'), ('D2', 'linear')):
         for structure in ('IA', 'IB'):
-            sc = make_family(family, structure, missingness=shape)
-            scenarios[sc.name] = sc
+            scenario = make_family(family, structure, missingness=shape)
+            scenarios[scenario.name] = scenario
     return scenarios
 
 

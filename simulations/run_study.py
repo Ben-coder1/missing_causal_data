@@ -77,7 +77,7 @@ def code_hash():
 CODE_HASH = code_hash()
 
 
-from config import (BASE_SEED, CV_FOLDS, DEFAULT_N, DEFAULT_SCALE, ESTIMAND_A,  # noqa: E402
+from config import (BASE_SEED, CV_FOLDS, DEFAULT_N, DEFAULT_SCALE, TARGET_EXPOSURE,  # noqa: E402
                     MANY_COVARIATES_OUTCOME_RIDGE, MI_IMPUTATIONS, MI_ITERATIONS,
                     MIN_BOOT_SUCCESS, PROBABILITY_BOUND, SCALES, STUDIES, STUDY_GROUPS)
 from dgp import PAPER_SCENARIOS, SCENARIOS  # noqa: E402
@@ -101,7 +101,7 @@ def _estimate(name, data, models, rng):
     """run_method with warnings silenced; raises FloatingPointError for a non-finite estimate."""
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
-        result = run_method(name, data, models, ESTIMAND_A, rng)
+        result = run_method(name, data, models, TARGET_EXPOSURE, rng)
     if not np.isfinite(result['estimate']):
         raise FloatingPointError('non-finite estimate')
     return result
@@ -461,7 +461,7 @@ def _run(args, study, scale, reps, boot, sizes, learners, names, learner_params)
         'mi': {'m': MI_IMPUTATIONS, 'iterations': MI_ITERATIONS},
         'cv_folds': CV_FOLDS, 'probability_bound': PROBABILITY_BOUND,
         'many_covariates_outcome_ridge': MANY_COVARIATES_OUTCOME_RIDGE,
-        'min_boot_success': MIN_BOOT_SUCCESS, 'base_seed': BASE_SEED, 'estimand_a': ESTIMAND_A,
+        'min_boot_success': MIN_BOOT_SUCCESS, 'base_seed': BASE_SEED, 'estimand_a': TARGET_EXPOSURE,
         'code_hash': CODE_HASH,
     }
     check_settings(out_dir, settings)

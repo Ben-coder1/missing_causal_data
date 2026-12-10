@@ -127,11 +127,11 @@ class Dist:
             uses = (uses,)
         self.uses = tuple(uses)
 
-    def sample(self, rng, c):
+    def sample(self, rng, covariates):
         """Draw c.n values given the declared variables in view c."""
         raise NotImplementedError
 
-    def mean(self, c):
+    def mean(self, covariates):
         """E(variable | declared variables) for each row; raises if not closed-form."""
         raise NotImplementedError(f'{type(self).__name__} has no closed-form mean.')
 
@@ -154,26 +154,26 @@ class Bernoulli(Dist):
         super().__init__(uses)
         self.p = p
 
-    def prob(self, c):
+    def prob(self, covariates):
         """(c.n,) P(value = 1); raises ScenarioError outside [0, 1]."""
-        p = _evaluate(self.p, c, c.n)
+        p = _evaluate(self.p, covariates, covariates.n)
         if not (np.isfinite(p).all() and (p >= 0).all() and (p <= 1).all()):
             raise ScenarioError('Bernoulli probabilities must lie in [0, 1]; '
                                 f'got values from {np.min(p):.3g} to {np.max(p):.3g}.')
         return p
 
-    def sample(self, rng, c):
+    def sample(self, rng, covariates):
         """(c.n,) draws, 0. or 1."""
-        return (rng.random(c.n) < self.prob(c)).astype(float)
+        return (rng.random(covariates.n) < self.prob(covariates)).astype(float)
 
-    def pmf(self, value, c):
+    def pmf(self, value, covariates):
         """(c.n,) P(variable = value) for value 0 or 1 (an array of 0/1 per row)."""
-        p = self.prob(c)
+        p = self.prob(covariates)
         return np.where(value == 1, p, 1 - p)
 
-    def mean(self, c):
+    def mean(self, covariates):
         """(c.n,) mean, which is P(value = 1)."""
-        return self.prob(c)
+        return self.prob(covariates)
 
 
 class Normal(Dist):
@@ -189,13 +189,14 @@ class Normal(Dist):
         super().__init__(uses)
         self.mu, self.sd = mean, sd
 
-    def sample(self, rng, c):
+    def sample(self, rng, covariates):
         """(c.n,) normal draws."""
-        return _evaluate(self.mu, c, c.n) + _evaluate(self.sd, c, c.n) * rng.standard_normal(c.n)
+        return _evaluate(self.mu, covariates, covariates.n) + _evaluate(self.sd, covariates,
+                                                                        covariates.n) * rng.standard_normal(covariates.n)
 
-    def mean(self, c):
+    def mean(self, covariates):
         """(c.n,) means."""
-        return _evaluate(self.mu, c, c.n)
+        return _evaluate(self.mu, covariates, covariates.n)
 
 
 class Custom(Dist):
@@ -213,15 +214,15 @@ class Custom(Dist):
         super().__init__(uses)
         self._sample, self._mean = sample, mean
 
-    def sample(self, rng, c):
+    def sample(self, rng, covariates):
         """(c.n,) draws from the given sampler."""
-        return np.asarray(self._sample(rng, c), dtype=float)
+        return np.asarray(self._sample(rng, covariates), dtype=float)
 
-    def mean(self, c):
+    def mean(self, covariates):
         """(c.n,) means from the given mean; raises NotImplementedError without one."""
         if self._mean is None:
-            return super().mean(c)
-        return _evaluate(self._mean, c, c.n)
+            return super().mean(covariates)
+        return _evaluate(self._mean, covariates, covariates.n)
 
 
 @dataclass(frozen=True)

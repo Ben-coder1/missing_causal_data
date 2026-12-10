@@ -43,14 +43,14 @@ class InitialOutcomeTests(unittest.TestCase):
                     TMLEB(outcome, exposure, observed_confounders, missing_confounders, [2, 0])
                 self.assertEqual(len(predictions), 1)
                 initial_outcome_predictions = predictions[0]
-                observed_l = ~np.isnan(missing_confounders).any(axis=1)
+                all_confounders_observed = ~np.isnan(missing_confounders).any(axis=1)
                 self.assertEqual(initial_outcome_predictions.shape, (len(outcome), 2))
-                self.assertTrue(np.isnan(initial_outcome_predictions[~observed_l]).all())
-                self.assertTrue(np.isfinite(initial_outcome_predictions[observed_l]).all())
-                self.assertTrue(((initial_outcome_predictions[observed_l] > 0)
-                                 & (initial_outcome_predictions[observed_l] < 1)).all())
-                self.assertTrue((observed_l & np.isnan(exposure)).any())
-                self.assertTrue(np.isfinite(initial_outcome_predictions[observed_l & np.isnan(exposure)]).all())
+                self.assertTrue(np.isnan(initial_outcome_predictions[~all_confounders_observed]).all())
+                self.assertTrue(np.isfinite(initial_outcome_predictions[all_confounders_observed]).all())
+                self.assertTrue(((initial_outcome_predictions[all_confounders_observed] > 0)
+                                 & (initial_outcome_predictions[all_confounders_observed] < 1)).all())
+                self.assertTrue((all_confounders_observed & np.isnan(exposure)).any())
+                self.assertTrue(np.isfinite(initial_outcome_predictions[all_confounders_observed & np.isnan(exposure)]).all())
 
     def test_stage_override_fits_once_and_preserves_target_order(self):
         outcome, exposure, observed_confounders, missing_confounders = self.make_data(4)
@@ -84,8 +84,8 @@ class InitialOutcomeTests(unittest.TestCase):
                   link_function_suite=suite)
         self.assertEqual(len(fits), 1)
         X, fitted_y = fits[0]
-        observed_l = ~np.isnan(missing_confounders).any(axis=1)
-        complete = observed_l & ~np.isnan(exposure)
+        all_confounders_observed = ~np.isnan(missing_confounders).any(axis=1)
+        complete = all_confounders_observed & ~np.isnan(exposure)
         self.assertEqual(X.shape,
                          (complete.sum(),
                           2 + observed_confounders.shape[1] + missing_confounders.shape[1]))
@@ -95,9 +95,9 @@ class InitialOutcomeTests(unittest.TestCase):
                                       np.column_stack((observed_confounders,
                                                        missing_confounders))[complete])
         np.testing.assert_array_equal(fitted_y, outcome[complete])
-        np.testing.assert_allclose(predictions[0][observed_l, 0], .5)
-        np.testing.assert_allclose(predictions[0][observed_l, 1], .1)
-        self.assertTrue(np.isnan(predictions[0][~observed_l]).all())
+        np.testing.assert_allclose(predictions[0][all_confounders_observed, 0], .5)
+        np.testing.assert_allclose(predictions[0][all_confounders_observed, 1], .1)
+        self.assertTrue(np.isnan(predictions[0][~all_confounders_observed]).all())
         self.assertIs(suite['estimate_outcome_model'], fit_outcome)
         self.assertIs(suite['regression'], unused_shared_regression)
 

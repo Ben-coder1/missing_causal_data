@@ -114,11 +114,11 @@ class DesignLogisticClassifier(BaseEstimator, ClassifierMixin):
     def __init__(self, design=None):
         self.design = design
 
-    def _Z(self, X):
+    def _design_matrix(self, X):
         """[1, design(X)] as a float array."""
         X = np.asarray(X, dtype=float)
-        Z = X if self.design is None else self.design(X)
-        return np.column_stack((np.ones(len(X)), Z))
+        design_matrix = X if self.design is None else self.design(X)
+        return np.column_stack((np.ones(len(X)), design_matrix))
 
     def fit(self, X, y):
         """Fit on (m, d) X and (m,) binary y (any two labels); returns self."""
@@ -126,12 +126,12 @@ class DesignLogisticClassifier(BaseEstimator, ClassifierMixin):
         self.classes_ = np.unique(y)
         if len(self.classes_) != 2:
             raise ValueError('DesignLogisticClassifier needs two classes.')
-        self.coef_, _ = logistic_mle(self._Z(X), y == self.classes_[1])
+        self.coef_, _ = logistic_mle(self._design_matrix(X), y == self.classes_[1])
         return self
 
     def predict_proba(self, X):
         """(m, 2) probabilities of classes_[0] and classes_[1]."""
-        p = expit(self._Z(X) @ self.coef_)
+        p = expit(self._design_matrix(X) @ self.coef_)
         return np.column_stack((1 - p, p))
 
 
@@ -154,25 +154,25 @@ class DesignGLMRegressor:
         self.design = design
         self.ridge = ridge
 
-    def _X(self, X):
+    def _design_matrix(self, X):
         """design(X) as a float array."""
         X = np.asarray(X, dtype=float)
         return X if self.design is None else self.design(X)
 
     def fit(self, X, y):
         """Fit on (m, d) X and (m,) y in [0, 1] (binary or fractional); returns self."""
-        Z = self._X(X)
+        design_matrix = self._design_matrix(X)
         if self.ridge:
-            penalty = np.full(Z.shape[1], float(self.ridge))
+            penalty = np.full(design_matrix.shape[1], float(self.ridge))
             penalty[0] = 1e-8
-            self.coef_, _ = logistic_mle(Z, y, ridge=penalty)
+            self.coef_, _ = logistic_mle(design_matrix, y, ridge=penalty)
         else:
-            self.coef_, _ = logistic_mle(Z, y)
+            self.coef_, _ = logistic_mle(design_matrix, y)
         return self
 
     def predict(self, X):
         """(m,) fitted means in (0, 1)."""
-        return expit(self._X(X) @ self.coef_)
+        return expit(self._design_matrix(X) @ self.coef_)
 
 
 # ------------------------------------------------------- working models
@@ -236,25 +236,26 @@ def build_paper_models(specs_name, meta):
     """
     if specs_name not in PAPER_SPECS:
         raise ValueError(f'Unknown spec {specs_name!r}; choose from {PAPER_SPECS}.')
-    lm1, lm2 = meta['lm1_col'], meta['lm2_col']
-    # Outcome model columns: 0 intercept, 1 exposure, 2 observed_confounders, 3 + j for
-    # missing_confounders
-    # column j.
-    o_lm1, o_lm2, o_lo = 3 + lm1, 3 + lm2, 2
+    missing_confounder_1_position, missing_confounder_2_position = meta['lm1_col'], meta['lm2_col']
+    # Outcome model columns: 0 intercept, 1 exposure, 2 observed_confounders,
+    # 3 + j for missing_confounders column j.
+    missing_confounder_1_column, missing_confounder_2_column, observed_confounder_column = 3 + missing_confounder_1_position, 3 + missing_confounder_2_position, 2
     if specs_name == 'misspecified_outcome':
-        outcome = Columns([0, 1, o_lo], products=[(o_lm1, o_lm2)])
+        outcome = Columns([0, 1, observed_confounder_column],
+                          products=[(missing_confounder_1_column, missing_confounder_2_column)])
     else:
-        outcome = Columns([0, 1, 2, 3, 4], products=[(o_lm1, o_lm2), (o_lm1, o_lo)])
+        outcome = Columns([0, 1, 2, 3, 4],
+                          products=[(missing_confounder_1_column, missing_confounder_2_column),
+                                    (missing_confounder_1_column, observed_confounder_column)])
     if specs_name == 'misspecified_exposure':
         # Exposure model columns: 0 observed_confounders, 1 + j for missing_confounders column j.
-        exposure = Columns([0, 1 + lm2])
+        exposure = Columns([0, 1 + missing_confounder_2_position])
     else:
         exposure = Saturated()
     if specs_name == 'misspecified_exposure' and meta.get('scenario') == 'II':
-        # Exposure-observed model columns: 0 observed_confounders, 1 + j for missing_confounders
-        # column j
-        # (RA ~ LO + LM2).
-        exposure_observed = Columns([0, 1 + lm2])
+        # Exposure-observed model columns: 0 observed_confounders, 1 + j for
+        # missing_confounders column j (RA ~ LO + LM2).
+        exposure_observed = Columns([0, 1 + missing_confounder_2_position])
     else:
         exposure_observed = Saturated()
     return {
@@ -286,9 +287,9 @@ class Terms:
         self.names, self.terms, self.intercept_col = list(names), terms, intercept_col
 
     def __call__(self, X):
-        c = {name: X[:, j] for j, name in enumerate(self.names)}
+        covariates = {name: X[:, j] for j, name in enumerate(self.names)}
         parts = [] if self.intercept_col is None else [X[:, self.intercept_col]]
-        parts += [np.asarray(t, dtype=float) for t in self.terms(c)]
+        parts += [np.asarray(t, dtype=float) for t in self.terms(covariates)]
         return np.column_stack(parts)
 
 
@@ -302,9 +303,12 @@ def true_outcome_terms(nonlinear):
     function {name: column} -> list of (m,) arrays (no intercept).
     """
     if nonlinear:
-        return lambda c: [c['A'], c['L_M1'], c['L_M1'] ** 2, c['L_M2'], c['L_O'],
-                          (c['L_M1'] > 0) * c['L_M2'], c['A'] * c['L_M1']]
-    return lambda c: [c['A'], c['L_O'], c['L_M1'], c['L_M2'], c['L_M1'] * c['L_O']]
+        return lambda covariates: [covariates['A'], covariates['L_M1'], covariates['L_M1'] ** 2,
+                                   covariates['L_M2'], covariates['L_O'],
+                                   (covariates['L_M1'] > 0) * covariates['L_M2'],
+                                   covariates['A'] * covariates['L_M1']]
+    return lambda covariates: [covariates['A'], covariates['L_O'], covariates['L_M1'],
+                               covariates['L_M2'], covariates['L_M1'] * covariates['L_O']]
 
 
 def many_covariates_outcome_terms(shape):
@@ -318,25 +322,33 @@ def many_covariates_outcome_terms(shape):
     function {name: column} -> list of (m,) arrays: exposure, exposure L_M1, then the
     shape's terms (no intercept).
     """
-    def terms(c):
+    def terms(covariates):
         if shape == 'additive':
-            parts = [np.sin(1.5 * c['L_M1']), np.cos(1.5 * c['L_M2']), c['L_M3'] > 0,
-                     np.minimum(np.abs(c['L_M4']), 2), c['L_M5'] > .5,
-                     c['L_O'], c['L_M6'], c['L_M7'], c['L_M8'], c['L_M9']]
+            parts = [np.sin(1.5 * covariates['L_M1']), np.cos(1.5 * covariates['L_M2']),
+                     covariates['L_M3'] > 0,
+                     np.minimum(np.abs(covariates['L_M4']), 2), covariates['L_M5'] > .5,
+                     covariates['L_O'], covariates['L_M6'], covariates['L_M7'], covariates['L_M8'],
+                     covariates['L_M9']]
         elif shape == 'riskscore':
-            index = (c['L_M1'] + c['L_M2'] - c['L_M3'] + c['L_M4'] - c['L_M5'] + c['L_O'])
-            parts = [np.sin(.6 * index), c['L_M6'], c['L_M7'], c['L_M8'], c['L_M9']]
+            index = (covariates['L_M1'] + covariates['L_M2'] - covariates['L_M3'] + covariates['L_M4'] - covariates['L_M5'] + covariates['L_O'])
+            parts = [np.sin(.6 * index), covariates['L_M6'], covariates['L_M7'], covariates['L_M8'],
+                     covariates['L_M9']]
         elif shape == 'smooth':
-            parts = [np.sin(c['L_M1'] + c['L_M2']), np.tanh(c['L_M3'] * c['L_M4']),
-                     np.sin(c['L_M1']) * np.cos(c['L_M5']) * (2 * c['L_M6'] - 1),
-                     np.cos(c['L_M2'] - c['L_M3']) * c['L_O'],
-                     c['L_O'], c['L_M6'], c['L_M7'], c['L_M8'], c['L_M9']]
+            parts = [np.sin(covariates['L_M1'] + covariates['L_M2']),
+                     np.tanh(covariates['L_M3'] * covariates['L_M4']),
+                     np.sin(covariates['L_M1']) * np.cos(covariates['L_M5']) * (2 * covariates['L_M6'] - 1),
+                     np.cos(covariates['L_M2'] - covariates['L_M3']) * covariates['L_O'],
+                     covariates['L_O'], covariates['L_M6'], covariates['L_M7'], covariates['L_M8'],
+                     covariates['L_M9']]
         else:
-            parts = [c[name] for name in c if name.startswith('L_')]
+            parts = [covariates[name] for name in covariates if name.startswith('L_')]
         if shape == 'interactions':
-            parts += [c['L_M1'] * c['L_M2'], c['L_M3'] * c['L_M6'], c['L_O'] * c['L_M7'],
-                      c['L_M4'] * c['L_M5'], c['L_M1'] * c['L_M4'] * c['L_M8']]
-        return [c['A'], c['A'] * c['L_M1']] + parts
+            parts += [covariates['L_M1'] * covariates['L_M2'],
+                      covariates['L_M3'] * covariates['L_M6'],
+                      covariates['L_O'] * covariates['L_M7'],
+                      covariates['L_M4'] * covariates['L_M5'],
+                      covariates['L_M1'] * covariates['L_M4'] * covariates['L_M8']]
+        return [covariates['A'], covariates['A'] * covariates['L_M1']] + parts
     return terms
 
 

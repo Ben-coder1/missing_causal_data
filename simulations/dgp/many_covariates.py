@@ -56,9 +56,10 @@ TAILS = ('normal', 't5')
 T_DF = 5
 
 
-def _t_noise(rng, c):
+def _t_noise(rng, covariates):
     """(n,) continuous covariate: 0.5 U1 plus t5 noise scaled to variance 0.75."""
-    return .5 * c.U1 + np.sqrt(.75 * (T_DF - 2) / T_DF) * rng.standard_t(T_DF, c.n)
+    return .5 * covariates.U1 + np.sqrt(.75 * (T_DF - 2) / T_DF) * rng.standard_t(T_DF,
+                                                                                  covariates.n)
 
 
 def _covariates(tails):
@@ -66,29 +67,33 @@ def _covariates(tails):
     if tails == 't5':
         continuous = [Var(name, 'L_M', Custom(_t_noise, uses=('U1',))) for name in CONTINUOUS]
     else:
-        continuous = [Var(name, 'L_M', Normal(lambda c: .5 * c.U1, np.sqrt(.75), uses=('U1',)))
+        continuous = [Var(name, 'L_M',
+                          Normal(lambda covariates: .5 * covariates.U1, np.sqrt(.75), uses=('U1',)))
                       for name in CONTINUOUS]
     return ([Var('U1', 'U', Normal()),
-             Var('L_O', 'L_O', Bernoulli(lambda c: expit(.5 * c.U1), uses=('U1',)))]
+             Var('L_O', 'L_O',
+                 Bernoulli(lambda covariates: expit(.5 * covariates.U1), uses=('U1',)))]
             + continuous
-            + [Var(name, 'L_M', Bernoulli(lambda c, s=shift: expit(.5 * c.U1 + s), uses=('U1',)))
+            + [Var(name, 'L_M',
+                   Bernoulli(lambda covariates, s=shift: expit(.5 * covariates.U1 + s),
+                             uses=('U1',)))
                for name, shift in BINARY_SHIFT.items()])
 
 
 COVARIATES = _covariates('normal')
 
 
-def _binary_part(c):
+def _binary_part(covariates):
     """(n,) the L_O and binary L_M terms of every shape but riskscore; c maps names to arrays."""
-    return .5 * c['L_O'] - .4 * c['L_M6'] + .4 * c['L_M7'] - .3 * c['L_M8'] + .3 * c['L_M9']
+    return .5 * covariates['L_O'] - .4 * covariates['L_M6'] + .4 * covariates['L_M7'] - .3 * covariates['L_M8'] + .3 * covariates['L_M9']
 
 
-def risk_index(c):
+def risk_index(covariates):
     """(n,) the six-covariate score inside the riskscore shape; c maps names to arrays."""
-    return c['L_M1'] + c['L_M2'] - c['L_M3'] + c['L_M4'] - c['L_M5'] + c['L_O']
+    return covariates['L_M1'] + covariates['L_M2'] - covariates['L_M3'] + covariates['L_M4'] - covariates['L_M5'] + covariates['L_O']
 
 
-def covariate_linear_predictor(c, shape):
+def covariate_linear_predictor(covariates, shape):
     """f(c): the covariate part of both logits.
 
     Keyword arguments:
@@ -99,28 +104,29 @@ def covariate_linear_predictor(c, shape):
     (n,) array on the logit scale.
     """
     if shape == 'additive':
-        return (1.2 * np.sin(1.5 * c['L_M1']) + .8 * np.cos(1.5 * c['L_M2'])
-                - 1. * (c['L_M3'] > 0) + .6 * np.minimum(np.abs(c['L_M4']), 2)
-                - .7 * (c['L_M5'] > .5) + _binary_part(c) - .4)
+        return (1.2 * np.sin(1.5 * covariates['L_M1']) + .8 * np.cos(1.5 * covariates['L_M2'])
+                - 1. * (covariates['L_M3'] > 0) + .6 * np.minimum(np.abs(covariates['L_M4']), 2)
+                - .7 * (covariates['L_M5'] > .5) + _binary_part(covariates) - .4)
     if shape == 'riskscore':
-        return (1.5 * np.sin(.6 * risk_index(c)) - .4 * c['L_M6'] + .4 * c['L_M7']
-                - .3 * c['L_M8'] + .3 * c['L_M9'])
+        return (1.5 * np.sin(.6 * risk_index(covariates)) - .4 * covariates['L_M6'] + .4 * covariates['L_M7']
+                - .3 * covariates['L_M8'] + .3 * covariates['L_M9'])
     if shape == 'smooth':
-        return (1.2 * np.sin(c['L_M1'] + c['L_M2']) + .8 * np.tanh(c['L_M3'] * c['L_M4'])
-                + .8 * np.sin(c['L_M1']) * np.cos(c['L_M5']) * (2 * c['L_M6'] - 1)
-                + .6 * np.cos(c['L_M2'] - c['L_M3']) * c['L_O'] + _binary_part(c) - .5)
-    eta = (.5 * c['L_M1'] - .5 * c['L_M2'] + .4 * c['L_M3'] - .4 * c['L_M4']
-           + .3 * c['L_M5'] + _binary_part(c))
+        return (1.2 * np.sin(covariates['L_M1'] + covariates['L_M2']) + .8 * np.tanh(covariates['L_M3'] * covariates['L_M4'])
+                + .8 * np.sin(covariates['L_M1']) * np.cos(covariates['L_M5']) * (2 * covariates['L_M6'] - 1)
+                + .6 * np.cos(covariates['L_M2'] - covariates['L_M3']) * covariates['L_O'] + _binary_part(covariates) - .5)
+    linear_predictor = (.5 * covariates['L_M1'] - .5 * covariates['L_M2'] + .4 * covariates['L_M3'] - .4 * covariates['L_M4']
+                        + .3 * covariates['L_M5'] + _binary_part(covariates))
     if shape == 'interactions':
-        eta = eta + (.6 * c['L_M1'] * c['L_M2'] - .8 * c['L_M3'] * c['L_M6']
-                     + .8 * c['L_O'] * c['L_M7'] - .5 * c['L_M4'] * c['L_M5']
-                     + .6 * c['L_M1'] * c['L_M4'] * c['L_M8'] - .3)
-    return eta
+        linear_predictor = linear_predictor + (.6 * covariates['L_M1'] * covariates['L_M2'] - .8 * covariates['L_M3'] * covariates['L_M6']
+                                               + .8 * covariates['L_O'] * covariates['L_M7'] - .5 * covariates['L_M4'] * covariates['L_M5']
+                                               + .6 * covariates['L_M1'] * covariates['L_M4'] * covariates['L_M8'] - .3)
+    return linear_predictor
 
 
-def outcome_linear_predictor(c, shape):
+def outcome_linear_predictor(covariates, shape):
     """(n,) outcome logit: -0.5 + A + f(c) - 0.5 A L_M1; c also maps 'A'."""
-    return -.5 + c['A'] + covariate_linear_predictor(c, shape) - .5 * c['A'] * c['L_M1']
+    return -.5 + covariates['A'] + covariate_linear_predictor(covariates,
+                                                              shape) - .5 * covariates['A'] * covariates['L_M1']
 
 
 # Calibrated R intercepts (calibrate()): about 30% of A missing. R depends on
@@ -146,18 +152,20 @@ def make_many_covariates(shape, tails='normal'):
         raise ValueError(f'Unknown shape {shape!r}; choose from {SHAPES}.')
     if tails not in TAILS:
         raise ValueError(f'Unknown tails {tails!r}; choose from {TAILS}.')
-    exposure = Bernoulli(lambda c: expit(-.2 + covariate_linear_predictor(c, shape)),
+    exposure = Bernoulli(lambda covariates: expit(-.2 + covariate_linear_predictor(covariates,
+                                                                                   shape)),
                          uses=confounder_names)
-    outcome = Bernoulli(lambda c: expit(outcome_linear_predictor(c, shape)),
+    outcome = Bernoulli(lambda covariates: expit(outcome_linear_predictor(covariates, shape)),
                         uses=('A',) + confounder_names)
-    missingness = {'R': Bernoulli(lambda c: expit(R_INTERCEPT - 1.5 * c.L_O), uses='L_O')}
+    missingness = {'R': Bernoulli(lambda covariates: expit(R_INTERCEPT - 1.5 * covariates.L_O),
+                                  uses='L_O')}
     name = f'K10-{shape}' if tails == 'normal' else f'K10t-{shape}'
     return Scenario(name, _covariates(tails), exposure, outcome, 'joint', missingness,
                     meta={'many_covariates': shape, 'tails': tails})
 
 
-MANY_COVARIATE_SCENARIOS = {sc.name: sc for tails in TAILS for shape in SHAPES
-                            for sc in [make_many_covariates(shape, tails)]
+MANY_COVARIATE_SCENARIOS = {scenario.name: scenario for tails in TAILS for shape in SHAPES
+                            for scenario in [make_many_covariates(shape, tails)]
                             if shape not in LARGE_N_SHAPES or tails == 'normal'}
 
 

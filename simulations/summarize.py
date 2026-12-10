@@ -24,7 +24,7 @@ import pandas as pd
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from config import ESTIMAND_A  # noqa: E402
+from config import TARGET_EXPOSURE  # noqa: E402
 from dgp import SCENARIOS  # noqa: E402
 from paper_values import PAPER_TABLE3  # noqa: E402
 
@@ -57,7 +57,7 @@ def scenario_truth(scenario):
 
     scenario must be a key of dgp.SCENARIOS (KeyError otherwise).
     """
-    return SCENARIOS[scenario].truth(ESTIMAND_A)
+    return SCENARIOS[scenario].truth(TARGET_EXPOSURE)
 
 
 def summarize_frame(raw, truth=None):
@@ -191,7 +191,7 @@ def to_markdown(summary, title):
                     ('Paper CP', 'paper_cp', 1)]
 
     lines = [f'# {title}', '',
-             f'Truth E(Y^a={ESTIMAND_A}) is shown per scenario. Bias and SE are x 100; '
+             f'Truth E(Y^a={TARGET_EXPOSURE}) is shown per scenario. Bias and SE are x 100; '
              'CP is % of 95% intervals covering the truth. Emp SE is the SD of the '
              'estimates across datasets.', '']
     several_n = summary['n'].nunique() > 1 if 'n' in summary else False

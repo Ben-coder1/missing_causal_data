@@ -109,7 +109,7 @@ STUDY_GROUPS = ('paper_replication', 'families', 'many_covariates')
 
 DEFAULT_N = 2500        # run names add the sample size when it differs
 MIN_BOOT_SUCCESS = .95  # share of resamples that must succeed for an interval
-ESTIMAND_A = 1          # E(Y^{a=1}), as in the paper
+TARGET_EXPOSURE = 1          # E(Y^{a=1}), as in the paper
 BASE_SEED = 20231201
 
 # ---- methods' settings

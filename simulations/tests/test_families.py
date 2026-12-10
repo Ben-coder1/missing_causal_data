@@ -21,7 +21,8 @@ N = 200_000
 class FamilyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.diag = {name: sc.diagnostics(n=N, seed=3) for name, sc in FAMILY_SCENARIOS.items()}
+        cls.diag = {name: scenario.diagnostics(n=N, seed=3) for name,
+                    scenario in FAMILY_SCENARIOS.items()}
 
     def test_all_families_and_dials_registered(self):
         expected = {f'{f}-{s}' for f in FAMILIES for s in STRUCTURES}
@@ -35,20 +36,20 @@ class FamilyTests(unittest.TestCase):
 
     def test_calibrated_missing_shares(self):
         for name, d in self.diag.items():
-            sc = FAMILY_SCENARIOS[name]
-            target = sc.meta['missing_share']
+            scenario = FAMILY_SCENARIOS[name]
+            target = scenario.meta['missing_share']
             with self.subTest(scenario=name):
                 self.assertAlmostEqual(d['missing_A'], target, delta=.01)
-                lm_target = target if sc.structure == 'joint' else .20
-                for lm in ('L_M1', 'L_M2'):
-                    self.assertAlmostEqual(d[f'missing_{lm}'], lm_target, delta=.01)
+                lm_target = target if scenario.structure == 'joint' else .20
+                for missing_name in ('L_M1', 'L_M2'):
+                    self.assertAlmostEqual(d[f'missing_{missing_name}'], lm_target, delta=.01)
 
     def test_shapes_and_order(self):
-        sc = SCENARIOS['D4-IB']
-        d = sc(np.random.default_rng(0), 300)
+        scenario = SCENARIOS['D4-IB']
+        d = scenario(np.random.default_rng(0), 300)
         self.assertEqual(d.observed_confounders.shape, (300, 1))
         self.assertEqual(d.missing_confounders.shape, (300, 2))
-        self.assertEqual(sc.missing_confounder_names, ['L_M2', 'L_M1'])     # binary first
+        self.assertEqual(scenario.missing_confounder_names, ['L_M2', 'L_M1'])     # binary first
         self.assertEqual((d.meta['lm1_col'], d.meta['lm2_col']), (1, 0))
         observed = d.missing_confounders[~np.isnan(d.missing_confounders[:, 0]), 0]
         self.assertTrue(set(np.unique(observed)) <= {0., 1.})
@@ -56,7 +57,7 @@ class FamilyTests(unittest.TestCase):
     def test_truth_shared_within_outcome_model(self):
         # Truth depends only on covariates and outcome: D1 = D2, D3 = D4,
         # the same across structures and dials.
-        t = {name: sc.truth(1) for name, sc in FAMILY_SCENARIOS.items()}
+        t = {name: scenario.truth(1) for name, scenario in FAMILY_SCENARIOS.items()}
         linear = {v for k, v in t.items() if k.startswith(('D1', 'D2'))}
         nonlinear = {v for k, v in t.items() if k.startswith(('D3', 'D4'))}
         self.assertEqual(len(linear), 1)
@@ -67,14 +68,14 @@ class FamilyTests(unittest.TestCase):
         self.assertLess(details['mc_se'], 2e-4)
 
     def test_truth_matches_direct_simulation_of_Y1(self):
-        sc = FAMILY_SCENARIOS['D4-I']
+        scenario = FAMILY_SCENARIOS['D4-I']
         rng = np.random.default_rng(9)
-        draws = sc.draw(rng, 1_000_000)
+        draws = scenario.draw(rng, 1_000_000)
         draws['A'] = np.ones_like(draws['A'])
         from dgp.builder import _View
-        p = sc.outcome.mean(_View(draws, sc.outcome.uses, 'outcome', len(draws['A'])))
+        p = scenario.outcome.mean(_View(draws, scenario.outcome.uses, 'outcome', len(draws['A'])))
         y1 = rng.random(p.shape) < p
-        self.assertAlmostEqual(y1.mean(), sc.truth(1), delta=.002)
+        self.assertAlmostEqual(y1.mean(), scenario.truth(1), delta=.002)
 
     def test_positivity_dial_pushes_exposure_probability_to_the_edges(self):
         extreme = []
@@ -105,7 +106,7 @@ class FamilyTests(unittest.TestCase):
     def test_missingness_shape_is_set_apart_from_the_exposure(self):
         draws = {name: SCENARIOS[name].draw(np.random.default_rng(0), 50_000)
                  for name in ('D1-IB', 'D1-IB-nlmiss', 'D2-IB-linmiss', 'D2-IB')}
-        same = lambda a, b, key: np.array_equal(draws[a][key], draws[b][key])
+        same = lambda first, second, key: np.array_equal(draws[first][key], draws[second][key])
         self.assertTrue(same('D1-IB', 'D1-IB-nlmiss', 'A'))      # exposure follows the family
         self.assertTrue(same('D2-IB', 'D2-IB-linmiss', 'A'))
         self.assertFalse(same('D1-IB', 'D1-IB-nlmiss', 'R_A'))   # missingness does not
@@ -133,11 +134,11 @@ class FamilySpecTests(unittest.TestCase):
                               'confounder_observed'})
         design = choose_models('true_outcome', d.meta)['outcome'].design
         X = np.column_stack((np.ones(3), [1, 0, 1], [0, 1, 1], [1, 1, 0], [-1., .5, 2.]))
-        Z = design(X)          # columns: 1, exposure, observed_confounders, L_M2, L_M1
+        design_matrix = design(X)          # columns: 1, exposure, observed_confounders, L_M2, L_M1
         expected = true_outcome_terms(True)({'A': X[:, 1], 'L_O': X[:, 2],
                                              'L_M2': X[:, 3], 'L_M1': X[:, 4]})
-        np.testing.assert_array_equal(Z[:, 0], 1)
-        np.testing.assert_allclose(Z[:, 1:], np.column_stack(expected))
+        np.testing.assert_array_equal(design_matrix[:, 0], 1)
+        np.testing.assert_allclose(design_matrix[:, 1:], np.column_stack(expected))
         with self.assertRaises(ValueError):
             choose_models('correct', d.meta)
 

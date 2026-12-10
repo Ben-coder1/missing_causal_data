@@ -608,7 +608,7 @@ def fit_previous_stage(observed_confounders, missing_confounders, observed_throu
     initial_stage_predictions -- (n, n_targets) held-out initial predictions for stage k-1, filled
         on C_(k-1) and NaN elsewhere.
     """
-    r = stage - 1
+    previous_stage = stage - 1
     n, n_targets = len(labels), chains[0][stage].shape[1]
     initial_stage_predictions = np.full((n, n_targets), np.nan)
     for fold, chain in enumerate(chains):
@@ -618,27 +618,28 @@ def fit_previous_stage(observed_confounders, missing_confounders, observed_throu
             raise ValueError(f'Training set for fold {fold} has no rows observed through stage {stage}.')
         if not np.isfinite(chain[stage][fit_rows]).all():
             raise ValueError('Training pseudo-outcomes must be finite on the fitting sample.')
-        test_rows, train_rows = test & observed_through_stage[:, r], train & observed_through_stage[:, r]
+        test_rows, train_rows = test & observed_through_stage[:, previous_stage], train & observed_through_stage[:, previous_stage]
         X_fit, X_test, X_train = (
             np.column_stack((np.ones(rows.sum()),
                              _stage_features(observed_confounders, missing_confounders,
-                                             stage_column_counts[r],
+                                             stage_column_counts[previous_stage],
                                              rows)))
             for rows in (fit_rows, test_rows, train_rows))
-        chain[r] = np.full((n, n_targets), np.nan)
+        chain[previous_stage] = np.full((n, n_targets), np.nan)
         stage_models = []
         for target_index in range(n_targets):
             try:
                 model = estimate_regression(X_fit, chain[stage][fit_rows, target_index])
             except Exception as error:
-                add_note(error, f'While fitting the stage {r} backward regression for target '
-                                f'column {target_index} on {fit_rows.sum()} training rows of fold {fold}.')
+                add_note(error,
+                         f'While fitting the stage {previous_stage} backward regression for target '
+                         f'column {target_index} on {fit_rows.sum()} training rows of fold {fold}.')
                 raise
             stage_models.append(model)
             if test_rows.any():
                 initial_stage_predictions[test_rows, target_index] = model.predict(X_test)
-            chain[r][train_rows, target_index] = model.predict(X_train)
-        fold_models[fold]['backward_models'][r] = stage_models
+            chain[previous_stage][train_rows, target_index] = model.predict(X_train)
+        fold_models[fold]['backward_models'][previous_stage] = stage_models
     return initial_stage_predictions
 
 
@@ -678,7 +679,7 @@ def target_previous_stage(targeted_current_stage, initial_stage_predictions, obs
         and NaN elsewhere.
     diagnostics -- list of n_targets dictionaries from check_fluctuation_solution.
     """
-    r = stage - 1
+    previous_stage = stage - 1
     selected = observed_through_stage[:, stage]
     weights = _inverse_weights(cumulative[selected, stage])
     if not np.isfinite(targeted_current_stage[selected]).all():
@@ -694,12 +695,13 @@ def target_previous_stage(targeted_current_stage, initial_stage_predictions, obs
             link_function_suite, np.sum(weights * targeted_current_stage[selected, target_index]),
             offset, weights, tolerance, residual_tolerance)
         diagnostics.append(diagnostic)
-        rows = observed_through_stage[:, r]
+        rows = observed_through_stage[:, previous_stage]
         targeted_stage_predictions[rows, target_index] = _update(link_function_suite,
                                                                  initial_stage_predictions[rows, target_index],
                                                                  fluctuations[target_index],
-                                                                 f'T_{r} update for target column {target_index}')
-        _shift_chains(chains, labels, observed_through_stage[:, r], r, target_index,
+                                                                 f'T_{previous_stage} update for target column {target_index}')
+        _shift_chains(chains, labels, observed_through_stage[:, previous_stage], previous_stage,
+                      target_index,
                       fluctuations[target_index],
                       link_function_suite)
     return fluctuations, targeted_stage_predictions, diagnostics
@@ -777,10 +779,10 @@ def cross_fit_missing_data_tmle(outcome, exposure, observed_confounders, missing
 
     # Steps 1-2 per fold: fit the probability models and outcome model on the training rows; on the
     # held-out rows, evaluate the targeting probabilities and the step 2 predictions.
-    # exposure_probability: P(exposure = a_j | confounders, complete_case = 1), on complete_case
-    # rows.
-    # exposure_observed_probability: P(exposure_observed = 1 | confounders, C_s), on complete_case
-    # rows.
+    # exposure_probability: P(exposure = a_j | confounders, complete_case = 1), on
+    # complete_case rows.
+    # exposure_observed_probability: P(exposure_observed = 1 | confounders, C_s), on
+    # complete_case rows.
     exposure_probability = np.full((n, n_targets), np.nan)
     exposure_observed_probability = np.full(n, np.nan)
     cumulative = np.ones((n, n_stages + 1))        # column k: prod_{h <= k} pi_RLh, on C_(k-1) rows
