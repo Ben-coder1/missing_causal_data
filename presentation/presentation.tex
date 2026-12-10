@@ -1,0 +1,206 @@
+\documentclass[aspectratio=169]{beamer}
+\usetheme{default}
+\setbeamertemplate{navigation symbols}{}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{listings}
+\usepackage{xcolor}
+\lstset{language=Python, basicstyle=\ttfamily\scriptsize, keywordstyle=\color{blue!70!black}\bfseries, stringstyle=\color{green!45!black}, commentstyle=\color{gray}, columns=fullflexible, keepspaces=true, showstringspaces=false}
+\graphicspath{{../simulations/results/}}
+
+\title{Python Package and Simulations for TMLE with Missing Data}
+\author{Benjamin May}
+\date{}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{Setup and notation}
+  \begin{itemize}
+    \item $R_A = 1$ when the exposure $A$ is observed
+    \item $R_L = 1$ when the covariates $L$ are observed
+    \item $L = (L_O, L_M)$: always-observed $L_O$, possibly missing $L_M$
+  \end{itemize}
+  \vspace{1em}
+  \textbf{Nuisance models}
+  \begin{align*}
+    \pi_A(L)        &= P(A = a \mid R = 1, L) \\
+    \pi_{R_A}(L)    &= P(R_A = 1 \mid L, R_L = 1) \\
+    \pi_{R_L}(L_O)  &= P(R_L = 1 \mid L_O) \\
+    T_1(L)          &= E(Y \mid A = a, R = 1, L) \\
+    T_0(L_O)        &= E\{T_1(L) \mid L_O, R_L = 1\}
+  \end{align*}
+\end{frame}
+
+\begin{frame}{TMLE-A algorithm}
+  \fontsize{7}{8.3}\selectfont
+  \setlength{\abovedisplayskip}{2pt}\setlength{\belowdisplayskip}{2pt}
+  \setlength{\parskip}{0.5pt}
+  \noindent 1: Obtain estimates $\widehat{\pi}_A(L)$, $\widehat{\pi}_{R_A}(L)$ and $\widehat{\pi}_{R_L}(L_O)$ of $\pi_A(L)$, $\pi_{R_A}(L)$ and $\pi_{R_L}(L_O)$, respectively.
+
+  \noindent 2: \textit{Obtain initial prediction of $T_1(L)$, $\widehat{T}_1^0(L)$:}
+
+  \noindent Among those with $R = 1$, fit a regression model $\eta_1(A, L; \kappa_1) = g^{-1}\big([A, L]'\kappa_1\big)$ by regressing $Y$ on $A$ and $L$, \textit{where $g^{-1}$ denotes a known inverse link function}. Obtain predictions $\widehat{T}_1^0(L) = \eta_1(A, L; \widehat{\kappa}_1)$ for these individuals.
+
+  \noindent 3: \textit{Targeting step for $T_1(L)$ to obtain updated prediction $\widehat{T}_1^*(L)$:}
+
+  \noindent Among those with $(A, R) = (a, 1)$, regress $Y$ on an intercept with observational weight $\{\widehat{\pi}_A(L)\widehat{\pi}_{R_A}(L)\widehat{\pi}_{R_L}(L_O)\}^{-1}$ and an offset given by $g\{\widehat{T}_1^0(L)\}$, i.e., solve for $\epsilon_1$ in
+  \[
+    \mathbb{P}_n\left\{\frac{I(A = a, R_A = 1, R_L = 1)}{\widehat{\pi}_A(L)\widehat{\pi}_{R_A}(L)\widehat{\pi}_{R_L}(L_O)}\Big(Y - g^{-1}\big[g\{\widehat{T}_1^0(L)\} + \epsilon_1\big]\Big)\right\} = 0
+  \]
+  Among those with $R_L = 1$, predict $T_1(L)$ using $\widehat{T}_1^*(L) = g^{-1}\big[g\{\widehat{T}_1^0(L)\} + \widehat{\epsilon}_1\big]$.
+
+  \noindent 4: \textit{Obtain initial prediction of $T_0(L_O)$, $\widehat{T}_0^0(L_O)$:}
+
+  \noindent Among those with $R_L = 1$, fit a regression model $\eta_0(L_O; \kappa_0) = g^{-1}(L_O'\kappa_0)$ by regressing $\widehat{T}_1^*(L)$ on $L_O$. Obtain predictions $\widehat{T}_0^0(L_O) = \eta_0(L_O; \widehat{\kappa}_0)$ for these individuals.
+
+  \noindent 5: \textit{Targeting step for $T_0(L_O)$ to obtain updated prediction $\widehat{T}_0^*(L_O)$:}
+
+  \noindent Among those with $R_L = 1$, regress $\widehat{T}_1^*(L)$ on an intercept with observational weight $\widehat{\pi}_{R_L}(L_O)^{-1}$ and an offset given by $g\{\widehat{T}_0^0(L_O)\}$, i.e., solve for $\epsilon_0$ in
+  \[
+    \mathbb{P}_n\left\{\frac{I(R_L = 1)}{\widehat{\pi}_{R_L}(L_O)}\Big(\widehat{T}_1^*(L) - g^{-1}\big[g\{\widehat{T}_0^0(L_O)\} + \epsilon_0\big]\Big)\right\} = 0
+  \]
+  Predict $T_0(L_O)$ using $\widehat{T}_0^*(L_O) = g^{-1}\big[g\{\widehat{T}_0^0(L_O)\} + \widehat{\epsilon}_0\big]$ for all observations.
+
+  \noindent 6: Calculate the TMLE-A estimator $\widehat{\Psi}^a_{\mathrm{TMLE},\mathcal{I}_A} = \mathbb{P}_n\{\widehat{T}_0^*(L_O)\}$.
+\end{frame}
+
+\begin{frame}{TMLE-B algorithm}
+  \fontsize{6.3}{7.4}\selectfont
+  \setlength{\abovedisplayskip}{1pt}\setlength{\belowdisplayskip}{1pt}
+  \setlength{\parskip}{0.3pt}
+  \noindent\textbf{Missingness of each $L_{M,k}$ can depend on the previous $\overline{L}_{M,k-1}$ and $L_O$.}
+
+  \noindent 1: Obtain estimates $\widehat{\pi}_A(L)$ and $\widehat{\pi}_{R_A}(L)$ and $\widehat{\pi}_{R_{Lk}}(\overline{L}_{M,k-1}, L_O)$ of $\pi_A(L)$, $\pi_{R_A}(L)$ and $\pi_{R_{Lk}}(\overline{L}_{M,k-1}, L_O)$ (for $k = 1, \ldots, q$), respectively.
+
+  \noindent 2: \textit{Obtain initial prediction of $\widetilde{T}_q(L)$, $\widehat{\widetilde{T}}{}_q^0(L)$:}
+
+  \noindent Among those with $R_A = 1$ and $\overline{R}_{Lq} = 1_q$, fit a regression model $\zeta(A, L; \kappa) = g^{-1}([A, L]'\kappa)$ by regressing $Y$ on $A$ and $L$. Obtain predictions $\widehat{\widetilde{T}}{}_q^0(L) = \zeta(A, L; \widehat{\kappa})$ for these individuals.
+
+  \noindent 3: \textit{Targeting step for $\widetilde{T}_q(L)$ to obtain updated predictions $\widehat{\widetilde{T}}{}_q^*(L)$:}
+
+  \noindent Among those with $A = a$, $R_A = 1$ and $\overline{R}_{Lq} = 1_q$, regress $Y$ on an intercept with observational weight $\big\{\widehat{\pi}_A(L)\widehat{\pi}_{R_A}(L)\prod_{k=1}^q \widehat{\pi}_{R_{Lk}}(\overline{L}_{M,k-1}, L_O)\big\}^{-1}$ and offset given by $g\{\widehat{\widetilde{T}}{}_q^0(L)\}$, i.e., solve for $\epsilon$ in
+  \[
+    \mathbb{P}_n\left\{\frac{I(A = a, R_A = 1, \overline{R}_{Lq} = 1_q)}{\widehat{\pi}_A(L)\widehat{\pi}_{R_A}(L)\prod_{k=1}^q \widehat{\pi}_{R_{Lk}}(\overline{L}_{M,k-1}, L_O)}\Big(Y - g^{-1}\big[g\{\widehat{\widetilde{T}}{}_q^0(L)\} + \epsilon\big]\Big)\right\} = 0
+  \]
+  Among those with $\overline{R}_{Lq} = 1_q$, predict $\widetilde{T}_q(L)$ using $\widehat{\widetilde{T}}{}_q^*(L) = g^{-1}\big[g\{\widehat{\widetilde{T}}{}_q^0(L)\} + \widehat{\epsilon}\big]$.
+
+  \noindent 4: Recursively from $k = q, \ldots, 1$:
+
+  \noindent\quad (A) \textit{Obtain initial prediction of $\widetilde{T}_{k-1}(\overline{L}_{M,k-1}, L_O)$, $\widehat{\widetilde{T}}{}_{k-1}^0(\overline{L}_{M,k-1}, L_O)$:}
+
+  \noindent Among those with $\overline{R}_{Lk} = 1_k$, fit a regression model $\eta_{k-1}(\overline{L}_{M,k-1}, L_O; \omega_{k-1}) = g^{-1}\big([\overline{L}_{M,k-1}, L_O]'\omega_{k-1}\big)$ by regressing $\widehat{\widetilde{T}}{}_k(\overline{L}_{Mk}, L_O)$ on $\overline{L}_{M,k-1}$ and $L_O$. Obtain predictions $\widehat{\widetilde{T}}{}_{k-1}^0(L) = \eta_{k-1}(\overline{L}_{M,k-1}, L_O; \widehat{\omega}_{k-1})$ for these individuals.
+
+  \noindent\quad (B) \textit{Targeting step for $\widetilde{T}_{k-1}(\overline{L}_{M,k-1}, L_O)$ to obtain updated predictions $\widehat{\widetilde{T}}{}_{k-1}^*(\overline{L}_{M,k-1}, L_O)$:} Among those with $\overline{R}_{Lk} = 1_k$, regress $\widehat{\widetilde{T}}{}_k^*(\overline{L}_{Mk}, L_O)$ on an intercept with observational weight $\prod_{j=1}^k \widehat{\pi}_{R_{Lj}}(\overline{L}_{M,j-1}, L_O)^{-1}$ and an offset term given by $g\{\widehat{\widetilde{T}}{}_{k-1}^0(\overline{L}_{M,k-1}, L_O)\}$, i.e., solve for $\nu_{k-1}$ in
+  \[
+    \mathbb{P}_n\left\{\frac{I(\overline{R}_{Lk} = 1_k)}{\prod_{j=1}^k \widehat{\pi}_{R_{Lj}}(\overline{L}_{M,j-1}, L_O)}\Big(\widehat{\widetilde{T}}{}_k^*(\overline{L}_{Mk}, L_O) - g^{-1}\big[g\{\widehat{\widetilde{T}}{}_{k-1}^0(\overline{L}_{M,k-1}, L_O)\} + \nu_{k-1}\big]\Big)\right\} = 0
+  \]
+  Among those with $\overline{R}_{L,k-1} = 1_{k-1}$, predict $\widetilde{T}_{k-1}(\overline{L}_{M,k-1}, L_O)$ using $\widehat{\widetilde{T}}{}_{k-1}^*(\overline{L}_{M,k-1}, L_O) = g^{-1}\big[g\{\widehat{\widetilde{T}}{}_{k-1}^0(\overline{L}_{M,k-1}, L_O)\} + \widehat{\nu}_{k-1}\big]$.
+
+  \noindent 5: Calculate the TMLE-B estimator $\widehat{\Psi}_{\mathrm{TMLE},\mathcal{I}_B} = \mathbb{P}_n\{\widehat{\widetilde{T}}{}_0^*(L_O)\}$.
+\end{frame}
+
+\begin{frame}{Influence function for TMLE-A}
+  \begin{align*}
+    \phi^1_{P,\mathcal{I}_A}(O)
+    &= \frac{I(A = a, R_A = 1, R_L = 1)}{\pi_A(L)\,\pi_{R_A}(L)\,\pi_{R_L}(L_O)}\{Y - T_1(L)\} \\
+    &\quad + \frac{I(R_L = 1)}{\pi_{R_L}(L_O)}\{T_1(L) - T_0(L_O)\}
+    + T_0(L_O) - \Psi^a_{\mathcal{I}_A}
+  \end{align*}
+  \vspace{1em}
+  \begin{itemize}
+    \item $\mathbb{P}_n\big[\{\widehat{\phi}^1_{P,\mathcal{I}_A}(O)\}^2\big]$ is an estimate for the variance
+    \item TMLE-B has a similar influence function, with one inverse-probability-weighted term for each missingness stage $k = 1, \ldots, q$
+    \item The bootstrap is often better, because the influence-function variance can be off when nuisance models are misspecified
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{The package: \texttt{TMLEA} and \texttt{TMLEB}}
+\begin{lstlisting}
+def TMLEA(outcome, exposure, observed_confounders, missing_confounders, target_exposures,
+          estimators=None, link_function_suite=None,
+          tolerance=None, return_intermediates=False, residual_tolerance=1e-8,
+          return_inference=False, ci_level=0.95, probability_bound=None):
+    """Estimate E(Y^a) for each requested exposure with TMLE-A (Algorithm 1)."""
+
+def TMLEB(outcome, exposure, observed_confounders, missing_confounders, target_exposures,
+          estimators=None, link_function_suite=None,
+          tolerance=None, return_intermediates=False, residual_tolerance=1e-8,
+          return_inference=False, ci_level=0.95, probability_bound=None):
+    """Estimate E(Y^a) for each requested exposure with TMLE-B (Algorithm 2)."""
+\end{lstlisting}
+\vspace{-0.5em}
+\begin{itemize}
+  \item Same arguments, but used differently, and they can have slightly different internal representations
+  \item Defaults (\texttt{estimators=None}, \texttt{link\_function\_suite=None}): unpenalized logistic regression for every model
+  \begin{itemize}
+    \item pi models: multinomial logistic for $\pi_A$ (binary logistic when $A$ has two levels), logistic for $\pi_{R_A}$ and $\pi_{R_L}$
+    \item Outcome and backward regressions: logistic GLM with logit link $g$ (fractional outcomes in the backward steps)
+  \end{itemize}
+\end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Cross-fitted versions: \texttt{CVTMLEA} and \texttt{CVTMLEB}}
+\begin{lstlisting}
+# Same signature for both (CVTMLEB also takes lookback=None)
+def CVTMLEA / CVTMLEB(outcome, exposure, observed_confounders, missing_confounders,
+                      target_exposures, folds=5, random_state=None, estimators=None,
+                      link_function_suite=None, tolerance=None, return_intermediates=False,
+                      residual_tolerance=1e-8, return_inference=False, ci_level=0.95,
+                      groups=None, probability_bound=None)
+\end{lstlisting}
+\vspace{-0.5em}
+\small
+\begin{itemize}
+  \item \textbf{Trained separately in each fold} (on its training rows): all pi models, the outcome model and the backward regressions; each enters only through held-out predictions
+  \item \textbf{Shared across folds}: one pooled fluctuation $\epsilon$ per target in each targeting step, solved over all folds' held-out rows
+\end{itemize}
+\end{frame}
+
+\begin{frame}[t]{Simulation studies}
+  \small
+  We replicated key results from Wen and McGee, including the TMLE point estimates.\\
+  We extended the simulations to compare TMLE-A and CV-TMLE-A across probability learners.
+
+  \vspace{0.45em}
+  {\footnotesize
+  \textbf{Outcome.} The main-effects logit is misspecified for both methods because it omits interactions.\\
+  \textbf{Exposure.} Only the three-way spline and the MLP allow the true three-way effects.\\
+  \textbf{Missingness.} Joint MAR. All learners can represent $\operatorname{logit}P(R=1\mid L_O)=1.704-1.5L_O$.
+  \par}
+
+  \vspace{0.3em}
+  {\centering
+  \includegraphics[width=\textwidth,height=0.60\textheight,keepaspectratio]{tmle-vs-cvtmle-violins.png}
+  \par}
+\end{frame}
+
+\begin{frame}{Conclusion and future directions}
+  \small
+  \begin{itemize}
+    \setlength{\itemsep}{0.55em}
+    \item We implemented TMLE-A and TMLE-B in Python, added cross-fitted versions,
+          and reproduced key results from Wen and McGee's Table~3.
+    \item The paper's double-robustness result guarantees consistency under its
+          assumptions when either the outcome regressions or the exposure and
+          missingness models are correctly specified.
+    \item Our simulations went beyond Wen and McGee's original setup by misspecifying the outcome and
+          exposure models together (and differently) as well as trying different nuisance learners and data generating processes.
+  \end{itemize}
+
+  \vspace{0.5em}
+  \textbf{Future directions}
+  \begin{itemize}
+    \item Add algorithms from other papers to the Python toolkit.
+    \item Compare more nuisance learners for the outcome, exposure, and missingness models.
+    \item Benchmark the expanded toolkit in new simulations that vary which
+          nuisance models are misspecified, separately and in combination.
+  \end{itemize}
+\end{frame}
+
+\end{document}
