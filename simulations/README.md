@@ -4,7 +4,7 @@ A Python recreation of the simulation study in Wen and McGee, "Estimating
 average causal effects with incomplete exposure and confounders" (JCI,
 2023), built on the TMLE-A and TMLE-B implementations in
 `../missing_tmle`. On top of the replication it adds machine-learning
-learners for the exposure and missingness models (the pi models).
+learners for the exposure and missingness models (the probability models).
 
 The package is used as is. Everything in this folder calls it from outside.
 
@@ -19,7 +19,7 @@ make smoke                         # 4 datasets x 10 bootstraps: checks the whol
 make paper-replication             # 1,000 datasets, no bootstrap (TMLE gets EIF-based CIs)
 make paper-replication-boot        # the paper's scale: 1,000 datasets x 1,000 bootstraps
 make paper-replication-boot-small  # 100 datasets x 100 bootstraps
-make tmle-learner                  # TMLE with ML pi models (LEARNER=), 100 datasets, EIF-based CIs
+make tmle-learner                  # TMLE with ML probability models (LEARNER=), 100 datasets, EIF-based CIs
 make compare-original              # the package vs the authors' R code on their own datasets (needs R)
 make all                           # every no-bootstrap study, then tables and violin plots
 ```
@@ -56,7 +56,7 @@ simulations/
     tmle.py           wrapper around the package's TMLEA / TMLEB (SE from the package's influence functions)
   nuisance/
     working_models.py correct, misspecified-outcome and misspecified-exposure models
-    learners.py       ML learners for TMLE's pi models
+    learners.py       ML learners for TMLE's probability models
     fast_logistic.py  Newton logistic MLE used by the parametric models
   tests/              unit tests (`make test`)
   compare_to_original/  the package vs the authors' R code, dataset by dataset (see its README)
@@ -94,21 +94,23 @@ A scenario is defined by its true nuisances with `dgp/builder.py`:
 from scipy.special import expit
 from dgp.builder import Bernoulli, Normal, Scenario, Var
 
-sc = Scenario(
+scenario = Scenario(
     'example',
     covariates=[                       # drawn in order; roles U / L_O / L_M
         Var('U1', 'U', Normal()),
-        Var('L_O', 'L_O', Bernoulli(lambda c: expit(c.U1), uses='U1')),
-        Var('L_M1', 'L_M', Normal(lambda c: .7 * c.U1, .5, uses='U1')),
+        Var('L_O', 'L_O', Bernoulli(lambda covariates: expit(covariates.U1), uses='U1')),
+        Var('L_M1', 'L_M', Normal(lambda covariates: .7 * covariates.U1, .5, uses='U1')),
     ],
-    exposure=Bernoulli(lambda c: expit(c.L_M1 + c.L_O), uses=('L_M1', 'L_O')),
-    outcome=Bernoulli(lambda c: expit(-1 + c.A - c.L_M1), uses=('A', 'L_M1')),
+    exposure=Bernoulli(lambda covariates: expit(covariates.L_M1 + covariates.L_O),
+                       uses=('L_M1', 'L_O')),
+    outcome=Bernoulli(lambda covariates: expit(-1 + covariates.A - covariates.L_M1),
+                      uses=('A', 'L_M1')),
     structure='joint',                 # 'joint' (I, MAR), 'A' (I_A) or 'B' (I_B)
-    missingness={'R': Bernoulli(lambda c: expit(1 - c.L_O), uses='L_O')},
+    missingness={'R': Bernoulli(lambda covariates: expit(1 - covariates.L_O), uses='L_O')},
 )
-data = sc(rng, n)       # ObservedData, as every method expects
-sc.truth(1)             # E(Y^1): exact if discrete, else Monte Carlo
-print(sc.describe())    # missing shares and probability ranges
+data = scenario(rng, n)       # ObservedData, as every method expects
+scenario.truth(1)             # E(Y^1): exact if discrete, else Monte Carlo
+print(scenario.describe())    # missing shares and probability ranges    # missing shares and probability ranges
 ```
 
 `'A'` needs indicators `R_L` and `R_A`; `'B'` needs `R_L1`, ..., `R_Lq` and
@@ -136,7 +138,7 @@ L_M2; continuous L_M1 = 0.7 U1 - 0.5 U2 + 0.5 e):
 | D4 | nonlinear | nonlinear | 0.4370 |
 
 "Linear" describes the generating logits given L and the U's. In IA and IB the
-fitted pi models average over U4-U6, so they are not exactly linear in D1/D3.
+fitted probability models average over U4-U6, so they are not exactly linear in D1/D3.
 
 Each comes in structures I (joint MAR), IA and IB, named `D2-I`, `D2-IA`,
 `D2-IB`, with the paper's Scenario I, II or III as the missingness template.
@@ -167,7 +169,7 @@ covariates' bases), under two outcome specs:
 - `true_outcome`: the generating outcome terms (exactly correct in every
   structure).
 
-The pi models (pi_A, pi_RA, pi_RL) come from the learner; backward
+The probability models (exposure, exposure_observed, confounder_observed) come from the learner; backward
 regressions have only binary inputs and stay saturated. The spline learner
 (`SplineLogistic` in `nuisance/learners.py`) puts cubic splines (5 knots) on
 the continuous columns, keeps binary columns as they are, and fits an
@@ -198,7 +200,7 @@ make families-cv-only-boot               # families, CV-TMLE-A/B only, 100 x 100
 ```
 
 The method `CVTMLE` runs the package's cross-fitted TMLE-A/B (`CVTMLEA` /
-`CVTMLEB`, 5 folds, `CV_FOLDS` in `config.py`) with the same pi models; its labels are CVTMLE-A and CVTMLE-B.
+`CVTMLEB`, 5 folds, `CV_FOLDS` in `config.py`) with the same probability models; its labels are CVTMLE-A and CVTMLE-B.
 
 
 Seeds: the paper's scenarios keep their seed index, so the same datasets are
@@ -273,16 +275,16 @@ use for the ML learners, where the bootstrap would be very slow.
 Every method sees the same datasets and the same bootstrap resamples, so
 comparisons between methods are paired.
 
-## Machine-learning pi models
+## Machine-learning probability models
 
-`make tmle-learner LEARNER={logistic_main, spline}` replaces pi_A, pi_RA and
-pi_RL in TMLE (the package's estimators interface), running TMLE only. `LEARNER=spec`
-(called `parametric` in earlier results) keeps the spec's own pi models, and
+`make tmle-learner LEARNER={logistic_main, spline}` replaces the exposure,
+exposure_observed and confounder_observed models in TMLE (the package's estimators interface), running TMLE only. `LEARNER=spec`
+(called `parametric` in earlier results) keeps the spec's own probability models, and
 the other methods always use them. `choose_models(spec, meta, learner,
 method, learner_params)` in `nuisance/working_models.py` returns every model a method
 fits. The
 outcome model stays as the specification says, so `misspecified_outcome` with
-an ML learner asks whether flexible pi models keep TMLE consistent. Models are
+an ML learner asks whether flexible probability models keep TMLE consistent. Models are
 fit in-sample, as in the paper's Algorithm 1 (no cross-fitting). ML
 probabilities are bounded to [0.001, 0.999].
 

@@ -10,50 +10,55 @@ pip install -e missing_tmle
 ```python
 from missing_tmle import TMLEA, TMLEB, CVTMLEA, CVTMLEB, contrast
 
-estimates = TMLEA(Y, A, L_O, L_M, a=[0, 1])
-result = CVTMLEB(Y, A, L_O, L_M, a=[0, 1], folds=5, random_state=0,
-                 return_inference=True)
+estimates = TMLEA(outcome, exposure, observed_confounders, missing_confounders,
+                  target_exposures=[0, 1])
+result = CVTMLEB(outcome, exposure, observed_confounders, missing_confounders,
+                 target_exposures=[0, 1], folds=5, random_state=0, return_inference=True)
 difference = contrast(result, [-1, 1])      # E(Y^1) - E(Y^0)
 ```
 
-Y and L_O are fully observed; missing A and L_M entries are `np.nan`.
-`split_confounders` splits a table of confounders into L_O and L_M.
+`outcome` (Y) and `observed_confounders` (L_O) are fully observed; missing
+`exposure` (A) and `missing_confounders` (L_M) entries are `np.nan`.
+`split_confounders` splits a table of confounders into the two confounder arrays.
 
 ## Using scikit-learn models
 
-**Pi models** (`estimators={'pi_A': ..., 'pi_RA': ..., 'pi_RL': ...}`): any
+**Probability models** (`estimators={'exposure': ..., 'exposure_observed': ...,
+'confounder_observed': ...}`): any
 classifier with `fit`, `predict_proba` and `classes_`, including Pipelines,
 `GridSearchCV`, `StackingClassifier` and `CalibratedClassifierCV`. Each model is
 cloned before every fit, so one object can be reused. Probabilities are not
 clipped; a predicted probability of exactly 0 stops the fit.
 
-**Outcome and backward regressions** (`link_function_suite` entries
-`regression`, `estimate_eta_1`, `estimate_eta_0`): any object with `fit` and a
+**Outcome and backward regressions** (`estimators` keys `outcome` and `backward`,
+or `link_function_suite` entries `regression`, `estimate_outcome_model`,
+`estimate_backward_model`): any object with `fit` and a
 `predict` that returns means (not labels or link values), or a fitting
 function. The backward regressions get fractional responses in [0, 1], and with
 the default logit link their predictions must lie strictly inside (0, 1).
 
 ### What each model receives
 
-Each model gets a NumPy array whose columns are in this order. L_O has p
-columns and L_M has q columns, in the order you supply them (for TMLE-B that
-order is the observation sequence).
+Each model gets a NumPy array whose columns are in this order.
+`observed_confounders` has n_observed_confounders columns and
+`missing_confounders` has n_missing_confounders columns, in the order you
+supply them (for TMLE-B that order is the observation sequence).
 
-| Model | Columns of X | Rows it is fitted on |
+| Model (`estimators` key) | Columns of X | Rows it is fitted on |
 |---|---|---|
-| pi_A | L_O, L_M | complete cases (A and all of L_M observed) |
-| pi_RA | L_O, L_M | rows with all of L_M observed |
-| pi_RL, TMLE-A | L_O | all rows |
-| pi_RL stage k, TMLE-B | L_O, L_M[:, :k-1] | rows with the first k-1 L_M columns observed |
-| eta_1 (outcome) | 1, A, L_O, L_M | complete cases |
-| eta_0 (backward), TMLE-A | 1, L_O | rows with all of L_M observed |
-| backward stage k-1, TMLE-B | 1, L_O, L_M[:, :k-1] | rows with the first k L_M columns observed |
+| exposure | observed_confounders, missing_confounders | complete cases (exposure and every missing_confounders column observed) |
+| exposure_observed | observed_confounders, missing_confounders | rows with every missing_confounders column observed |
+| confounder_observed, TMLE-A | observed_confounders | all rows |
+| confounder_observed stage k, TMLE-B | observed_confounders, missing_confounders[:, :k-1] | rows with the first k-1 missing_confounders columns observed |
+| outcome | 1, exposure, observed_confounders, missing_confounders | complete cases |
+| backward, TMLE-A | 1, observed_confounders | rows with every missing_confounders column observed |
+| backward stage k-1, TMLE-B | 1, observed_confounders, missing_confounders[:, :k-1] | rows with the first k missing_confounders columns observed |
 
 The outcome and backward regressions get a constant column of ones first.
 scikit-learn models fit their own intercept, so the column is harmless, but
 you can drop it with `ColumnTransformer([('intercept', 'drop', [0])],
-remainder='passthrough')`. CV-TMLE-B's `lookback` shortens the L_M columns a
-stage uses; see its docstring. In CV-TMLE-A and CV-TMLE-B every model is fitted
+remainder='passthrough')`. CV-TMLE-B's `lookback` shortens the missing_confounders
+columns a stage uses; see its docstring. In CV-TMLE-A and CV-TMLE-B every model is fitted
 on the rows above within each training fold.
 
 The package passes raw columns only: it adds no interactions, splines or
@@ -70,14 +75,16 @@ interactions_logistic = make_pipeline(
 )
 ```
 
-pi_RL stage k sees fewer columns than pi_A (see the table above), so a
+The confounder_observed model for stage k sees fewer columns than the exposure
+model (see the table above), so a
 pipeline that picks columns by position, like the next example, suits only
 the models whose columns it names.
 
 ### Example: different features for different columns
 
-Columns are chosen by position. Here pi_A and pi_RA use splines for the
-continuous columns of L = [L_O, L_M] and pass the binary ones through:
+Columns are chosen by position. Here the exposure and exposure_observed models
+use splines for the continuous columns of [observed_confounders,
+missing_confounders] and pass the binary ones through:
 
 ```python
 from sklearn.compose import ColumnTransformer
@@ -85,14 +92,15 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import SplineTransformer
 
-continuous, binary = [0, 1, 3], [2]          # positions in [L_O, L_M]
+continuous, binary = [0, 1, 3], [2]   # positions in [observed_confounders, missing_confounders]
 spline_logistic = make_pipeline(
     ColumnTransformer([('spline', SplineTransformer(n_knots=5), continuous),
                        ('binary', 'passthrough', binary)]),
     LogisticRegression(C=1.0, max_iter=1000),
 )
-estimates = TMLEA(Y, A, L_O, L_M, a=[0, 1],
-                  estimators={'pi_A': spline_logistic, 'pi_RA': spline_logistic})
+estimates = TMLEA(outcome, exposure, observed_confounders, missing_confounders,
+                  target_exposures=[0, 1],
+                  estimators={'exposure': spline_logistic, 'exposure_observed': spline_logistic})
 ```
 
 ### Fractional responses for the backward regressions
@@ -108,7 +116,8 @@ from missing_tmle import FractionalClassifierRegressor, LOGISTIC_LINK_FUNCTION_S
 
 suite = dict(LOGISTIC_LINK_FUNCTION_SUITE,
              regression=FractionalClassifierRegressor(HistGradientBoostingClassifier()))
-estimates = TMLEB(Y, A, L_O, L_M, a=[0, 1], link_function_suite=suite)
+estimates = TMLEB(outcome, exposure, observed_confounders, missing_confounders,
+                  target_exposures=[0, 1], link_function_suite=suite)
 ```
 
 With no classifier it is unpenalized logistic regression, the same fit as the

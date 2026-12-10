@@ -9,7 +9,7 @@ This repository has two parts:
   confounders" (Journal of Causal Inference; the paper is
   `10.1515_jci-2023-0083.pdf`), and cross-fitted versions of both.
 - **`simulations/`**: a Python recreation of the paper's simulation study
-  (Table 3), plus new studies that test the estimators with flexible pi models
+  (Table 3), plus new studies that test the estimators with flexible probability models
   on richer data-generating processes.
 
 ## The package
@@ -20,11 +20,13 @@ pip install -e missing_tmle
 
 ```python
 from missing_tmle import TMLEA
-estimates = TMLEA(Y, A, L_O, L_M, a=[0, 1])
+estimates = TMLEA(outcome, exposure, observed_confounders, missing_confounders,
+                  target_exposures=[0, 1])
 ```
 
-Y and the confounders L_O are always observed; A and the confounders L_M may
-be missing (`np.nan`). The package provides:
+The outcome Y (`outcome`) and the confounders L_O (`observed_confounders`)
+are always observed; the exposure A (`exposure`) and the confounders L_M
+(`missing_confounders`) may be missing (`np.nan`). The package provides:
 
 - **TMLE-A** (`TMLEA`): for the paper's first two missingness structures,
   where A and L_M are observed together (MAR) or A and L_M have separate
@@ -38,7 +40,7 @@ be missing (`np.nan`). The package provides:
   for TMLE-A and TMLE-B. The paper mentions cross-fitting in one sentence.
 - Standard errors and confidence intervals from the influence functions, and
   `contrast` for differences such as E(Y^1) - E(Y^0).
-- scikit-learn models for the pi models (pi_A, pi_RA, pi_RL) and for the
+- scikit-learn models for the probability models (exposure, exposure_observed, confounder_observed) and for the
   outcome and backward regressions, with `FractionalClassifierRegressor` for
   the backward regressions' fractional responses.
 
@@ -68,15 +70,15 @@ data-generating processes, methods and learners in full. The studies are:
   confounder and linear or nonlinear exposure and outcome models, in each of
   the three missingness structures, with dials for positivity, missingness
   rate, sample size and (in the second and third structures) missingness
-  shape. They run TMLE-A/TMLE-B with in-sample pi models; separate studies add
+  shape. They run TMLE-A/TMLE-B with in-sample probability models; separate studies add
   CV-TMLE-A/CV-TMLE-B.
 - **Many covariates.** Ten covariates with A and L_M missing together,
-  comparing TMLE-A with CV-TMLE-A: at n = 100, where flexible pi models have
+  comparing TMLE-A with CV-TMLE-A: at n = 100, where flexible probability models have
   room to overfit; with heavy-tailed covariates at n = 100 and 500; and at
   n = 5,000 and 10,000 with smooth higher-order interactions, where a
   calibrated MLP is added as a learner. These studies are
   defined in `simulations/config.py` and `simulations/dgp/many_covariates.py`.
-- **Learners.** The pi models come from `logistic_main` (main-effects logistic
+- **Learners.** The probability models come from `logistic_main` (main-effects logistic
   regression), `spline`, `spline_int2` and `spline_int3` (penalized spline
   logistic regression with up to three-way interactions).
 
@@ -127,7 +129,7 @@ run folder in `simulations/results`, raw.csv included, which git cannot restore.
 | `make many-covariates-large-n` | ten covariates at n = 5,000 and 10,000: 250 datasets, no bootstrap |
 | `make summarize` | tables and heatmaps for every run folder |
 | `make visualize` | violin plots for every run folder |
-| `make tmle-learner` | TMLE-A/TMLE-B on `STUDY` with the pi models from `LEARNER`: 100 datasets, no bootstrap, influence-function CIs (always runs). `LEARNER` applies to studies without their own learner list, such as `paper_replication` |
+| `make tmle-learner` | TMLE-A/TMLE-B on `STUDY` with the probability models from `LEARNER`: 100 datasets, no bootstrap, influence-function CIs (always runs). `LEARNER` applies to studies without their own learner list, such as `paper_replication` |
 | `make compare-original` | the package against the authors' R code on their datasets (needs R and the authors' R packages) |
 | `make clean` | forget which steps are finished (results are kept) |
 | `make clean-smoke` | delete smoke-test results |

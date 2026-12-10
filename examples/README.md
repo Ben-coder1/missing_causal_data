@@ -5,7 +5,8 @@ Dependencies: NumPy, SciPy, scikit-learn, and statsmodels.
 
 The script calls the existing TMLEA method twice on the same simulated data:
 
-1. Neural classifiers for pi_A, pi_RA, and pi_RL; logistic outcome regressions.
+1. Neural classifiers for the exposure, exposure_observed, and confounder_observed
+   probability models; logistic outcome regressions.
 2. The same neural classifiers plus sigmoid-output neural outcome regressions.
 
 Estimator dictionary entries accept either existing names or model objects.
