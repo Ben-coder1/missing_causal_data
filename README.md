@@ -3,12 +3,12 @@
 The repository has two main parts and a small set of examples.
 
 - **`missing_tmle/`** is a Python package (Python 3.10 or later) for
-  estimating E(Y^a), the expected outcome if everyone received the target
-  exposure level a. It handles missing exposures and confounders under the
-  paper's assumptions, including settings where data are missing not at random.
-  It implements the TMLE-A and TMLE-B estimators of Wen and McGee,
+  estimating $\mathbb{E}[Y^{a}]$, the expected outcome if everyone received the target
+  exposure level a. It implements the TMLE-A and TMLE-B estimators of Wen and McGee,
   "Estimating average causal effects with incomplete exposure and
   confounders" (Journal of Causal Inference), and cross-fitted versions of both.
+  Under the paper's assumptions, these estimators handle missing exposures and
+  confounders, including settings where data are missing not at random.
   It supports a range of nuisance learners, including scikit-learn models.
 - **`simulations/`** recreates the paper's Table 3 simulation study in
   Python and adds studies with different learners, data-generating processes,
@@ -18,40 +18,26 @@ The repository has two main parts and a small set of examples.
 
 ## The package
 
+To install `missing_tmle`, run this command from the repository root in the Python
+environment you plan to use.
+
 ```bash
-pip install -e missing_tmle
+python -m pip install -e ./missing_tmle
 ```
-
-```python
-from missing_tmle import TMLEA
-estimates = TMLEA(outcome, exposure, observed_confounders, missing_confounders,
-                  target_exposures=[0, 1])
-```
-
-The outcome Y (`outcome`) and the confounders L_O (`observed_confounders`)
-are always observed. Use `np.nan` for missing values in the exposure A
-(`exposure`) and the confounders L_M (`missing_confounders`).
 
 - **TMLE-A** (`TMLEA`) is a TMLE designed for missing exposures and
   covariates. It treats the potentially missing covariates as one group.
 - **TMLE-B** (`TMLEB`) extends TMLE-A by giving each potentially missing
   covariate its own observation indicator. Observation at each step can depend
-  on the always-observed confounders and earlier covariate values. Supply the
-  columns in observation order. After the first missing value in a row,
-  later values are treated as missing.
+  on the always-observed confounders and earlier covariate values.
 - **CV-TMLE-A and CV-TMLE-B** (`CVTMLEA`, `CVTMLEB`) are the cross-fitted
   versions of TMLE-A and TMLE-B.
-- Standard errors and confidence intervals from the influence functions, and
-  `contrast` for differences such as E(Y^1) - E(Y^0).
-- Use scikit-learn learners or supply custom estimators for the exposure and
-  observation probabilities, outcome model, and backward regressions.
-  `FractionalClassifierRegressor` adapts compatible classifiers for the
-  backward regressions' fractional responses.
+
+For input requirements, estimator arguments, and cross-fitting options, see the
+[`missing_tmle` package README](missing_tmle/README.md). The
+[examples](examples/README.md) show how to supply custom learners.
 
 Run `make test-package` from the repository root to run the package tests.
-The [package README](missing_tmle/README.md) documents the model interfaces,
-the columns and rows each nuisance model receives, and the cross-fitting
-options. The [examples](examples/README.md) show how to supply custom learners.
 
 ## The simulations
 
@@ -101,7 +87,7 @@ from WSL with the Bash setup above.
 See the [simulation README](simulations/README.md) for details on the
 data-generating processes, methods, and learners. The studies include:
 
-- **Table 3 replication.** E(Y^1) at n = 2,500 in Scenarios I, II and III
+- **Table 3 replication.** $\mathbb{E}[Y^{1}]$ at n = 2,500 in Scenarios I, II and III
   (one per missingness structure), under the correct, misspecified-outcome and
   misspecified-exposure specifications. It compares complete-case analysis
   and multiple imputation (m = 50), each followed by complete-data TMLE-A,

@@ -79,13 +79,13 @@ The unmeasured variables $U_1$, $U_2$, and $U_3$ are independent Bernoulli draws
 with probability $0.5$. The binary confounders $L_{M,1}$, $L_{M,2}$, and $L_O$
 are generated from those variables. The binary outcome has the logit
 
-$$
+```math
 \begin{aligned}
 \operatorname{logit}\Pr(Y=1\mid A,L)
   ={}& -1 + A - L_{M,1} - L_{M,2} + L_O \\
      & {}- 2 L_{M,1}L_{M,2} - 2 L_{M,1}L_O .
 \end{aligned}
-$$
+```
 
 The scenarios differ in how the exposure and observation indicators are
 generated.
@@ -149,11 +149,11 @@ binary confounders ($L_O$ and $L_{M,2}$) and one continuous confounder
 ($L_{M,1}$). The unmeasured $U_1$ and $U_2$ are standard normal and
 $U_3$ is Bernoulli with probability $0.5$. The continuous confounder is
 
-$$
+```math
 L_{M,1} = 0.7 U_1 - 0.5 U_2 + 0.5 e, \qquad e \sim N(0,1).
-$$
+```
 
-| Family | Exposure logit | Default missingness logit in IA/IB | Outcome logit | $E(Y^1)$ |
+| Family | Exposure logit | Default missingness logit in IA/IB | Outcome logit | $\mathbb{E}[Y^{1}]$ |
 |---|---|---|---|---:|
 | D1 | Main effects | Main effects | Main effects plus $L_{M,1}L_O$ | 0.4257 |
 | D2 | Sine and interaction terms | Adds nonlinear terms | Main effects plus $L_{M,1}L_O$ | 0.4257 |
@@ -175,7 +175,7 @@ calibrated so about 30% of exposure values are missing and, in IA and IB,
 about 20% of values in each potentially missing confounder are missing.
 The package receives the confounders in the order $L_{M,2}$, $L_{M,1}$,
 so the first potentially missing confounder used by TMLE-B is binary.
-The reference values for $E(Y^1)$ use 10 million Monte Carlo draws,
+The reference values for $\mathbb{E}[Y^{1}]$ use 10 million Monte Carlo draws,
 with Monte Carlo standard errors below $10^{-4}$.
 
 #### Stress dials
@@ -254,7 +254,7 @@ block missing.
 The exposure and outcome share a covariate function $f(L)$. Their
 generating logits and the joint observation logit are
 
-$$
+```math
 \begin{aligned}
 \operatorname{logit}\Pr(A=1\mid L)
   &= -0.2 + f(L), \\
@@ -263,7 +263,7 @@ $$
 \operatorname{logit}\Pr(R=1\mid L_O)
   &= 1.704 - 1.5L_O .
 \end{aligned}
-$$
+```
 
 | Suffix | Covariate function $f(L)$ |
 |---|---|
@@ -301,17 +301,17 @@ working logits.
 
 **`misspecified_outcome`**
 
-$$
+```math
 \operatorname{logit} T_1
   = \kappa_0 + \kappa_1 A + \kappa_2 L_O + \kappa_3 L_{M,1}L_{M,2}.
-$$
+```
 
 **`misspecified_exposure`**
 
-$$
+```math
 \operatorname{logit} \pi_A
   = \alpha_0 + \alpha_1 L_O + \alpha_2 L_{M,2}.
-$$
+```
 
 In Scenario II, `misspecified_exposure` also fits the exposure observation
 logit using only $L_O$ and $L_{M,2}$ as predictors, following the authors' code.
@@ -359,9 +359,9 @@ When a bootstrap run succeeds, `raw.csv` stores the estimated bootstrap
 standard error and percentile interval endpoints. The summary computes
 coverage for the percentile interval and for the 95% Wald interval
 
-$$
+```math
 \widehat{\psi} \;\pm\; 1.96\,\widehat{\mathrm{SE}}_{\mathrm{boot}} .
-$$
+```
 
 The summary also reports influence-function interval coverage when
 available. A bootstrap interval requires at least two successful

@@ -1,7 +1,7 @@
 # missing_tmle
 
 TMLE-A and TMLE-B, and their cross-fitted versions CV-TMLE-A and CV-TMLE-B, for
-E(Y^a) when the exposure A and some confounders (L_M) can be missing.
+$\mathbb{E}[Y^{a}]$ when the exposure $A$ and some confounders ($L_M$) can be missing.
 
 TMLE-A and TMLE-B implement Algorithms 1 and 2 of Wen and McGee (2026).
 [Estimating average causal effects with incomplete exposure and confounders,
@@ -24,10 +24,11 @@ Pass your outcome, exposure, and two confounder arrays. `outcome` (Y) and
 entries in `exposure` (A) and `missing_confounders` (L_M).
 `split_confounders` can split a confounder table into the two arrays.
 
+The first two calls return $\mathbb{E}[Y^{0}]$ and $\mathbb{E}[Y^{1}]$ in that order.
+
 ```python
 from missing_tmle import TMLEA, TMLEB, CVTMLEB, contrast
 
-# Estimate E(Y^0) and E(Y^1) in that order.
 estimates_a = TMLEA(outcome, exposure, observed_confounders, missing_confounders,
                     target_exposures=[0, 1])
 estimates_b = TMLEB(outcome, exposure, observed_confounders, missing_confounders,
@@ -36,8 +37,10 @@ estimates_b = TMLEB(outcome, exposure, observed_confounders, missing_confounders
 # Cross-fitted estimates with estimated standard errors and confidence intervals.
 result = CVTMLEB(outcome, exposure, observed_confounders, missing_confounders,
                  target_exposures=[0, 1], folds=5, random_state=0, return_inference=True)
-difference = contrast(result, [-1, 1])  # E(Y^1) - E(Y^0)
+difference = contrast(result, [-1, 1])
 ```
+
+The contrast estimates $\mathbb{E}[Y^{1}] - \mathbb{E}[Y^{0}]$.
 
 ## Estimator signatures and parameters
 
