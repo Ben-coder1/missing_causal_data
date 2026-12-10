@@ -330,19 +330,14 @@ def check_stage_layout(missing_confounders, observed_through_stage, stage_column
     n_stages = observed_through_stage.shape[1] - 1
     if len(stage_column_counts) != n_stages + 1 or len(backward_regressions) != n_stages:
         raise ValueError(f'With {n_stages} stages, stage_column_counts needs {n_stages + 1} entries and backward_regressions {n_stages}.')
-    nondecreasing = all(earlier <= later for earlier, later
-                        in zip(stage_column_counts, stage_column_counts[1:]))
-    in_range = (
-        0 <= stage_column_counts[0] <= stage_column_counts[-1] <= missing_confounders.shape[1]
-    )
-    if not nondecreasing or not in_range:
+    if (any(later < earlier for earlier, later
+            in zip(stage_column_counts, stage_column_counts[1:]))
+            or not 0 <= stage_column_counts[0] <= stage_column_counts[-1]
+            <= missing_confounders.shape[1]):
         raise ValueError('stage_column_counts must be nondecreasing and between 0 and the number of missing_confounders columns.')
-    if any(
-        np.isnan(
-            missing_confounders[observed_through_stage[:, stage], : stage_column_counts[stage]]
-        ).any()
-        for stage in range(n_stages + 1)
-    ):
+    if any(np.isnan(missing_confounders[observed_through_stage[:, stage],
+                                        :stage_column_counts[stage]]).any()
+           for stage in range(n_stages + 1)):
         raise ValueError('stage_column_counts uses missing_confounders columns that are missing for rows observed through that stage.')
 
 
@@ -551,7 +546,7 @@ def target_outcome_predictions_cross_fitted(outcome, exposure, complete_case,
         predict_initial_outcome_held_out, filled on C_s.
     chains -- list of per-fold training chains; chains[v][n_stages] is updated in
         place.
-    link_function_suite -- resolved link function suite; uses g, inverse_link and
+    link_function_suite -- resolved link function suite; uses link, inverse_link and
         estimate_fluctuation.
     tolerance -- absolute tolerance on each fluctuation, passed to the solver;
         None lets the built-in solvers use 1e-8 (default None).
@@ -689,7 +684,7 @@ def target_previous_stage(targeted_current_stage, initial_stage_predictions, obs
         observation probabilities; column k is used.
     chains -- list of per-fold training chains; chains[v][k-1] is updated in
         place.
-    link_function_suite -- resolved link function suite; uses g, inverse_link and
+    link_function_suite -- resolved link function suite; uses link, inverse_link and
         estimate_fluctuation.
     tolerance -- absolute tolerance on each fluctuation, passed to the solver;
         None lets the built-in solvers use 1e-8 (default None).

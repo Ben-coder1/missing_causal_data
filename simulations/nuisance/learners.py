@@ -1,6 +1,6 @@
-"""Machine-learning learners for the pi (exposure/missingness) models.
+"""Machine-learning learners for the probability (exposure/missingness) models.
 
-Only exposure_probability, exposure_observed_probability and confounder_observed_probability change;
+Only the exposure, exposure_observed and confounder_observed models change;
 the outcome and backward regressions stay as the spec defines them, so e.g.
 specs_name='misspecified_outcome' with an ML learner tests whether flexible probability models
 rescue TMLE. Only TMLE gets the learner; CC, MI, ICE and IPW always use the spec's own models.
@@ -56,7 +56,7 @@ class SplineLogistic(ClassifierMixin, BaseEstimator):
     for every pair (and triple) of covariates are added (tensor products).
 
     Each continuous column is standardized before its spline basis is built
-    (SplineTransformer's default knots: evenly spaced over the training rows' range). exposure
+    (SplineTransformer's default knots: evenly spaced over the training rows' range). A
     column with two or fewer distinct values in the training rows is used as it is.
 
     Keyword arguments:
@@ -222,8 +222,8 @@ def apply_learner(models, learner, seed=0, params=None):
     params -- overrides of a built-in learner's DEFAULT_PARAMS (default None).
 
     Returns:
-    a new dict; exposure_probability, exposure_observed_probability and
-    confounder_observed_probability each get their own fresh learner.
+    a new dict; exposure, exposure_observed and confounder_observed each get
+    their own fresh learner.
     """
     models = dict(models)
     name = learner_name(learner)

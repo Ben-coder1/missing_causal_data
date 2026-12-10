@@ -123,7 +123,7 @@ def target_outcome_predictions(outcome, exposure, confounders, observed_confound
         confounder_observed.
     initial_outcome_predictions -- (n, n_targets) initial predictions from predict_initial_outcome,
         filled on all_confounders_observed.
-    link_function_suite -- resolved link function suite; uses g, inverse_link and
+    link_function_suite -- resolved link function suite; uses link, inverse_link and
         estimate_fluctuation.
     tolerance -- absolute tolerance on each fluctuation, passed to the solver;
         None lets the built-in solvers use 1e-8 (default None).
@@ -186,7 +186,7 @@ def target_outcome_predictions(outcome, exposure, confounders, observed_confound
         if not np.isfinite(
             targeted_outcome_predictions[all_confounders_observed, target_index]
         ).all():
-            raise ValueError('The inverse link overflowed or produced nonfinite T_1 predictions.')
+            raise ValueError('The inverse link overflowed or produced nonfinite outcome predictions.')
         warn_inverse_link_boundaries(
             targeted_outcome_predictions[all_confounders_observed, target_index],
             link_function_suite['inverse_link'],
@@ -221,7 +221,7 @@ def target_baseline_predictions(targeted_outcome_predictions, initial_baseline_p
     all_confounders_observed -- (n,) boolean mask of rows with every missing_confounders column
         observed.
     models -- fitted probability models; models['confounder_observed'] is used.
-    link_function_suite -- resolved link function suite; uses g, inverse_link and
+    link_function_suite -- resolved link function suite; uses link, inverse_link and
         estimate_fluctuation.
     tolerance -- absolute tolerance on each fluctuation, passed to the solver;
         None lets the built-in solvers use 1e-8 (default None).
@@ -261,12 +261,12 @@ def target_baseline_predictions(targeted_outcome_predictions, initial_baseline_p
         # for everyone, including subjects whose missing_confounders is missing.
         all_offsets = link_function_suite['link'](model.predict(X_all))
         if not np.isfinite(all_offsets).all():
-            raise ValueError('Initial T_0 predictions must have finite link values; no clipping is applied.')
+            raise ValueError('Initial baseline predictions must have finite link values; no clipping is applied.')
         targeted_baseline_predictions[:, target_index] = link_function_suite['inverse_link'](
             all_offsets + baseline_fluctuation[target_index]
         )
         if not np.isfinite(targeted_baseline_predictions[:, target_index]).all():
-            raise ValueError('The inverse link overflowed or produced nonfinite T_0 predictions.')
+            raise ValueError('The inverse link overflowed or produced nonfinite baseline predictions.')
         warn_inverse_link_boundaries(
             targeted_baseline_predictions[:, target_index], link_function_suite['inverse_link'],
             f'T_0 update for target column {target_index}',
@@ -368,7 +368,7 @@ def TMLEA(outcome, exposure, observed_confounders, missing_confounders, target_e
         influence: the (n, n_targets) efficient influence function at the targeted fit
             (see influence_functions.py); pass the dictionary to contrast for
             differences such as E(Y^1) - E(Y^0);
-        a: a copy of the targets.
+        target_exposures: a copy of the targets.
     With return_intermediates=True, a dictionary with all of those keys and
         targeting_diagnostics: {'step_3': ..., 'step_5': ...}, each a list of
             one solver diagnostic per target in the order of target_exposures (achieved error

@@ -13,11 +13,12 @@ class ObservedData:
     the NaNs, so a NaN must mean "not observed" and nothing else.
 
     Keyword arguments:
-    Y -- (n,) fully observed binary outcome (0./1. floats).
-    A -- (n,) binary exposure, np.nan where missing (R_A False).
-    L_O -- (n, p) fully observed confounders (p = 1 in the paper's scenarios);
-        never NaN.
-    L_M -- (n, q) partially observed confounders, np.nan where missing. Column
+    outcome -- (n,) fully observed binary outcome Y (0./1. floats).
+    exposure -- (n,) binary exposure A, np.nan where missing (R_A False).
+    observed_confounders -- (n, n_observed_confounders) fully observed
+        confounders L_O (one column in the paper's scenarios); never NaN.
+    missing_confounders -- (n, n_missing_confounders) partially observed
+        confounders L_M, np.nan where missing. Column
         order is the TMLE-B ordering: TMLE-B's stage k uses column k only on
         rows with columns 0..k-1 observed (a column can be observed while an
         earlier one is missing; the cumulative masks drop those rows).
@@ -27,7 +28,8 @@ class ObservedData:
         (default {}).
     meta -- scenario facts the estimators and working models need, from
         Scenario.meta: 'scenario', 'identification' ('joint', 'A' or 'B'),
-        'L_O_names', 'L_M_names', and 'lm1_col'/'lm2_col' (positions in L_M of
+        'observed_confounder_names', 'missing_confounder_names', and
+        'lm1_col'/'lm2_col' (positions in missing_confounders of
         the paper's L_M1 and L_M2, when present), plus any family metadata
         (default {}).
     """
@@ -51,7 +53,8 @@ class ObservedData:
             resample) or an (n,) boolean mask.
 
         Returns:
-        ObservedData with the selected rows of Y, A, L_O and L_M, the same
+        ObservedData with the selected rows of outcome, exposure,
+        observed_confounders and missing_confounders, the same
         meta, and an empty full (the complete data are not resampled).
         """
         return ObservedData(
@@ -62,11 +65,12 @@ class ObservedData:
 
     @property
     def exposure_observed(self):
-        """(n,) boolean mask: True where A is observed."""
+        """(n,) boolean mask: True where exposure is observed."""
         return ~np.isnan(self.exposure)
 
     @property
     def each_confounder_observed(self):
-        """(n, q) boolean mask: True where each L_M column is observed (not cumulative)."""
+        """(n, n_missing_confounders) boolean mask: True where each missing_confounders column
+        is observed (not cumulative)."""
         return ~np.isnan(self.missing_confounders)
 

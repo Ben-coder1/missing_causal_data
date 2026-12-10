@@ -22,10 +22,10 @@ def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target
     (the exposure, exposure_observed and confounder_observed models, the outcome model and one
     baseline model per target) is fitted once per training set, n_folds times in all
     (the exposure_observed and confounder_observed models may be AlwaysObserved in a fold), and
-    enters targeting and inference through held-out predictions. The baseline models for fold v is
+    enters targeting and inference through held-out predictions. The baseline models for fold v are
     fitted to fold v's own targeted outcome predictions on its training rows. Steps 3 and 5
     each solve one pooled fluctuation per target over the eligible rows of all
-    folds, and the estimate is the mean of the held-out T_0 predictions. The
+    folds, and the estimate is the mean of the held-out targeted baseline predictions. The
     influence function and SE use each row's fold-specific nuisances
     (influence_functions.influence_cross_fitted).
 
@@ -46,7 +46,7 @@ def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target
         StratifiedKFold(5, shuffle=True, random_state=0) stratifies on the same strata;
         GroupKFold(5) with groups keeps clusters together, though the standard errors still treat
         rows as independent. Every training set needs complete cases with each
-        target in a (default 5).
+        target in target_exposures (default 5).
     random_state -- seed or numpy Generator for the stratified fold assignment,
         used only when folds is an integer (default None).
     estimators -- as in TMLEA; each fold fits its own copies (default None).
@@ -62,9 +62,9 @@ def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target
 
     Returns:
     estimates -- by default, a (n_targets,) array in the order of target_exposures, the mean of the
-        held-out targeted T_0 predictions.
+        held-out targeted baseline predictions.
     With return_inference=True, a dictionary with estimates, se, ci_lower,
-        ci_upper, ci_level, influence and a, as in TMLEA.
+        ci_upper, ci_level, influence and target_exposures, as in TMLEA.
     With return_intermediates=True, a dictionary with TMLEA's keys plus folds,
         the (n,) fold labels. The values that differ from TMLEA are
         models: list of n_folds per-fold dictionaries of fitted probability models;

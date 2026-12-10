@@ -94,7 +94,7 @@ scenario_II = Scenario(
         ),
         'R_A': Bernoulli(
             lambda covariates: expit(
-                0.5
+                .5
                 + 2 * covariates.U4
                 - covariates.U5
                 + covariates.A
@@ -127,7 +127,7 @@ scenario_III = Scenario(
         ),
         'R_A': Bernoulli(
             lambda covariates: expit(
-                0.5
+                .5
                 + 2 * covariates.U4
                 - covariates.U5
                 + covariates.A

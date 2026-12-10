@@ -93,7 +93,7 @@ def influence_tmle_a(outcome, exposure, observed_confounders, missing_confounder
     estimates -- (n_targets,) TMLE-A estimates.
 
     Returns:
-    D -- (n, n_targets) matrix; column j is the influence function for target a[j],
+    D -- (n, n_targets) matrix; column j is the influence function for target target_exposures[j],
         evaluated for every subject.
     """
     exposure_observed = ~np.isnan(exposure)
@@ -140,7 +140,7 @@ def influence_tmle_b(outcome, exposure, observed_confounders, missing_confounder
     estimates -- (n_targets,) TMLE-B estimates.
 
     Returns:
-    D -- (n, n_targets) matrix; column j is the influence function for target a[j],
+    D -- (n, n_targets) matrix; column j is the influence function for target target_exposures[j],
         evaluated for every subject.
     """
     n_missing_confounders = missing_confounders.shape[1]
@@ -198,7 +198,7 @@ def influence_cross_fitted(outcome, exposure, target_exposures, observed_through
         held-out targeted predictions, filled on C_r.
     exposure_probability -- (n, n_targets) held-out
         P(exposure = a_j | confounders, complete_case = 1), filled on complete cases with exposure =
-        a[j].
+        target_exposures[j].
     exposure_observed_probability -- (n,) held-out P(exposure_observed = 1 | confounders, C_s),
         filled on complete cases.
     cumulative_confounder_observed_probability -- (n, n_stages+1) held-out prod_{h <= k} pi_RLh in
@@ -206,7 +206,7 @@ def influence_cross_fitted(outcome, exposure, target_exposures, observed_through
     estimates -- (n_targets,) cross-fitted estimates.
 
     Returns:
-    D -- (n, n_targets) matrix; column j is the influence function for target a[j],
+    D -- (n, n_targets) matrix; column j is the influence function for target target_exposures[j],
         evaluated for every subject.
     """
     n_stages = observed_through_stage.shape[1] - 1

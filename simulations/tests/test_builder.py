@@ -32,7 +32,7 @@ def small_scenario(structure='joint', missingness=None, outcome=None, check=True
     if outcome is None:
         outcome = Bernoulli(
             lambda covariates: expit(
-                -1 + covariates.A - 0.8 * covariates.L_M1 + covariates.L_O * covariates.L_M2
+                -1 + covariates.A - .8 * covariates.L_M1 + covariates.L_O * covariates.L_M2
             ),
             uses=('A',) + confounder_names,
         )
@@ -148,12 +148,12 @@ class BuilderTests(unittest.TestCase):
         scenario = Scenario(
             'custom',
             covariates,
-            exposure=Bernoulli(0.5),
+            exposure=Bernoulli(.5),
             outcome=Bernoulli(
                 lambda covariates: expit(covariates.A - covariates.L_M1), uses=('A', 'L_M1')
             ),
             structure='joint',
-            missingness={'R': Bernoulli(0.7)},
+            missingness={'R': Bernoulli(.7)},
         )
         self.assertEqual(scenario.truth_details(1, n_mc=10_000)['method'], 'monte_carlo')
 

@@ -383,7 +383,7 @@ def build_family_models(specs_name, meta):
 
     Keyword arguments:
     specs_name -- 'main_effects' or 'true_outcome'; others raise ValueError.
-    meta -- the scenario's meta: 'L_O_names' and 'L_M_names' (for
+    meta -- the scenario's meta: 'observed_confounder_names' and 'missing_confounder_names' (for
         true_outcome's column names), and 'nonlinear_outcome' (families) or
         'many_covariates' (the shape).
 

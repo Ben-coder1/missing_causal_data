@@ -8,7 +8,7 @@ For each spec it writes violins_<spec>.png into the run folder: one panel per
 scenario, one violin per model. A run with several sample sizes gets
 violins_by_n_<spec>.png instead, with a row per scenario and a column per n,
 each panel on its own scale. Each model (method x learner) has its own
-color in every panel, named in one legend at the top; the exposure and B variants of
+color in every panel, named in one legend at the top; the A and B variants of
 a method share a color, and each panel's title says which variant it uses.
 The titles say what was simulated: the study, estimand, number of datasets
 and n, the working models (spec), and each scenario's data-generating shape
@@ -37,7 +37,8 @@ COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a
           '#8c6d31', '#5f6b7a']
 TEXT, SECONDARY, GRID = '#191919', '#666666', '#e7e7e7'
 MAX_MODELS_PER_PANEL = 8
-TRIM = (0.005, 0.995)  # quantiles used for the y-limits, so one outlier cannot flatten a panel
+TRIM = (.005,
+        .995)          # quantiles used for the y-limits, so one outlier cannot flatten a panel
 PAD = 1.05
 LEARNER_NAMES = {'logistic_main': 'main-effects logistic', 'spline': 'spline logistic',
                  'spline_int2': 'spline + 2-way interactions', 'spline_int3': 'spline + 3-way interactions',
@@ -51,7 +52,7 @@ STUDY_NAMES = {
     'families_tmle_and_cv': 'D1-D4 families, TMLE vs cross-fitted TMLE',
     'families_cv_only': 'D1-D4 families, cross-fitted TMLE',
     'families_positivity': 'Positivity dial on D2-I',
-    'families_missing': 'Share of exposure missing, on D2-I',
+    'families_missing': 'Share of A missing, on D2-I',
     'families_n': 'Sample size',
     'families_missing_shape': 'Missingness shape x exposure shape',
     'many_covariates': 'Ten covariates, small n',
@@ -66,15 +67,15 @@ SPEC_NAMES = {
     'true_outcome': 'outcome model: the generating terms (correct); probability models fitted by each learner',
 }
 PAPER_SCENARIOS = {
-    'I': 'exposure and missing_confounders missing together, MAR given observed_confounders',
-    'II': 'exposure and missing_confounders missing separately (I_A holds)',
-    'III': 'exposure, L_M1 and L_M2 missing separately (I_B holds)',
+    'I': 'A and L_M missing together, MAR given L_O',
+    'II': 'A and L_M missing separately (I_A holds)',
+    'III': 'A, L_M1 and L_M2 missing separately (I_B holds)',
 }
 FAMILY_SHAPES = {'D1': 'linear exposure, linear outcome', 'D2': 'nonlinear exposure, linear outcome',
                  'D3': 'linear exposure, nonlinear outcome', 'D4': 'nonlinear exposure and outcome'}
-STRUCTURES = {'I': 'exposure and missing_confounders missing together',
-              'IA': 'exposure and missing_confounders missing separately (I_A)',
-              'IB': 'exposure, L_M1, L_M2 missing separately (I_B)'}
+STRUCTURES = {'I': 'A and L_M missing together',
+              'IA': 'A and L_M missing separately (I_A)',
+              'IB': 'A, L_M1, L_M2 missing separately (I_B)'}
 
 
 def load_estimates(run_dir):
@@ -86,7 +87,7 @@ def load_estimates(run_dir):
         optional).
 
     Returns:
-    exposure DataFrame with columns scenario, spec, method, learner, label, n and
+    A DataFrame with columns scenario, spec, method, learner, label, n and
     estimate (float), one row per successful estimate: rows with an error or
     a non-finite estimate are dropped. Without a learner column every row
     gets 'spec'; without an n column, n is NaN.
@@ -137,7 +138,7 @@ def model_kinds(frame, models):
 
     Returns:
     A dict (method, learner) -> legend name, in plotting order, e.g.
-    ('TMLE', 'spline') -> 'TMLE-A/B, spline logistic'. The exposure and B variants
+    ('TMLE', 'spline') -> 'TMLE-A/B, spline logistic'. The A and B variants
     of a method are one kind: a scenario uses one or the other.
     """
     info = frame.drop_duplicates('label').set_index('label')
@@ -164,7 +165,7 @@ def model_colors(frame, models):
 
     Returns:
     A dict label -> color. Each method x learner gets its own color, the same
-    in every panel; the exposure and B variants of a method share it.
+    in every panel; the A and B variants of a method share it.
     """
     info = frame.drop_duplicates('label').set_index('label')
     kinds = list(model_kinds(frame, models))
@@ -195,7 +196,7 @@ def model_groups(frame, models):
 
 def scenario_description(name):
     """A short plain-words description of a scenario, e.g. 'D2-IA' ->
-    'nonlinear exposure, linear outcome; exposure and missing_confounders missing separately (I_A);
+    'nonlinear exposure, linear outcome; A and L_M missing separately (I_A);
     nonlinear missingness'. Unknown names give ''."""
     if name in PAPER_SCENARIOS:
         return PAPER_SCENARIOS[name]
@@ -216,7 +217,7 @@ def scenario_description(name):
         tails, shape = match.groups()
         shape = {'interactions': 'interaction', 'riskscore': 'risk-score'}.get(shape, shape)
         return (f'ten {"heavy-tailed (t5) " if tails else ""}covariates, {shape} logits; '
-                'exposure and missing_confounders missing together')
+                'A and L_M missing together')
     return ''
 
 
@@ -411,9 +412,8 @@ def _violin_figures(frame, run_dir, out_dir, ncols, method):
                         f'truth = {truths[scenario]:.4f}',
                         f'{variant} estimators' if variant else '') if x)
                     wrap = int(width_per_panel * 11.5)      # characters per line at 9pt
-                    description, note = scenario_description(scenario), outcome_fit_note(
-                        scenario, spec
-                    )
+                    description, note = scenario_description(scenario), outcome_fit_note(scenario,
+                                                                                         spec)
                     description = f'{description} ({note})' if note else description
                     title = '\n'.join([head] + textwrap.wrap(description, wrap))
                     _panel(ax, sub[sub['scenario'] == scenario], scenario, truths[scenario],
@@ -426,7 +426,7 @@ def _violin_figures(frame, run_dir, out_dir, ncols, method):
         legend_cols = max(1, min(len(handles), int(.95 * fig.get_figwidth() // entry)))
         legend_cols = -(-len(handles) // -(-len(handles) // legend_cols))   # balance the rows
         legend_rows = -(-len(handles) // legend_cols)
-        top = 0.62 + 0.24 * legend_rows  # inches for the two-line suptitle and the legend
+        top = .62 + .24 * legend_rows                 # inches for the two-line suptitle and the legend
         fig.tight_layout(rect=(0, 0, 1, 1 - top / height), h_pad=1.2)
         # suptitle and legend after the layout, so tight_layout does not reserve room for them twice
         fig.suptitle(f'{STUDY_NAMES.get(study, study)}: estimates of {estimand_text} over {reps:,} '
@@ -508,7 +508,8 @@ def _size_figures(frame, run_dir, out_dir, method):
     for spec in dict.fromkeys(frame['spec']):
         sub = frame[frame['spec'] == spec]
         nrows, ncols = len(scenarios), len(sizes)
-        width = max(width_per_panel * ncols, 13)  # room for the title when there are few columns
+        width = max(width_per_panel * ncols,
+                    13)       # room for the title when there are few columns
         fig, axes = plt.subplots(nrows, ncols, figsize=(width, 3.3 * nrows + 1.6),
                                  squeeze=False, facecolor='white')
         for i, scenario in enumerate(scenarios):
@@ -520,9 +521,8 @@ def _size_figures(frame, run_dir, out_dir, method):
                                               f'{variant} estimators' if variant else '') if x)
                 title = head
                 if j == 0:
-                    description, note = scenario_description(scenario), outcome_fit_note(
-                        scenario, spec
-                    )
+                    description, note = scenario_description(scenario), outcome_fit_note(scenario,
+                                                                                         spec)
                     description = f'{description} ({note})' if note else description
                     title = '\n'.join([f'{head}   truth = {truths[scenario]:.4f}']
                                       + textwrap.wrap(description, int(width_per_panel * 11.5)))

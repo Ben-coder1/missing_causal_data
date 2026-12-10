@@ -95,7 +95,7 @@ def exposure_linear_predictor(covariates, nonlinear):
     """The exposure's logit given L, without the IA/IB unmeasured terms.
 
     Keyword arguments:
-    c -- view (or dict-like with attributes) of L_O, L_M1, L_M2, each (n,).
+    covariates -- view (or dict-like with attributes) of L_O, L_M1, L_M2, each (n,).
     nonlinear -- True for the D2/D4 form, False for D1/D3.
 
     Returns:
@@ -111,7 +111,7 @@ def outcome_linear_predictor(covariates, nonlinear):
     """The outcome's logit given A and L.
 
     Keyword arguments:
-    c -- view of A, L_O, L_M1, L_M2, each (n,).
+    covariates -- view of A, L_O, L_M1, L_M2, each (n,).
     nonlinear -- True for the D3/D4 form, False for D1/D2.
 
     Returns:
@@ -121,17 +121,17 @@ def outcome_linear_predictor(covariates, nonlinear):
         return (
             -1
             + covariates.A
-            - 0.8 * covariates.L_M1
-            + 0.6 * covariates.L_M1**2
+            - .8 * covariates.L_M1
+            + .6 * covariates.L_M1**2
             - covariates.L_M2
             + covariates.L_O
             - 1.5 * (covariates.L_M1 > 0) * covariates.L_M2
-            + 0.5 * covariates.A * covariates.L_M1
+            + .5 * covariates.A * covariates.L_M1
         )
     return (
         -1
         + covariates.A
-        - 0.8 * covariates.L_M1
+        - .8 * covariates.L_M1
         - covariates.L_M2
         + covariates.L_O
         - covariates.L_M1 * covariates.L_O

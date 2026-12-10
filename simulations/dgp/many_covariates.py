@@ -58,8 +58,8 @@ T_DF = 5
 
 def _t_noise(rng, covariates):
     """(n,) continuous covariate: 0.5 U1 plus t5 noise scaled to variance 0.75."""
-    return .5 * covariates.U1 + np.sqrt(.75 * (T_DF - 2) / T_DF) * rng.standard_t(T_DF,
-                                                                                  covariates.n)
+    scale = np.sqrt(.75 * (T_DF - 2) / T_DF)
+    return .5 * covariates.U1 + scale * rng.standard_t(T_DF, covariates.n)
 
 
 def _covariates(tails):
@@ -86,11 +86,11 @@ COVARIATES = _covariates('normal')
 def _binary_part(covariates):
     """(n,) the L_O and binary L_M terms of every shape but riskscore; c maps names to arrays."""
     return (
-        0.5 * covariates['L_O']
-        - 0.4 * covariates['L_M6']
-        + 0.4 * covariates['L_M7']
-        - 0.3 * covariates['L_M8']
-        + 0.3 * covariates['L_M9']
+        .5 * covariates['L_O']
+        - .4 * covariates['L_M6']
+        + .4 * covariates['L_M7']
+        - .3 * covariates['L_M8']
+        + .3 * covariates['L_M9']
     )
 
 
@@ -110,7 +110,7 @@ def covariate_linear_predictor(covariates, shape):
     """f(c): the covariate part of both logits.
 
     Keyword arguments:
-    c -- maps 'L_O' and 'L_M1'..'L_M9' to (n,) arrays (a view or a dict).
+    covariates -- maps 'L_O' and 'L_M1'..'L_M9' to (n,) arrays (a view or a dict).
     shape -- one of SHAPES; any other value gives the linear shape.
 
     Returns:
@@ -122,40 +122,40 @@ def covariate_linear_predictor(covariates, shape):
                 - .7 * (covariates['L_M5'] > .5) + _binary_part(covariates) - .4)
     if shape == 'riskscore':
         return (
-            1.5 * np.sin(0.6 * risk_index(covariates))
-            - 0.4 * covariates['L_M6']
-            + 0.4 * covariates['L_M7']
-            - 0.3 * covariates['L_M8']
-            + 0.3 * covariates['L_M9']
+            1.5 * np.sin(.6 * risk_index(covariates))
+            - .4 * covariates['L_M6']
+            + .4 * covariates['L_M7']
+            - .3 * covariates['L_M8']
+            + .3 * covariates['L_M9']
         )
     if shape == 'smooth':
         return (
             1.2 * np.sin(covariates['L_M1'] + covariates['L_M2'])
-            + 0.8 * np.tanh(covariates['L_M3'] * covariates['L_M4'])
-            + 0.8
+            + .8 * np.tanh(covariates['L_M3'] * covariates['L_M4'])
+            + .8
             * np.sin(covariates['L_M1'])
             * np.cos(covariates['L_M5'])
             * (2 * covariates['L_M6'] - 1)
-            + 0.6 * np.cos(covariates['L_M2'] - covariates['L_M3']) * covariates['L_O']
+            + .6 * np.cos(covariates['L_M2'] - covariates['L_M3']) * covariates['L_O']
             + _binary_part(covariates)
-            - 0.5
+            - .5
         )
     linear_predictor = (
-        0.5 * covariates['L_M1']
-        - 0.5 * covariates['L_M2']
-        + 0.4 * covariates['L_M3']
-        - 0.4 * covariates['L_M4']
-        + 0.3 * covariates['L_M5']
+        .5 * covariates['L_M1']
+        - .5 * covariates['L_M2']
+        + .4 * covariates['L_M3']
+        - .4 * covariates['L_M4']
+        + .3 * covariates['L_M5']
         + _binary_part(covariates)
     )
     if shape == 'interactions':
         linear_predictor = linear_predictor + (
-            0.6 * covariates['L_M1'] * covariates['L_M2']
-            - 0.8 * covariates['L_M3'] * covariates['L_M6']
-            + 0.8 * covariates['L_O'] * covariates['L_M7']
-            - 0.5 * covariates['L_M4'] * covariates['L_M5']
-            + 0.6 * covariates['L_M1'] * covariates['L_M4'] * covariates['L_M8']
-            - 0.3
+            .6 * covariates['L_M1'] * covariates['L_M2']
+            - .8 * covariates['L_M3'] * covariates['L_M6']
+            + .8 * covariates['L_O'] * covariates['L_M7']
+            - .5 * covariates['L_M4'] * covariates['L_M5']
+            + .6 * covariates['L_M1'] * covariates['L_M4'] * covariates['L_M8']
+            - .3
         )
     return linear_predictor
 
@@ -163,10 +163,10 @@ def covariate_linear_predictor(covariates, shape):
 def outcome_linear_predictor(covariates, shape):
     """(n,) outcome logit: -0.5 + A + f(c) - 0.5 A L_M1; c also maps 'A'."""
     return (
-        -0.5
+        -.5
         + covariates['A']
         + covariate_linear_predictor(covariates, shape)
-        - 0.5 * covariates['A'] * covariates['L_M1']
+        - .5 * covariates['A'] * covariates['L_M1']
     )
 
 

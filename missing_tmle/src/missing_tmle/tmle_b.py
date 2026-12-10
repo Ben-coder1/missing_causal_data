@@ -93,7 +93,8 @@ def target_outcome_predictions(outcome, exposure, confounders, observed_confound
                                complete_case, all_confounders_observed, target_exposures, models,
                                initial_outcome_predictions,
                                link_function_suite, tolerance=None, residual_tolerance=1e-8):
-    """Step 3: solve one fluctuation per target and update T_q where all of confounders is observed.
+    """Step 3: solve one fluctuation per target and update the outcome predictions where all
+    confounders are observed.
 
     For target a_j the fluctuation is fitted only on complete cases with
     exposure = a_j, with offset g(initial_outcome_predictions) and weight
@@ -118,7 +119,7 @@ def target_outcome_predictions(outcome, exposure, confounders, observed_confound
         n_missing_confounders stage models.
     initial_outcome_predictions -- (n, n_targets) initial predictions from predict_initial_outcome,
         filled on all_confounders_observed.
-    link_function_suite -- resolved link function suite; uses g, inverse_link and
+    link_function_suite -- resolved link function suite; uses link, inverse_link and
         estimate_fluctuation.
     tolerance -- absolute tolerance on each fluctuation, passed to the solver;
         None lets the built-in solvers use 1e-8 (default None).
@@ -180,7 +181,7 @@ def target_outcome_predictions(outcome, exposure, confounders, observed_confound
         if not np.isfinite(
             targeted_outcome_predictions[all_confounders_observed, target_index]
         ).all():
-            raise ValueError('The inverse link overflowed or produced nonfinite T_q predictions.')
+            raise ValueError('The inverse link overflowed or produced nonfinite outcome predictions.')
         warn_inverse_link_boundaries(
             targeted_outcome_predictions[all_confounders_observed, target_index],
             link_function_suite['inverse_link'],
@@ -217,7 +218,7 @@ def fit_previous_stage(targeted_current_stage, observed_confounders, missing_con
         there.
     """
     if not 1 <= stage <= missing_confounders.shape[1]:
-        raise ValueError('k must be between 1 and the number of missing_confounders columns.')
+        raise ValueError('stage must be between 1 and the number of missing_confounders columns.')
     selected = observed_through_stage[:, stage]
     if not selected.any():
         raise ValueError(f'No subjects have the first {stage} confounders observed.')
@@ -261,7 +262,7 @@ def target_previous_stage(targeted_current_stage, initial_previous_stage, previo
     stage -- the stage whose updated predictions are the response, 1, ..., n_missing_confounders.
     models -- fitted probability models; models['confounder_observed'] must hold all
         n_missing_confounders stage models, of which the first k are used.
-    link_function_suite -- resolved link function suite; uses g, inverse_link and
+    link_function_suite -- resolved link function suite; uses link, inverse_link and
         estimate_fluctuation.
     tolerance -- absolute tolerance on each fluctuation, passed to the solver;
         None lets the built-in solvers use 1e-8 (default None).
@@ -275,7 +276,7 @@ def target_previous_stage(targeted_current_stage, initial_previous_stage, previo
     diagnostics -- list of n_targets dictionaries from check_fluctuation_solution.
     """
     if not 1 <= stage <= missing_confounders.shape[1]:
-        raise ValueError('k must be between 1 and the number of missing_confounders columns.')
+        raise ValueError('stage must be between 1 and the number of missing_confounders columns.')
     if len(models['confounder_observed']) != missing_confounders.shape[1]:
         raise ValueError('There must be one fitted confounder_observed_model per missing_confounders column.')
     selected = observed_through_stage[:, stage]
@@ -351,7 +352,7 @@ def TMLEB(outcome, exposure, observed_confounders, missing_confounders, target_e
     the exposure, exposure_observed and all n_missing_confounders confounder_observed models. Step 4
     is a backward loop over k = n_missing_confounders, ..., 1, alternating regression (A) and
     targeting (B); each A step uses the preceding updated predictions, and B expands predictions
-    from C_k to C_(k-1). Step 5 averages the final T_0 predictions over all subjects.
+    from C_k to C_(k-1). Step 5 averages the final targeted baseline predictions over all subjects.
 
     Keyword arguments:
     outcome -- (n,) outcome, fully observed and finite.
@@ -394,7 +395,7 @@ def TMLEB(outcome, exposure, observed_confounders, missing_confounders, target_e
     estimates -- by default, a (n_targets,) array in the order of target_exposures, the mean of
         targeted_baseline_predictions over all subjects.
     With return_inference=True, a dictionary with estimates, se, ci_lower,
-        ci_upper, ci_level, influence and a, as in TMLEA.
+        ci_upper, ci_level, influence and target_exposures, as in TMLEA.
     With return_intermediates=True, a dictionary with all of those keys and
         targeting_diagnostics: step_3 (one diagnostic per target) and step_4
             (a dictionary keyed by the updated stage r, one diagnostic per
@@ -518,7 +519,8 @@ def TMLEB(outcome, exposure, observed_confounders, missing_confounders, target_e
         link_function_suite, tolerance, residual_tolerance,
     )
 
-    # Step 4: alternate exposure and B, feeding each updated stage into the next fit.
+    # Step 4: alternate regression (A) and targeting (B), feeding each updated stage into the next
+    # fit.
     backward_models = {}
     initial_stage_predictions = {n_missing_confounders: initial_outcome_predictions}
     targeted_stage_predictions = {n_missing_confounders: targeted_outcome_predictions}

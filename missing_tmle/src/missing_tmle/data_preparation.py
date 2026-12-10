@@ -7,14 +7,14 @@ import pandas as pd
 def split_confounders(confounders):
     """Split confounder columns into observed_confounders and missing_confounders.
 
-    exposure column belongs to missing_confounders if ANY entry is missing
+    A column belongs to missing_confounders if ANY entry is missing
     (including a column that is entirely missing). Rows and column order are preserved; nothing is
     imputed or dropped. Missingness uses pandas.isna (NaN, None, pd.NA, NaT); by
     default infinity is not classified as missing. This does not encode categorical variables.
 
     Example:
-        observed_confounders, missing_confounders =
-        split_confounders(data[['age', 'income', 'education']])
+        observed_confounders, missing_confounders = split_confounders(
+            data[['age', 'income', 'education']])
 
     Keyword arguments:
     confounders -- the confounders only, excluding exposure and outcome: a DataFrame, a 2D

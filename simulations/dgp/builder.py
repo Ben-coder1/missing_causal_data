@@ -25,10 +25,10 @@ and to find which covariates the truth depends on.
                   structure='joint', missingness={'R': ...})
     data = sc.simulate(rng, n)     # ObservedData, as every method expects
     sc(rng, n)                     # same thing (scenarios are callables)
-    sc.truth(a=1)                  # E(Y^a): exact if the covariates the
+    sc.truth(target_exposure=1)    # E(Y^a): exact if the covariates the
                                    # outcome depends on are all discrete,
                                    # otherwise Monte Carlo
-    sc.truth_details(a=1)          # value, method, Monte Carlo SE
+    sc.truth_details(target_exposure=1)  # value, method, Monte Carlo SE
     sc.diagnostics()               # missing shares, probability ranges
 
 Draw order is covariates, A, missingness indicators (in structure order),
@@ -595,8 +595,8 @@ class Scenario:
 
         Returns:
         dict with 'scenario', 'identification' ('joint', 'A' or 'B'),
-        'L_O_names', 'L_M_names', 'lm1_col'/'lm2_col' when the L_M names
-        include the paper's L_M1/L_M2 (their column positions in L_M), and
+        'observed_confounder_names', 'missing_confounder_names', 'lm1_col'/'lm2_col' when the L_M
+        names include the paper's L_M1/L_M2 (their column positions in L_M), and
         the extra meta given at construction (which overrides these keys).
         """
         meta = {'scenario': self.name, 'identification': self.structure,

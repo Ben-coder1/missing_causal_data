@@ -136,7 +136,7 @@ def CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, target
         random_state=0) stratifies on the same strata; GroupKFold(5) with
         groups keeps clusters together, though the standard errors still treat
         rows as independent. Every training set needs complete cases with each
-        target in a (default 5).
+        target in target_exposures (default 5).
     random_state -- seed or numpy Generator for the stratified fold assignment,
         used only when folds is an integer (default None).
     estimators -- as in TMLEB; each fold fits its own copies (default None).
@@ -164,9 +164,9 @@ def CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, target
 
     Returns:
     estimates -- by default, a (n_targets,) array in the order of target_exposures, the mean of the
-        held-out targeted T_0 predictions.
+        held-out targeted baseline predictions.
     With return_inference=True, a dictionary with estimates, se, ci_lower,
-        ci_upper, ci_level, influence and a, as in TMLEB.
+        ci_upper, ci_level, influence and target_exposures, as in TMLEB.
     With return_intermediates=True, a dictionary with TMLEB's keys plus
         folds: the (n,) fold labels;
         columns_per_stage: list of n_missing_confounders counts; entry k-1 is the number of

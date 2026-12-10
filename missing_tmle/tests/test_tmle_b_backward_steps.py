@@ -66,9 +66,9 @@ class BackwardStepTests(unittest.TestCase):
             with self.subTest(stage=stage):
                 selected = observed_through_stage[:, stage]
                 pseudo = expit(
-                    0.2
-                    + 0.25 * observed_confounders[:, 0]
-                    + 0.3 * missing_confounders[:, stage - 1]
+                    .2
+                    + .25 * observed_confounders[:, 0]
+                    + .3 * missing_confounders[:, stage - 1]
                 )
                 targeted_current_stage = np.column_stack((pseudo, .15 + .6 * pseudo))
                 targeted_current_stage[~selected] = np.nan

@@ -46,7 +46,7 @@ def predict_initial_outcome(outcome_model, confounders, all_confounders_observed
 
     Returns:
     initial_outcome_predictions -- (n, n_targets) array; column j holds the predictions at exposure
-        = a[j] on the all_confounders_observed rows and NaN elsewhere.
+        = target_exposures[j] on the all_confounders_observed rows and NaN elsewhere.
     """
     initial_outcome_predictions = np.full((len(confounders), len(target_exposures)), np.nan)
     for target_index, target_exposure in enumerate(target_exposures):

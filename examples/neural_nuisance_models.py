@@ -34,10 +34,10 @@ def main():
     outcome = rng.binomial(
         1,
         expit(
-            -0.7
-            + 0.4 * exposure
-            + 0.5 * missing_confounders[:, 0]
-            + 0.3 * observed_confounders[:, 0]
+            -.7
+            + .4 * exposure
+            + .5 * missing_confounders[:, 0]
+            + .3 * observed_confounders[:, 0]
         ),
     )
     all_confounders_observed = rng.random(n) < expit(1.2 + .4 * observed_confounders[:, 0])

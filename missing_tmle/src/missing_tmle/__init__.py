@@ -10,7 +10,8 @@ Main entry points:
 
 Example:
     from missing_tmle import TMLEA
-    estimates = TMLEA(outcome, exposure, observed_confounders, missing_confounders, a=[0, 1])
+    estimates = TMLEA(outcome, exposure, observed_confounders, missing_confounders,
+                      target_exposures=[0, 1])
 """
 
 from .tmle_a import TMLEA

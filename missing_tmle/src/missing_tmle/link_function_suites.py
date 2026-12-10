@@ -136,7 +136,7 @@ def _solve_fluctuation(weighted_outcome_sum, offset, weights, inverse_link, tole
     offset = np.asarray(offset, dtype=float)
     weights = np.asarray(weights, dtype=float)
     if weighted_outcome_sum.ndim != 0 or not np.isfinite(weighted_outcome_sum):
-        raise ValueError('k must be a finite scalar weighted-sum target.')
+        raise ValueError('weighted_outcome_sum must be a finite scalar weighted-sum target.')
     if offset.ndim != 1 or offset.size == 0 or weights.shape != offset.shape:
         raise ValueError('offset and weights must be nonempty 1D arrays of equal length.')
     if not (np.isfinite(offset).all()
@@ -290,7 +290,7 @@ def check_fluctuation_solution(weighted_outcome_sum, offset, weights, fluctuatio
     error = abs(float(difference))
     if not np.isfinite(error) or error > residual_tolerance:
         raise RuntimeError(
-            f'Epsilon solution failed: weighted-mean error {error:.3g} '
+            f'Fluctuation solution failed: weighted-mean error {error:.3g} '
             f'exceeds residual_tolerance={residual_tolerance:.3g}.'
         )
     return {

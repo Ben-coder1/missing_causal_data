@@ -35,18 +35,18 @@ def simulate(n, seed, n_missing_confounders=2, joint=False):
     rng = np.random.default_rng(seed)
     observed_confounders = rng.normal(size=(n, 2))
     missing_confounders = (
-        rng.normal(size=(n, n_missing_confounders)) + 0.5 * observed_confounders[:, :1]
+        rng.normal(size=(n, n_missing_confounders)) + .5 * observed_confounders[:, :1]
     )
     exposure = rng.binomial(
-        1, expit(-0.2 + 0.5 * observed_confounders[:, 0] - 0.4 * missing_confounders[:, 0])
+        1, expit(-.2 + .5 * observed_confounders[:, 0] - .4 * missing_confounders[:, 0])
     ).astype(float)
     outcome = rng.binomial(
         1,
         expit(
-            -0.5
+            -.5
             + exposure
-            + 0.4 * observed_confounders[:, 1]
-            + 0.5 * missing_confounders.sum(axis=1)
+            + .4 * observed_confounders[:, 1]
+            + .5 * missing_confounders.sum(axis=1)
         ),
     ).astype(float)
     if joint:
@@ -65,13 +65,13 @@ def truth(target_exposure, n_missing_confounders=2, n=2_000_000, seed=99):
     rng = np.random.default_rng(seed)
     observed_confounders = rng.normal(size=(n, 2))
     missing_confounders = (
-        rng.normal(size=(n, n_missing_confounders)) + 0.5 * observed_confounders[:, :1]
+        rng.normal(size=(n, n_missing_confounders)) + .5 * observed_confounders[:, :1]
     )
     return expit(
-        -0.5
+        -.5
         + target_exposure
-        + 0.4 * observed_confounders[:, 1]
-        + 0.5 * missing_confounders.sum(axis=1)
+        + .4 * observed_confounders[:, 1]
+        + .5 * missing_confounders.sum(axis=1)
     ).mean()
 
 

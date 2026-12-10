@@ -1,9 +1,9 @@
 """Method registry.
 
-Each method is f(data, models, a=1, rng=None) -> dict with 'estimate' (and
+Each method is f(data, models, target_exposure=1, rng=None) -> dict with 'estimate' (and
 optionally 'if_se'), where data is a dgp.ObservedData, models the dict from
 nuisance.choose_models (keys outcome, backward, exposure, exposure_observed,
-confounder_observed, and optionally probability_bound), a the exposure level,
+confounder_observed, and optionally probability_bound), target_exposure the exposure level,
 and rng a numpy Generator for methods that draw random numbers (MI, CVTMLE's
 folds). A bare name ('ICE') uses the variant matching the scenario's
 identifying assumption; a suffixed name ('ICE-A', 'TMLE-B') forces that
