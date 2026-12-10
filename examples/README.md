@@ -1,32 +1,51 @@
 # Neural nuisance-model examples
 
-Run `python examples/neural_nuisance_models.py` from the repository root.
-Dependencies: NumPy, SciPy, scikit-learn, and statsmodels.
+The data-generating settings, nuisance models, and tuning parameters in these
+examples were chosen solely to demonstrate package functionality. The scripts
+show how to call the four estimators in `missing_tmle` and supply your own
+nuisance models, including scikit-learn estimators and pipelines, through the
+`estimators` argument. For statistical studies, see the
+[simulations folder](../simulations/README.md).
 
-The script calls the existing TMLEA method twice on the same simulated data:
+## Run the examples
 
-1. Neural classifiers for the exposure, exposure_observed, and confounder_observed
-   probability models; logistic outcome regressions.
-2. The same neural classifiers plus sigmoid-output neural outcome regressions.
+From the repository root, activate your Python environment and install the
+package once. Then run any of the four scripts in that same environment.
 
-Estimator dictionary entries accept either existing names or model objects.
-Models must implement `fit` and `predict_proba`, and expose `classes_` after
-fitting. Scikit-learn objects are cloned unfitted before use; other objects
-are deep-copied. The caller's objects are not fitted in place. Names and
-objects can be mixed in one dictionary.
+```sh
+python -m pip install -e ./missing_tmle
 
-The link-function suite's `regression` entry also accepts a model object.
-Its `predict` method must return outcome means, not class labels or logits.
-The shared model choice is copied separately for the initial outcome fit and
-each target's backward regression. Stage-specific overrides remain available.
+python examples/neural_nuisance_models_tmle_a.py
+python examples/neural_nuisance_models_tmle_b.py
+python examples/neural_nuisance_models_cv_tmle_a.py
+python examples/neural_nuisance_models_cv_tmle_b.py
+```
 
-An ordinary `MLPClassifier` cannot fit step 4's fractional responses.
-`neural_regression.py` demonstrates an adapter with a sigmoid output and
-cross-entropy supporting responses anywhere in [0, 1]. It is a small NumPy
-network trained with SciPy L-BFGS, requiring no PyTorch/TensorFlow dependency.
-It accepts TMLEA's explicit intercept column; its scaler centers that constant
-column to zero and the network provides its own bias parameters.
+On Windows, if `python` opens the Microsoft Store, use the Python executable
+from your environment directly. For a virtual environment named `.venv`, replace
+`python` with `.\.venv\Scripts\python.exe` in the commands above.
 
-These examples demonstrate API compatibility, not guaranteed accuracy or
-valid confidence intervals. They use in-sample nuisance fits without
-cross-fitting. Models should be tuned and evaluated for the application.
+## What the two runs compare
+
+Each script fits the estimator named in its filename twice on one simulated
+dataset. Both runs use the same neural classifier choices for the exposure and
+observation probability models. They differ in how they fit the outcome and
+backward regressions.
+
+| Terminal output | Outcome and backward regressions |
+|---|---|
+| `Neural pi / logistic outcomes` | The package's default logistic regressions |
+| `Neural pi / neural outcomes` | Neural regressions supplied through the `outcome` and `backward` keys in `estimators` |
+
+The neural run uses `FractionalClassifierRegressor` to let an `MLPClassifier`
+fit the fractional responses in the backward regression.
+
+Each run prints three estimated outcome rates, for assigning everyone exposure
+level 2, 0, or 1, in that order. Each CV run uses five folds for cross-fitting.
+
+Each script has a `generate_data()` function that simulates 2,000 rows with a
+binary outcome, a three-level exposure, and two fully observed covariates.
+The A examples generate one partially observed confounder. The B examples
+generate two so they can demonstrate sequential observation models. The A
+scripts use the same data as each other, as do the B scripts. In each script,
+the `# missing_tmle package call` comment in `main()` marks the estimator call.
