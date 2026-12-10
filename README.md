@@ -66,7 +66,7 @@ On macOS, Linux, or Windows with WSL:
 ```bash
 python3.13 -m venv .venv
 source .venv/bin/activate
-make install PY=python
+make install
 ```
 
 To create and activate a native Windows Python environment in PowerShell:
@@ -177,7 +177,7 @@ run folder in `simulations/results`, raw.csv included, which git cannot restore.
 | `make summarize` | tables and heatmaps for every run folder |
 | `make visualize` | violin plots for every run folder |
 | `make tmle-learner` | TMLE-A/TMLE-B on `STUDY` with the probability models from `LEARNER`: 100 datasets, no bootstrap, influence-function CIs (always runs). `LEARNER` applies to studies without their own learner list, such as `paper_replication` |
-| `make compare-original` | the package against the authors' R code on their datasets (needs R and the authors' R packages) |
+| `make compare-original` | the package against the authors' R code on their datasets (needs R and the authors' R packages)|
 | `make clean` | forget which steps are finished (results are kept) |
 | `make clean-smoke` | delete smoke-test results |
 | `make full_clean` | `make clean`, then delete everything in `simulations/results` (raw.csv files are not in git, so they are gone for good) |

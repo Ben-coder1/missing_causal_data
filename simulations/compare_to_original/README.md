@@ -4,17 +4,16 @@ Checks that the package's TMLE-A / TMLE-B give the same estimate as the
 authors' released R scripts on **their own simulated datasets** (same
 `datagen.R`, same seeds), dataset by dataset.
 
-```
-make compare-original PY=$PWD/.venv/bin/python   # from the repository root
-```
+The comparison uses R to generate the datasets and run the authors' estimators.
+Install R, make sure `Rscript` is on your `PATH`, and install the R packages
+loaded by the [original scripts](original_R/).
 
-or step by step, from this folder:
+After running `make install`, run this command from the repository root. See
+the [root README](../../README.md) for virtual environment setup and other Make
+commands.
 
-```
-Rscript export_R.R data 1000        # their datasets (base R only)
-Rscript export_R.R estimates 1000   # their per-dataset estimates (needs their R packages)
-python run_package.py --reps 1000   # the package on the same datasets, same formulas
-python compare.py                   # results/compare_summary.md
+```bash
+make compare-original
 ```
 
 ## Contents
@@ -32,21 +31,3 @@ python compare.py                   # results/compare_summary.md
 - `compare.py`: max/mean |R - package|, correlation, bias and empirical SE per
   scenario x spec; lists every dataset with |diff| > 1e-4.
 
-## Which R folder is which paper scenario
-
-Checked from each folder's `datagen.R` against Section 5 of the paper:
-
-| Paper | Folder | Missingness |
-|---|---|---|
-| Scenario I (MAR) | `MAR_simulation_study` | one R for A and L_M, depends on L_O |
-| Scenario II (I_A) | `MNAR2_simulation_study` | separate R_A and joint R_L; R_A depends on A and L_M |
-| Scenario III (I_B) | `MNAR3_monotone_simulation_tudy` | separate R_A, R_L1, R_L2; R_L2 depends on L_M1 |
-| not in Table 3 | `MNAR1_simulation_study` | one R for A and L_M, depends on an unmeasured U2 |
-
-Specifications map to scripts as: correct = `tmle.R`, misspecified outcome =
-`*isspecify/tmle_mis_out.R`, misspecified exposure = `*isspecify/tmle_mis_ipw.R`.
-In Scenario II the misspecified-exposure script also misspecifies pi_RA
-(`RA ~ LO + LM2`).
-
-Their R estimator scripts load geepack, ResourceSelection, ltmle,
-SuperLearner, lme4, glm2, mice, data.table, doParallel and foreach.
