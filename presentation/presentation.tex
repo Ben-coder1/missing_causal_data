@@ -21,6 +21,9 @@
 \end{frame}
 
 \begin{frame}{Setup and notation}
+  \textbf{Estimand.} $\psi(a) = \mathbb{E}[Y^a]$ is the mean outcome if everyone
+  received exposure $a$.
+
   \begin{itemize}
     \item $R_A = 1$ when the exposure $A$ is observed
     \item $R_L = 1$ when the covariates $L$ are observed
@@ -35,6 +38,7 @@
     T_1(L)          &= E(Y \mid A = a, R = 1, L) \\
     T_0(L_O)        &= E\{T_1(L) \mid L_O, R_L = 1\}
   \end{align*}
+  $\mathbb{E}[Y^a] = \mathbb{E}[T_0(L_O)]$
 \end{frame}
 
 \begin{frame}{TMLE-A algorithm}
@@ -171,7 +175,7 @@ def CVTMLEA / CVTMLEB(outcome, exposure, observed_confounders, missing_confounde
   {\footnotesize
   \textbf{Outcome.} The main-effects logit is misspecified for both methods because it omits interactions.\\
   \textbf{Exposure.} Only the three-way spline and the MLP allow the true three-way effects.\\
-  \textbf{Missingness.} Joint MAR. All learners can represent $\operatorname{logit}P(R=1\mid L_O)=1.704-1.5L_O$.
+  \textbf{Missingness.} Joint MAR. $P(R=1\mid L_O)=\operatorname{logit}^{-1}(1.704-1.5L_O)$.
   \par}
 
   \vspace{0.3em}
