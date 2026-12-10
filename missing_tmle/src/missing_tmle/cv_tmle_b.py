@@ -1,16 +1,13 @@
 """Cross-fitted TMLE-B (CV-TMLE version of Algorithm 2)."""
 
 import numpy as np
-from .probability_helpers import add_note, resolve_estimators
+from .probability_helpers import add_note, fit_confounder_observed_model, resolve_estimators
 from .link_function_suites import (
     LOGISTIC_LINK_FUNCTION_SUITE, estimate_logistic_regression, resolve_regression,
     estimate_fluctuation_brent,
 )
 from .influence_functions import influence_cross_fitted, wald_inference
 from .cross_fitting import make_folds, default_strata, cross_fit_missing_data_tmle
-# TMLE-A's confounder_observed model fit takes any indicator and predictors, so it is reused
-# unchanged for each stage.
-from .tmle_a import fit_confounder_observed_models as fit_one_confounder_observed_model
 
 
 def columns_per_stage(lookback, n_missing_confounders):
@@ -87,7 +84,7 @@ def fit_confounder_observed_models(observed_confounders, missing_confounders,
         if not rows.any():
             raise ValueError(f'No subjects have all confounders preceding stage {stage} observed.')
         try:
-            models.append(fit_one_confounder_observed_model(
+            models.append(fit_confounder_observed_model(
                 observed_through_stage[rows, stage],
                 np.column_stack((observed_confounders[rows],
                                  missing_confounders[rows, :stage_column_counts[stage - 1]])),

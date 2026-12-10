@@ -1,9 +1,10 @@
 """TMLE-A for multiple discrete exposure targets (Algorithm 1)."""
 
 import numpy as np
-from .model_dictionaries import AlwaysObserved
 from .probability_helpers import (
-    make_estimator, fit_exposure_model, fit_exposure_observed_model, fit_probability_model,
+    fit_confounder_observed_model as fit_confounder_observed_models,
+    fit_exposure_model,
+    fit_exposure_observed_model,
     inverse_targeting_weights,
     predict_class_probability,
     resolve_estimators,
@@ -15,31 +16,6 @@ from .link_function_suites import (
     warn_inverse_link_boundaries,
 )
 from .influence_functions import influence_tmle_a, wald_inference
-
-
-def fit_confounder_observed_models(all_confounders_observed, observed_confounders, estimator):
-    """Fit the confounder-observation model,
-    P(all_confounders_observed = 1 | observed_confounders), on all subjects.
-
-    If every subject is observed, AlwaysObserved is returned instead and no
-    model is fitted. CVTMLEB reuses this function for each of its stages, with
-    other indicators and predictors.
-
-    Keyword arguments:
-    all_confounders_observed -- (n,) boolean mask of rows with every missing_confounders column
-        observed (the response).
-    observed_confounders -- (n, n_observed_confounders) fully observed confounders (the predictors).
-    estimator -- registered name or model object with fit and predict_proba.
-
-    Returns:
-    confounder_observed_model -- model fitted to boolean observation labels (or AlwaysObserved),
-        predicting from observed_confounders; predict_class_probability finds class True by
-        label.
-    """
-    if all_confounders_observed.all():
-        return AlwaysObserved()
-    return fit_probability_model(make_estimator(estimator), observed_confounders,
-                                 all_confounders_observed, 'confounder_observed_model')
 
 
 def fit_baseline_model(targeted_outcome_predictions, observed_confounders, all_confounders_observed,

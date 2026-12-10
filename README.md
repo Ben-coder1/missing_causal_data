@@ -1,16 +1,20 @@
 # Causal effects with a missing exposure and missing confounders
 
-This repository has two parts:
+The repository has two main parts and a small set of examples.
 
-- **`missing_tmle/`**: `missing_tmle`, a Python package (Python 3.10 or
-  later) that estimates E(Y^a) when the exposure A and some confounders can be
-  missing. It implements the TMLE-A and TMLE-B estimators of Wen and McGee,
+- **`missing_tmle/`** is a Python package (Python 3.10 or later) for
+  estimating E(Y^a), the expected outcome if everyone received the target
+  exposure level a. It handles missing exposures and confounders under the
+  paper's assumptions, including settings where data are missing not at random.
+  It implements the TMLE-A and TMLE-B estimators of Wen and McGee,
   "Estimating average causal effects with incomplete exposure and
-  confounders" (Journal of Causal Inference; the paper is
-  `10.1515_jci-2023-0083.pdf`), and cross-fitted versions of both.
-- **`simulations/`**: a Python recreation of the paper's simulation study
-  (Table 3), plus new studies that test the estimators with flexible probability models
-  on richer data-generating processes.
+  confounders" (Journal of Causal Inference), and cross-fitted versions of both.
+  It supports a range of nuisance learners, including scikit-learn models.
+- **`simulations/`** recreates the paper's Table 3 simulation study in
+  Python and adds studies with different learners, data-generating processes,
+  and combinations of model misspecification.
+- **`examples/`** contains worked examples of custom nuisance learners,
+  including scikit-learn pipelines and neural-network models.
 
 ## The package
 
@@ -25,34 +29,77 @@ estimates = TMLEA(outcome, exposure, observed_confounders, missing_confounders,
 ```
 
 The outcome Y (`outcome`) and the confounders L_O (`observed_confounders`)
-are always observed; the exposure A (`exposure`) and the confounders L_M
-(`missing_confounders`) may be missing (`np.nan`). The package provides:
+are always observed. Use `np.nan` for missing values in the exposure A
+(`exposure`) and the confounders L_M (`missing_confounders`).
 
-- **TMLE-A** (`TMLEA`): for the paper's first two missingness structures,
-  where A and L_M are observed together (MAR) or A and L_M have separate
-  observation indicators.
-- **TMLE-B** (`TMLEB`): for the third structure, where each L_M column has its
-  own observation indicator. The order of the L_M columns you supply is the
-  observation sequence: a value after a missing column is treated as missing.
-- **CV-TMLE-A and CV-TMLE-B** (`CVTMLEA`, `CVTMLEB`): cross-fitted versions,
-  where every nuisance model is fitted on the other folds. They are
-  implemented similarly to the CV-TMLE of Zheng and van der Laan (2011), but
-  for TMLE-A and TMLE-B. The paper mentions cross-fitting in one sentence.
+- **TMLE-A** (`TMLEA`) is a TMLE designed for missing exposures and
+  covariates. It treats the potentially missing covariates as one group.
+- **TMLE-B** (`TMLEB`) extends TMLE-A by giving each potentially missing
+  covariate its own observation indicator. Observation at each step can depend
+  on the always-observed confounders and earlier covariate values. Supply the
+  columns in observation order. After the first missing value in a row,
+  later values are treated as missing.
+- **CV-TMLE-A and CV-TMLE-B** (`CVTMLEA`, `CVTMLEB`) are the cross-fitted
+  versions of TMLE-A and TMLE-B.
 - Standard errors and confidence intervals from the influence functions, and
   `contrast` for differences such as E(Y^1) - E(Y^0).
-- scikit-learn models for the probability models (exposure, exposure_observed, confounder_observed) and for the
-  outcome and backward regressions, with `FractionalClassifierRegressor` for
-  the backward regressions' fractional responses.
+- Use scikit-learn learners or supply custom estimators for the exposure and
+  observation probabilities, outcome model, and backward regressions.
+  `FractionalClassifierRegressor` adapts compatible classifiers for the
+  backward regressions' fractional responses.
 
-[`missing_tmle/README.md`](missing_tmle/README.md) documents the
-interface: the requirements on each model, which columns and rows each
-nuisance model receives, cross-fitting folds, and how to run the package's
-tests. [`examples/`](examples/README.md) shows neural-network nuisance models.
+Run `make test-package` from the repository root to run the package tests.
+The [package README](missing_tmle/README.md) documents the model interfaces,
+the columns and rows each nuisance model receives, and the cross-fitting
+options. The [examples](examples/README.md) show how to supply custom learners.
 
 ## The simulations
 
-[`simulations/README.md`](simulations/README.md) describes the
-data-generating processes, methods and learners in full. The studies are:
+### Set up the simulation environment
+
+Create and activate a virtual environment from the repository root, then use
+`make install` to install the pinned simulation dependencies. The pins were
+checked with Python 3.13.
+
+On macOS, Linux, or Windows with WSL:
+
+```bash
+python3.13 -m venv .venv
+source .venv/bin/activate
+make install PY=python
+```
+
+To create and activate a native Windows Python environment in PowerShell:
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+The Make simulation targets use Unix shell commands. On Windows, run them
+from WSL with the Bash setup above.
+
+### Run a study
+
+- **Full Table 3 replication.** `make paper-replication-boot` runs 1,000
+  datasets per scenario with 1,000 bootstrap resamples per dataset. This can
+  take days on a laptop, largely because of multiple imputation.
+- **Quick Table 3 replication.** `make paper-replication` skips the
+  bootstrap and uses influence-function confidence intervals for TMLE.
+  It took 22 minutes on 10 cores.
+- **All no-bootstrap studies.** `make all` runs the Table 3 replication,
+  the D1-D4 family studies, and the ten-covariate studies, then generates
+  summary tables, coverage heatmaps, and violin plots.
+- **Quick route to the ten-covariate violin plots.** Run `make many-covariates-large-n`
+  followed by `make visualize` to generate the
+  [TMLE-A](simulations/results/many_covariates/many_covariates_large_n_r250_b0/violins_by_n_main_effects_TMLE.png)
+  and [CV-TMLE-A](simulations/results/many_covariates/many_covariates_large_n_r250_b0/violins_by_n_main_effects_CVTMLE.png)
+  violin plots with a main-effects outcome model. This no-bootstrap run uses
+  250 datasets per scenario at each of n = 5,000 and 10,000. Its runtime
+  depends on the hardware and number of workers.
+
+See the [simulation README](simulations/README.md) for details on the
+data-generating processes, methods, and learners. The studies include:
 
 - **Table 3 replication.** E(Y^1) at n = 2,500 in Scenarios I, II and III
   (one per missingness structure), under the correct, misspecified-outcome and
@@ -82,9 +129,10 @@ data-generating processes, methods and learners in full. The studies are:
   regression), `spline`, `spline_int2` and `spline_int3` (penalized spline
   logistic regression with up to three-way interactions).
 
-Each run writes `raw.csv`, summary tables (bias, SE, coverage, next to the
-paper's values for Table 3) and heatmaps to a folder under
-`simulations/results/`.
+Each run writes `raw.csv` under `simulations/results/`. Run `make summarize`
+to create coverage heatmaps and tables of bias, standard error, and coverage.
+The replication table includes the paper's values for comparison. Run
+`make visualize` to create violin plots of the estimates across simulated datasets.
 
 ## Make commands
 
@@ -114,7 +162,7 @@ run folder in `simulations/results`, raw.csv included, which git cannot restore.
 | `make test-package` | the package's own tests, with pytest; the slow Monte Carlo tests are skipped |
 | `make test-package-slow` | every package test, including the slow Monte Carlo ones (`RUN_SLOW=1`) |
 | `make smoke` | 4 datasets x 10 bootstraps for `STUDY`: checks the pipeline end to end (always runs) |
-| `make paper-replication` | 1,000 datasets, no bootstrap; TMLE gets influence-function CIs |
+| `make paper-replication` | 1,000 datasets, no bootstrap, influence-function CIs for TMLE |
 | `make paper-replication-boot` | the paper's scale, 1,000 datasets x 1,000 bootstraps (days on a laptop, because of MI) |
 | `make paper-replication-boot-small` | 100 datasets x 100 bootstraps |
 | `make paper-replication-no-mi` | the replication without MI, 1,000 datasets, no bootstrap |

@@ -1,14 +1,13 @@
 """Cross-fitted TMLE-A (CV-TMLE version of Algorithm 1)."""
 
 import numpy as np
-from .probability_helpers import resolve_estimators
+from .probability_helpers import fit_confounder_observed_model, resolve_estimators
 from .link_function_suites import (
     LOGISTIC_LINK_FUNCTION_SUITE, estimate_fluctuation_brent,
     estimate_logistic_regression, resolve_regression,
 )
 from .influence_functions import influence_cross_fitted, wald_inference
 from .cross_fitting import make_folds, default_strata, cross_fit_missing_data_tmle
-from .tmle_a import fit_confounder_observed_models
 
 
 def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target_exposures, folds=5,
@@ -137,9 +136,10 @@ def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target
     fit = cross_fit_missing_data_tmle(
         outcome, exposure, observed_confounders, missing_confounders, target_exposures,
         observed_through_stage, [0, missing_confounders.shape[1]], labels,
-        lambda train: [fit_confounder_observed_models(all_confounders_observed[train],
-                                                      observed_confounders[train],
-                                                      estimator_choices['confounder_observed'])],
+        lambda train: [fit_confounder_observed_model(
+            all_confounders_observed[train], observed_confounders[train],
+            estimator_choices['confounder_observed'],
+        )],
         estimator_choices, link_function_suite,
         [link_function_suite['estimate_backward_model']], tolerance, residual_tolerance,
     )

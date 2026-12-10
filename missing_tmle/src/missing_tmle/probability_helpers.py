@@ -140,6 +140,19 @@ def fit_exposure_observed_model(exposure_observed, confounders, all_confounders_
                                  'exposure_observed_model')
 
 
+def fit_confounder_observed_model(all_confounders_observed, observed_confounders, estimator):
+    """Fit a confounder-observation indicator on the predictors for its eligible rows.
+
+    In TMLE-A the indicator describes the whole confounder block. At a stage
+    of CV-TMLE-B it describes observation through that stage, using the
+    predictors and rows selected for that stage.
+    """
+    if all_confounders_observed.all():
+        return AlwaysObserved()
+    return fit_probability_model(make_estimator(estimator), observed_confounders,
+                                 all_confounders_observed, 'confounder_observed_model')
+
+
 def predict_class_probability(model, X, value):
     """Predict the probability of one class, found by its label rather than its column position.
 
