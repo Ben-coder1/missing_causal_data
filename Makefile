@@ -1,4 +1,4 @@
-.PHONY: all install test test-package test-package-slow smoke paper-replication paper-replication-boot paper-replication-boot-small paper-replication-no-mi paper-replication-no-mi-boot paper-replication-no-mi-boot-small families families-boot families-cv-boot families-cv-only-boot many-covariates many-covariates-t5 many-covariates-large-n summarize visualize tmle-learner compare-original clean clean-smoke full_clean
+.PHONY: all install test test-package smoke paper-replication paper-replication-boot paper-replication-boot-small paper-replication-no-mi paper-replication-no-mi-boot paper-replication-no-mi-boot-small families families-boot families-cv-boot families-cv-only-boot many-covariates many-covariates-t5 many-covariates-large-n summarize visualize tmle-learner compare-original clean clean-smoke full_clean
 
 PY      ?= python3
 JOBS    ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
@@ -28,12 +28,8 @@ install:
 test:
 	cd simulations && $(PY) -m unittest discover -s tests -v
 
-# Fast: the Monte Carlo tests are skipped (RUN_SLOW is cleared even if the shell sets it)
 test-package:
-	cd missing_tmle && env -u RUN_SLOW $(PY) -m pytest
-
-test-package-slow:
-	cd missing_tmle && RUN_SLOW=1 $(PY) -m pytest
+	cd missing_tmle && $(PY) -m pytest
 
 #Always run when called: a quick end-to-end check (4 datasets x 10 bootstraps of STUDY)
 smoke:

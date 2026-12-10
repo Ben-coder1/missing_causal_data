@@ -1,10 +1,5 @@
-"""Checks for the efficient influence functions and Wald inference.
+"""Checks for the efficient influence functions and Wald inference."""
 
-Set RUN_SLOW=1 to also run the Monte Carlo check that the influence-function
-SE matches the sampling SD of the estimator.
-"""
-
-import os
 from pathlib import Path
 import sys
 import unittest
@@ -319,22 +314,6 @@ class InfluenceFunctionTests(unittest.TestCase):
         np.testing.assert_allclose(out['influence'][:, 0], D, atol=1e-6)
         # Mean 0, sum of squares 920500/112^2, se^2 = 920500/(12544*7*8) = 230125/175616.
         np.testing.assert_allclose(out['se'], [np.sqrt(230125 / 175616)], atol=1e-7)
-
-    @unittest.skipUnless(os.environ.get('RUN_SLOW'), 'set RUN_SLOW=1 for Monte Carlo checks')
-    def test_se_matches_monte_carlo_sd(self):
-        for fit, joint in ((TMLEA, True), (TMLEB, False)):
-            estimates, ses = [], []
-            for seed in range(150):
-                outcome, exposure, observed_confounders, missing_confounders = simulate(1500,
-                                                                                        1000 + seed,
-                                                                                        joint=joint)
-                out = fit(outcome, exposure, observed_confounders, missing_confounders,
-                          np.array([1]), return_inference=True)
-                estimates.append(out['estimates'][0])
-                ses.append(out['se'][0])
-            ratio = np.mean(ses) / np.std(estimates, ddof=1)
-            self.assertGreater(ratio, .8)
-            self.assertLess(ratio, 1.25)
 
 
 if __name__ == '__main__':

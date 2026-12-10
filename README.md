@@ -159,8 +159,7 @@ run folder in `simulations/results`, raw.csv included, which git cannot restore.
 | `make all` | every no-bootstrap study (paper replication, families, ten covariates), then `summarize` and `visualize` |
 | `make install` | install the simulations' Python dependencies |
 | `make test` | simulation unit tests (about 15 seconds) |
-| `make test-package` | the package's own tests, with pytest; the slow Monte Carlo tests are skipped |
-| `make test-package-slow` | every package test, including the slow Monte Carlo ones (`RUN_SLOW=1`) |
+| `make test-package` | run all `missing_tmle` package tests with pytest |
 | `make smoke` | 4 datasets x 10 bootstraps for `STUDY`: checks the pipeline end to end (always runs) |
 | `make paper-replication` | 1,000 datasets, no bootstrap, influence-function CIs for TMLE |
 | `make paper-replication-boot` | the paper's scale, 1,000 datasets x 1,000 bootstraps (days on a laptop, because of MI) |

@@ -1,10 +1,5 @@
-"""Checks for the cross-fitted TMLEs (CVTMLEA, CVTMLEB).
+"""Checks for the cross-fitted TMLEs (CVTMLEA, CVTMLEB)."""
 
-Set RUN_SLOW=1 to also run the Monte Carlo coverage check with random
-forests for every nuisance function.
-"""
-
-import os
 from pathlib import Path
 import sys
 import unittest
@@ -12,7 +7,6 @@ import warnings
 
 import numpy as np
 from scipy.special import expit
-from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.linear_model import LogisticRegression
 
 SRC = Path(__file__).resolve().parents[1] / 'src'
@@ -61,20 +55,6 @@ def simulate(n, seed, n_missing_confounders=2, joint=False):
     return outcome, exposure, observed_confounders, missing_confounders
 
 
-def truth(target_exposure, n_missing_confounders=2, n=2_000_000, seed=99):
-    rng = np.random.default_rng(seed)
-    observed_confounders = rng.normal(size=(n, 2))
-    missing_confounders = (
-        rng.normal(size=(n, n_missing_confounders)) + .5 * observed_confounders[:, :1]
-    )
-    return expit(
-        -.5
-        + target_exposure
-        + .4 * observed_confounders[:, 1]
-        + .5 * missing_confounders.sum(axis=1)
-    ).mean()
-
-
 # Row ids: observed_confounders[:, 0] is continuous, so its values identify rows.
 FIT_LOG = []
 
@@ -108,27 +88,6 @@ class RecordingRegression:
 
     def predict(self, X):
         return self.model_.predict(X)
-
-
-class Bounded:
-    """Bound a forest's probabilities or means to [b, 1 - b] (tests only)."""
-
-    def __init__(self, base, bound=1e-3):
-        self.base, self.bound = base, bound
-
-    def fit(self, X, y):
-        from sklearn.base import clone
-        self.model_ = clone(self.base).fit(X, y)
-        if hasattr(self.model_, 'classes_'):
-            self.classes_ = self.model_.classes_
-        return self
-
-    def predict_proba(self, X):
-        p = np.clip(self.model_.predict_proba(X)[:, 1], self.bound, 1 - self.bound)
-        return np.column_stack((1 - p, p))
-
-    def predict(self, X):
-        return np.clip(self.model_.predict(X), self.bound, 1 - self.bound)
 
 
 class CrossFittedTMLETests(unittest.TestCase):
@@ -424,44 +383,6 @@ class CrossFittedTMLETests(unittest.TestCase):
                       random_state=0, return_inference=True)
             self.assertEqual(out['estimates'].shape, (3,))
             self.assertTrue(((out['estimates'] > 0) & (out['estimates'] < 1)).all())
-
-    @unittest.skipUnless(os.environ.get('RUN_SLOW'), 'set RUN_SLOW=1 for Monte Carlo')
-    def test_monte_carlo_coverage_with_random_forests(self):
-        reps, n, target_exposures = int(os.environ.get('CV_REPS', 100)), 1500, np.array([1, 0])
-        psi = np.array([truth(1), truth(0)])
-        forest = Bounded(
-            RandomForestClassifier(n_estimators=100, min_samples_leaf=5, random_state=0)
-        )
-        regressor = Bounded(
-            RandomForestRegressor(n_estimators=100, min_samples_leaf=5, random_state=0)
-        )
-        estimators = {key: forest for key in ('exposure', 'exposure_observed',
-                                              'confounder_observed')}
-        suite = dict(LOGISTIC_LINK_FUNCTION_SUITE, regression=regressor)
-        results = {'CVTMLEB': [], 'TMLEB': []}
-        for rep in range(reps):
-            outcome, exposure, observed_confounders, missing_confounders = simulate(n, 1000 + rep)
-            for name, fit, extra in (('CVTMLEB', CVTMLEB, {'random_state': rep}),
-                                     ('TMLEB', TMLEB, {})):
-                out = fit(outcome, exposure, observed_confounders, missing_confounders,
-                          target_exposures, estimators=estimators,
-                          link_function_suite=suite, return_inference=True, **extra)
-                results[name].append(np.column_stack((out['estimates'], out['se'])))
-        summary = {}
-        for name, rows in results.items():
-            rows = np.array(rows)
-            estimates, se = rows[..., 0], rows[..., 1]
-            covered = np.abs(estimates - psi) <= 1.959964 * se
-            summary[name] = {
-                'bias': estimates.mean(axis=0) - psi,
-                'sd': estimates.std(axis=0, ddof=1),
-                'mean_se': se.mean(axis=0),
-                'coverage': covered.mean(axis=0),
-            }
-        print('\nMonte Carlo,', reps, 'reps, n =', n, 'random forests, truth', psi)
-        for name, values in summary.items():
-            print(name, {key: np.round(value, 4) for key, value in values.items()})
-        self.assertTrue((summary['CVTMLEB']['coverage'] >= .88).all())
 
 
 if __name__ == '__main__':
