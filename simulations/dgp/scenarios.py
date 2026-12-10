@@ -43,24 +43,43 @@ UNMEASURED = [Var(name, 'U', Normal()) for name in ('U4', 'U5', 'U6')]
 
 # P(Y = 1 | A, L), the same in every scenario.
 PAPER_OUTCOME = Bernoulli(
-    lambda covariates: expit(-1 + covariates.A - covariates.L_M1 - covariates.L_M2 - 2 * covariates.L_M1 * covariates.L_M2
-                             + covariates.L_O - 2 * covariates.L_M1 * covariates.L_O),
-    uses=('A', 'L_M1', 'L_M2', 'L_O'))
+    lambda covariates: expit(
+        -1
+        + covariates.A
+        - covariates.L_M1
+        - covariates.L_M2
+        - 2 * covariates.L_M1 * covariates.L_M2
+        + covariates.L_O
+        - 2 * covariates.L_M1 * covariates.L_O
+    ),
+    uses=('A', 'L_M1', 'L_M2', 'L_O'),
+)
 
 _L = ('L_O', 'L_M1', 'L_M2')
 
 scenario_I = Scenario(
     'I',
     covariates=PAPER_COVARIATES,
-    exposure=Bernoulli(lambda covariates: expit(-1 + covariates.L_M1 - 2 * covariates.L_M2 + 2 * covariates.L_O), uses=_L),
+    exposure=Bernoulli(
+        lambda covariates: expit(-1 + covariates.L_M1 - 2 * covariates.L_M2 + 2 * covariates.L_O),
+        uses=_L,
+    ),
     outcome=PAPER_OUTCOME,
     structure='joint',
     missingness={'R': Bernoulli(lambda covariates: expit(2 - 2 * covariates.L_O), uses='L_O')},
 )
 
 _EXPOSURE_II_III = Bernoulli(
-    lambda covariates: expit(-1 + covariates.L_M1 - 2 * covariates.L_M2 + covariates.L_O + 3 * covariates.U4 + covariates.U6),
-    uses=_L + ('U4', 'U6'))
+    lambda covariates: expit(
+        -1
+        + covariates.L_M1
+        - 2 * covariates.L_M2
+        + covariates.L_O
+        + 3 * covariates.U4
+        + covariates.U6
+    ),
+    uses=_L + ('U4', 'U6'),
+)
 
 scenario_II = Scenario(
     'II',
@@ -69,11 +88,23 @@ scenario_II = Scenario(
     outcome=PAPER_OUTCOME,
     structure='A',
     missingness={
-        'R_L': Bernoulli(lambda covariates: expit(1 + covariates.U5 - covariates.U6 + 3 * covariates.L_O),
-                         uses=('U5', 'U6', 'L_O')),
-        'R_A': Bernoulli(lambda covariates: expit(.5 + 2 * covariates.U4 - covariates.U5 + covariates.A + 3 * covariates.L_O
-                                                  + covariates.L_M1 - covariates.L_M2 + covariates.R_L),
-                         uses=('U4', 'U5', 'A', 'R_L') + _L),
+        'R_L': Bernoulli(
+            lambda covariates: expit(1 + covariates.U5 - covariates.U6 + 3 * covariates.L_O),
+            uses=('U5', 'U6', 'L_O'),
+        ),
+        'R_A': Bernoulli(
+            lambda covariates: expit(
+                0.5
+                + 2 * covariates.U4
+                - covariates.U5
+                + covariates.A
+                + 3 * covariates.L_O
+                + covariates.L_M1
+                - covariates.L_M2
+                + covariates.R_L
+            ),
+            uses=('U4', 'U5', 'A', 'R_L') + _L,
+        ),
     },
 )
 
@@ -84,13 +115,30 @@ scenario_III = Scenario(
     outcome=PAPER_OUTCOME,
     structure='B',
     missingness={
-        'R_L1': Bernoulli(lambda covariates: expit(1 + covariates.U5 - covariates.U6 + 3 * covariates.L_O),
-                          uses=('U5', 'U6', 'L_O')),
-        'R_L2': Bernoulli(lambda covariates: expit(2 + covariates.U5 - covariates.U6 + 3 * covariates.L_O - 2 * covariates.L_M1),
-                          uses=('U5', 'U6', 'L_O', 'L_M1')),
-        'R_A': Bernoulli(lambda covariates: expit(.5 + 2 * covariates.U4 - covariates.U5 + covariates.A + 3 * covariates.L_O
-                                                  + covariates.L_M1 - covariates.L_M2 + covariates.R_L1 - covariates.R_L2),
-                         uses=('U4', 'U5', 'A', 'R_L1', 'R_L2') + _L),
+        'R_L1': Bernoulli(
+            lambda covariates: expit(1 + covariates.U5 - covariates.U6 + 3 * covariates.L_O),
+            uses=('U5', 'U6', 'L_O'),
+        ),
+        'R_L2': Bernoulli(
+            lambda covariates: expit(
+                2 + covariates.U5 - covariates.U6 + 3 * covariates.L_O - 2 * covariates.L_M1
+            ),
+            uses=('U5', 'U6', 'L_O', 'L_M1'),
+        ),
+        'R_A': Bernoulli(
+            lambda covariates: expit(
+                0.5
+                + 2 * covariates.U4
+                - covariates.U5
+                + covariates.A
+                + 3 * covariates.L_O
+                + covariates.L_M1
+                - covariates.L_M2
+                + covariates.R_L1
+                - covariates.R_L2
+            ),
+            uses=('U4', 'U5', 'A', 'R_L1', 'R_L2') + _L,
+        ),
     },
 )
 

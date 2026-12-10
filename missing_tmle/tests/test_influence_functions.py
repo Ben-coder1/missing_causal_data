@@ -26,12 +26,21 @@ def simulate(n, seed, n_missing_confounders=2, joint=False, missing=True):
     """Binary exposure and outcome, continuous observed_confounders, n_missing_confounders continuous missing_confounders, MAR-style missingness."""
     rng = np.random.default_rng(seed)
     observed_confounders = rng.normal(size=(n, 2))
-    missing_confounders = rng.normal(size=(n,
-                                           n_missing_confounders)) + .5 * observed_confounders[:, :1]
-    exposure = rng.binomial(1,
-                            expit(-.2 + .5 * observed_confounders[:, 0] - .4 * missing_confounders[:, 0])).astype(float)
-    outcome = rng.binomial(1,
-                           expit(-.5 + exposure + .4 * observed_confounders[:, 1] + .5 * missing_confounders.sum(axis=1)))
+    missing_confounders = (
+        rng.normal(size=(n, n_missing_confounders)) + 0.5 * observed_confounders[:, :1]
+    )
+    exposure = rng.binomial(
+        1, expit(-0.2 + 0.5 * observed_confounders[:, 0] - 0.4 * missing_confounders[:, 0])
+    ).astype(float)
+    outcome = rng.binomial(
+        1,
+        expit(
+            -0.5
+            + exposure
+            + 0.4 * observed_confounders[:, 1]
+            + 0.5 * missing_confounders.sum(axis=1)
+        ),
+    )
     if missing:
         if joint:
             observed = rng.random(n) < expit(1.5 + .5 * observed_confounders[:, 0])
@@ -53,8 +62,8 @@ def simulate(n, seed, n_missing_confounders=2, joint=False, missing=True):
 # regressions look up their prediction by that id. Every weight within a
 # targeting step is equal. Where the initial prediction is also equal on the
 # fitting rows, a logistic fluctuation moves it to the mean of the response:
-# epsilon = logit(mean) - logit(initial), and other rows' odds are multiplied
-# by exp(epsilon). TMLE-B's stage 2 -> 1 step instead starts from unequal
+# fluctuation = logit(mean) - logit(initial), and other rows' odds are multiplied
+# by exp(fluctuation). TMLE-B's stage 2 -> 1 step instead starts from unequal
 # predictions whose mean already equals that of T_2*, so its nu is 0.
 class ConstantProbability:
     """Pi model whose probability of the larger class label (1 or True) is always p."""
@@ -162,8 +171,9 @@ class InfluenceFunctionTests(unittest.TestCase):
         np.testing.assert_allclose(out['influence'][:, 0], expected, atol=1e-8)
 
     def test_tmle_b_matches_a_hand_computed_influence(self):
-        outcome, exposure, observed_confounders, missing_confounders = simulate(1500, 7,
-                                                                                n_missing_confounders=2)
+        outcome, exposure, observed_confounders, missing_confounders = simulate(
+            1500, 7, n_missing_confounders=2
+        )
         out = TMLEB(outcome, exposure, observed_confounders, missing_confounders, np.array([1]),
                     return_intermediates=True)
         models, targeted_stage_predictions = out['models'], {stage: fold[:, 0] for stage,
@@ -178,14 +188,18 @@ class InfluenceFunctionTests(unittest.TestCase):
                                                             missing_confounders[C1, :1])), True)
         D = targeted_stage_predictions[0] - out['estimates'][0]
         D[C1] += (targeted_stage_predictions[1][C1] - targeted_stage_predictions[0][C1]) / p1[C1]
-        D[C2] += (targeted_stage_predictions[2][C2] - targeted_stage_predictions[1][C2]) / (p1[C2] * p2[C2])
+        D[C2] += (targeted_stage_predictions[2][C2] - targeted_stage_predictions[1][C2]) / (
+            p1[C2] * p2[C2]
+        )
         treated = C2 & (exposure == 1)
         confounders = np.column_stack((observed_confounders, missing_confounders))
         exposure_probability = predict_class_probability(models['exposure'], confounders[treated],
                                                          1)
         exposure_observed_probability = predict_class_probability(models['exposure_observed'],
                                                                   confounders[treated], True)
-        D[treated] += (outcome[treated] - targeted_stage_predictions[2][treated]) / (exposure_probability * exposure_observed_probability * p1[treated] * p2[treated])
+        D[treated] += (outcome[treated] - targeted_stage_predictions[2][treated]) / (
+            exposure_probability * exposure_observed_probability * p1[treated] * p2[treated]
+        )
         np.testing.assert_allclose(out['influence'][:, 0], D, atol=1e-10)
 
     def test_contrast_uses_the_difference_of_influence_columns(self):
@@ -273,7 +287,7 @@ class InfluenceFunctionTests(unittest.TestCase):
                     link_function_suite=suite, return_intermediates=True)
 
         # Step 3: weight 1/(0.5*0.5*0.8*0.5) = 10 on ids 1-4, all with T_2 = 0.5 and
-        # outcome mean 3/4, so epsilon = log 3 and T_2* = (0.75, 0.75, 0.75, 0.75, 0.5, 0.25)
+        # outcome mean 3/4, so fluctuation = log 3 and T_2* = (0.75, 0.75, 0.75, 0.75, 0.5, 0.25)
         # on ids 1-6, exactly as in TMLE-A.
         np.testing.assert_allclose(out['outcome_fluctuation'], [np.log(3)], atol=1e-7)
         np.testing.assert_allclose(out['targeted_stage_predictions'][2][:, 0],

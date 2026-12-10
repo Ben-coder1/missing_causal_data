@@ -154,7 +154,9 @@ class FamilySpecTests(unittest.TestCase):
     def test_spline_interactions(self):
         from nuisance.learners import make_learner
         rng = np.random.default_rng(1)
-        X = np.column_stack((rng.integers(0, 2, 800), rng.integers(0, 2, 800), rng.normal(size=800)))
+        X = np.column_stack(
+            (rng.integers(0, 2, 800), rng.integers(0, 2, 800), rng.normal(size=800))
+        )
         y = rng.random(800) < 1 / (1 + np.exp(-(2 * X[:, 0] * X[:, 1] * (X[:, 2] > 0) - .5)))
         widths = {}
         for name in ('spline', 'spline_int2', 'spline_int3'):
@@ -162,8 +164,12 @@ class FamilySpecTests(unittest.TestCase):
             widths[name] = model._design(X).shape[1]
         # main: 1 + 1 + 7; pairs: 1 + 7 + 7; triple: 7
         self.assertEqual(widths, {'spline': 9, 'spline_int2': 24, 'spline_int3': 31})
-        loss = {name: -np.mean(np.log(np.where(y, *make_learner(name).fit(X, y).predict_proba(X)[:, ::-1].T)))
-                for name in ('spline', 'spline_int3')}
+        loss = {
+            name: -np.mean(
+                np.log(np.where(y, *make_learner(name).fit(X, y).predict_proba(X)[:, ::-1].T))
+            )
+            for name in ('spline', 'spline_int3')
+        }
         self.assertLess(loss['spline_int3'], loss['spline'])           # the three-way signal is picked up
 
     def test_spline_is_configurable(self):
@@ -183,7 +189,9 @@ class FamilySpecTests(unittest.TestCase):
             make_learner('logistic_main', params={'C': 1})
         spec_models = choose_models('correct', d.meta)
         same = choose_models('correct', d.meta, 'spec', 'TMLE')
-        self.assertEqual({k: type(v) for k, v in same.items()}, {k: type(v) for k, v in spec_models.items()})
+        self.assertEqual(
+            {k: type(v) for k, v in same.items()}, {k: type(v) for k, v in spec_models.items()}
+        )
         spline = choose_models('correct', d.meta, 'spline', 'TMLE', {'spline': {'n_knots': 6}})
         self.assertEqual(spline['exposure'].n_knots, 6)
         self.assertEqual(spline['probability_bound'], 1e-3)          # ML learners are bounded
@@ -257,7 +265,9 @@ class FamilySpecTests(unittest.TestCase):
                 writer.writeheader()
                 writer.writerows([dict(row, rep=0), dict(row, rep=1)])
             whole = raw.read_bytes()
-            self.assertEqual(run_study.completed_datasets(raw, expected), {('I', 0, 100), ('I', 1, 100)})
+            self.assertEqual(
+                run_study.completed_datasets(raw, expected), {('I', 0, 100), ('I', 1, 100)}
+            )
             # Cut off the end, the quote, inside the second line, and at the line break.
             for cut in (2, 3, 6, len(b'reason"\r\n')):
                 raw.write_bytes(whole[:-cut])

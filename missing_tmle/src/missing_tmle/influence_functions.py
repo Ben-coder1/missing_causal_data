@@ -61,7 +61,11 @@ def _treated_weight(models, confounders, treated, target_exposure,
                                                      target_exposure)
     exposure_observed_probability = predict_class_probability(models['exposure_observed'],
                                                               confounders[treated], True)
-    return 1 / (exposure_probability * exposure_observed_probability * confounder_observed_probability_product[treated])
+    return 1 / (
+        exposure_probability
+        * exposure_observed_probability
+        * confounder_observed_probability_product[treated]
+    )
 
 
 def influence_tmle_a(outcome, exposure, observed_confounders, missing_confounders, target_exposures,
@@ -97,16 +101,22 @@ def influence_tmle_a(outcome, exposure, observed_confounders, missing_confounder
     complete_case = exposure_observed & all_confounders_observed
     confounders = np.column_stack((observed_confounders, missing_confounders))
     confounder_observed_probability = np.full(len(outcome), np.nan)
-    confounder_observed_probability[all_confounders_observed] = predict_class_probability(models['confounder_observed'],
-                                                                                          observed_confounders[all_confounders_observed], True)
+    confounder_observed_probability[all_confounders_observed] = predict_class_probability(
+        models['confounder_observed'], observed_confounders[all_confounders_observed], True
+    )
 
     D = targeted_baseline_predictions - estimates[None, :]
     for target_index, target_exposure in enumerate(target_exposures):
-        D[all_confounders_observed, target_index] += (targeted_outcome_predictions[all_confounders_observed, target_index] - targeted_baseline_predictions[all_confounders_observed, target_index]) / confounder_observed_probability[all_confounders_observed]
+        D[all_confounders_observed, target_index] += (
+            targeted_outcome_predictions[all_confounders_observed, target_index]
+            - targeted_baseline_predictions[all_confounders_observed, target_index]
+        ) / confounder_observed_probability[all_confounders_observed]
         treated = complete_case & (exposure == target_exposure)
         weight = _treated_weight(models, confounders, treated, target_exposure,
                                  confounder_observed_probability)
-        D[treated, target_index] += weight * (outcome[treated] - targeted_outcome_predictions[treated, target_index])
+        D[treated, target_index] += weight * (
+            outcome[treated] - targeted_outcome_predictions[treated, target_index]
+        )
     return D
 
 
@@ -152,12 +162,17 @@ def influence_tmle_b(outcome, exposure, observed_confounders, missing_confounder
                                                           X, True)
         cumulative[~eligible] = np.nan
         rows = observed_through_stage[:, stage]
-        D[rows] += (targeted_stage_predictions[stage][rows] - targeted_stage_predictions[stage - 1][rows]) / cumulative[rows, None]
+        D[rows] += (
+            targeted_stage_predictions[stage][rows] - targeted_stage_predictions[stage - 1][rows]
+        ) / cumulative[rows, None]
 
     for target_index, target_exposure in enumerate(target_exposures):
         treated = complete_case & (exposure == target_exposure)
         weight = _treated_weight(models, confounders, treated, target_exposure, cumulative)
-        D[treated, target_index] += weight * (outcome[treated] - targeted_stage_predictions[n_missing_confounders][treated, target_index])
+        D[treated, target_index] += weight * (
+            outcome[treated]
+            - targeted_stage_predictions[n_missing_confounders][treated, target_index]
+        )
     return D
 
 
@@ -199,12 +214,19 @@ def influence_cross_fitted(outcome, exposure, target_exposures, observed_through
     D = targeted_stage_predictions[0] - estimates[None, :]
     for stage in range(1, n_stages + 1):
         rows = observed_through_stage[:, stage]
-        D[rows] += ((targeted_stage_predictions[stage][rows] - targeted_stage_predictions[stage - 1][rows])
-                    / cumulative_confounder_observed_probability[rows, stage, None])
+        D[rows] += (
+            targeted_stage_predictions[stage][rows] - targeted_stage_predictions[stage - 1][rows]
+        ) / cumulative_confounder_observed_probability[rows, stage, None]
     for target_index, target_exposure in enumerate(target_exposures):
         treated = complete_case & (exposure == target_exposure)
-        weight = 1 / (exposure_probability[treated, target_index] * exposure_observed_probability[treated] * cumulative_confounder_observed_probability[treated, n_stages])
-        D[treated, target_index] += weight * (outcome[treated] - targeted_stage_predictions[n_stages][treated, target_index])
+        weight = 1 / (
+            exposure_probability[treated, target_index]
+            * exposure_observed_probability[treated]
+            * cumulative_confounder_observed_probability[treated, n_stages]
+        )
+        D[treated, target_index] += weight * (
+            outcome[treated] - targeted_stage_predictions[n_stages][treated, target_index]
+        )
     return D
 
 

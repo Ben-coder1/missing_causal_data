@@ -37,7 +37,7 @@ COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a
           '#8c6d31', '#5f6b7a']
 TEXT, SECONDARY, GRID = '#191919', '#666666', '#e7e7e7'
 MAX_MODELS_PER_PANEL = 8
-TRIM = (.005, .995)          # quantiles used for the y-limits, so one outlier cannot flatten a panel
+TRIM = (0.005, 0.995)  # quantiles used for the y-limits, so one outlier cannot flatten a panel
 PAD = 1.05
 LEARNER_NAMES = {'logistic_main': 'main-effects logistic', 'spline': 'spline logistic',
                  'spline_int2': 'spline + 2-way interactions', 'spline_int3': 'spline + 3-way interactions',
@@ -411,7 +411,9 @@ def _violin_figures(frame, run_dir, out_dir, ncols, method):
                         f'truth = {truths[scenario]:.4f}',
                         f'{variant} estimators' if variant else '') if x)
                     wrap = int(width_per_panel * 11.5)      # characters per line at 9pt
-                    description, note = scenario_description(scenario), outcome_fit_note(scenario, spec)
+                    description, note = scenario_description(scenario), outcome_fit_note(
+                        scenario, spec
+                    )
                     description = f'{description} ({note})' if note else description
                     title = '\n'.join([head] + textwrap.wrap(description, wrap))
                     _panel(ax, sub[sub['scenario'] == scenario], scenario, truths[scenario],
@@ -424,7 +426,7 @@ def _violin_figures(frame, run_dir, out_dir, ncols, method):
         legend_cols = max(1, min(len(handles), int(.95 * fig.get_figwidth() // entry)))
         legend_cols = -(-len(handles) // -(-len(handles) // legend_cols))   # balance the rows
         legend_rows = -(-len(handles) // legend_cols)
-        top = .62 + .24 * legend_rows                 # inches for the two-line suptitle and the legend
+        top = 0.62 + 0.24 * legend_rows  # inches for the two-line suptitle and the legend
         fig.tight_layout(rect=(0, 0, 1, 1 - top / height), h_pad=1.2)
         # suptitle and legend after the layout, so tight_layout does not reserve room for them twice
         fig.suptitle(f'{STUDY_NAMES.get(study, study)}: estimates of {estimand_text} over {reps:,} '
@@ -506,7 +508,7 @@ def _size_figures(frame, run_dir, out_dir, method):
     for spec in dict.fromkeys(frame['spec']):
         sub = frame[frame['spec'] == spec]
         nrows, ncols = len(scenarios), len(sizes)
-        width = max(width_per_panel * ncols, 13)       # room for the title when there are few columns
+        width = max(width_per_panel * ncols, 13)  # room for the title when there are few columns
         fig, axes = plt.subplots(nrows, ncols, figsize=(width, 3.3 * nrows + 1.6),
                                  squeeze=False, facecolor='white')
         for i, scenario in enumerate(scenarios):
@@ -518,7 +520,9 @@ def _size_figures(frame, run_dir, out_dir, method):
                                               f'{variant} estimators' if variant else '') if x)
                 title = head
                 if j == 0:
-                    description, note = scenario_description(scenario), outcome_fit_note(scenario, spec)
+                    description, note = scenario_description(scenario), outcome_fit_note(
+                        scenario, spec
+                    )
                     description = f'{description} ({note})' if note else description
                     title = '\n'.join([f'{head}   truth = {truths[scenario]:.4f}']
                                       + textwrap.wrap(description, int(width_per_panel * 11.5)))

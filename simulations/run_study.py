@@ -287,7 +287,9 @@ def check_settings(out_dir, settings):
     whenever the run starts fresh.
     """
     path, raw = out_dir / 'settings.json', out_dir / 'raw.csv'
-    settings = json.loads(json.dumps(settings, default=repr))   # e.g. a RandomState in learner_params
+    settings = json.loads(
+        json.dumps(settings, default=repr)
+    )  # e.g. a RandomState in learner_params
     if raw.exists():
         try:
             old = json.loads(path.read_text())

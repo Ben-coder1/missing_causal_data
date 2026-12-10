@@ -24,17 +24,30 @@ def make_data(n=500, seed=0):
     """Binary exposure and outcome, two observed_confounders and two missing_confounders columns, exposure and missing_confounders missing at random."""
     rng = np.random.default_rng(seed)
     observed_confounders = rng.normal(size=(n, 2))
-    L_M1 = .5 * observed_confounders[:, 0] + rng.normal(size=n)
-    L_M2 = .4 * L_M1 - .3 * observed_confounders[:, 1] + rng.normal(size=n)
-    exposure = rng.binomial(1,
-                            expit(.3 * observed_confounders[:, 0] - .4 * L_M1 + .3 * L_M2)).astype(float)
-    outcome = rng.binomial(1,
-                           expit(-.4 + .8 * exposure + .5 * observed_confounders[:, 1] + .4 * L_M1 - .3 * L_M2)).astype(float)
+    confounder_1 = .5 * observed_confounders[:, 0] + rng.normal(size=n)
+    confounder_2 = .4 * confounder_1 - .3 * observed_confounders[:, 1] + rng.normal(size=n)
+    exposure = rng.binomial(
+        1, expit(0.3 * observed_confounders[:, 0] - 0.4 * confounder_1 + 0.3 * confounder_2)
+    ).astype(float)
+    outcome = rng.binomial(
+        1,
+        expit(
+            -0.4
+            + 0.8 * exposure
+            + 0.5 * observed_confounders[:, 1]
+            + 0.4 * confounder_1
+            - 0.3 * confounder_2
+        ),
+    ).astype(float)
     observed_1 = rng.random(n) < expit(1.2 + .5 * observed_confounders[:, 0])
-    observed_2 = rng.random(n) < expit(1.0 - .6 * L_M1 + .3 * observed_confounders[:, 1])
-    missing_confounders = np.column_stack((np.where(observed_1, L_M1, np.nan),
-                                           np.where(observed_2, L_M2, np.nan)))
-    exposure = np.where(rng.random(n) < expit(1.3 - .8 * exposure + .3 * observed_confounders[:, 1]), exposure, np.nan)
+    observed_2 = rng.random(n) < expit(1.0 - .6 * confounder_1 + .3 * observed_confounders[:, 1])
+    missing_confounders = np.column_stack((np.where(observed_1, confounder_1, np.nan),
+                                           np.where(observed_2, confounder_2, np.nan)))
+    exposure = np.where(
+        rng.random(n) < expit(1.3 - 0.8 * exposure + 0.3 * observed_confounders[:, 1]),
+        exposure,
+        np.nan,
+    )
     return outcome, exposure, observed_confounders, missing_confounders
 
 

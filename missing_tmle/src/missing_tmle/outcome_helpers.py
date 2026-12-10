@@ -55,5 +55,7 @@ def predict_initial_outcome(outcome_model, confounders, all_confounders_observed
             np.full(all_confounders_observed.sum(), target_exposure),
             confounders[all_confounders_observed],
         ))
-        initial_outcome_predictions[all_confounders_observed, target_index] = outcome_model.predict(X)
+        initial_outcome_predictions[all_confounders_observed, target_index] = outcome_model.predict(
+            X
+        )
     return initial_outcome_predictions

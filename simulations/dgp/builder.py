@@ -191,8 +191,9 @@ class Normal(Dist):
 
     def sample(self, rng, covariates):
         """(c.n,) normal draws."""
-        return _evaluate(self.mu, covariates, covariates.n) + _evaluate(self.sd, covariates,
-                                                                        covariates.n) * rng.standard_normal(covariates.n)
+        return _evaluate(self.mu, covariates, covariates.n) + _evaluate(
+            self.sd, covariates, covariates.n
+        ) * rng.standard_normal(covariates.n)
 
     def mean(self, covariates):
         """(c.n,) means."""
@@ -449,7 +450,10 @@ class Scenario:
         Positivity is checked separately (`check_positivity`).
         Pass check=False to build a scenario that breaks these on purpose.
         """
-        observed_confounders, missing_confounders = self.observed_confounder_names, self.missing_confounder_names
+        observed_confounders, missing_confounders = (
+            self.observed_confounder_names,
+            self.missing_confounder_names,
+        )
         bad = set(self.outcome.uses) - ({'A'} | set(self.confounder_names))
         if bad:
             raise IdentificationError(f'outcome may use A, L_O and L_M only; it uses {sorted(bad)}.')
@@ -462,9 +466,16 @@ class Scenario:
         elif self.structure == 'A':
             conditions = [('R_L', missing_confounders, observed_confounders)]
         else:
-            conditions = [(f'R_L{k}', missing_confounders[k - 1:],
-                           observed_confounders + missing_confounders[:k - 1] + [f'R_L{j}' for j in range(1, k)])
-                          for k in range(1, len(missing_confounders) + 1)]
+            conditions = [
+                (
+                    f'R_L{k}',
+                    missing_confounders[k - 1 :],
+                    observed_confounders
+                    + missing_confounders[: k - 1]
+                    + [f'R_L{j}' for j in range(1, k)],
+                )
+                for k in range(1, len(missing_confounders) + 1)
+            ]
         for r, targets, given in conditions:
             if not self.d_separated(r, targets, given):
                 raise IdentificationError(
@@ -487,7 +498,12 @@ class Scenario:
         full = self.draw(np.random.default_rng(seed), n)
         for label, dist in {'A': self.exposure, **self.missingness}.items():
             p = dist.prob(_View(full, dist.uses, label, n))
-            if not np.isfinite(p).all() or p.min() <= 0 or p.max() > 1 or (label == 'A' and p.max() >= 1):
+            if (
+                not np.isfinite(p).all()
+                or p.min() <= 0
+                or p.max() > 1
+                or (label == 'A' and p.max() >= 1)
+            ):
                 raise IdentificationError(f'{label}: probabilities break positivity '
                                           f'(range {p.min():.3g} to {p.max():.3g}).')
 
@@ -551,16 +567,22 @@ class Scenario:
             each_confounder_observed = np.column_stack([exposure_observed] * n_missing_confounders)
         elif self.structure == 'A':
             exposure_observed = data['R_A'].astype(bool)
-            each_confounder_observed = np.column_stack([data['R_L'].astype(bool)] * n_missing_confounders)
+            each_confounder_observed = np.column_stack(
+                [data['R_L'].astype(bool)] * n_missing_confounders
+            )
         else:
             exposure_observed = data['R_A'].astype(bool)
             each_confounder_observed = np.column_stack(
                 [data[f'R_L{k}'] for k in range(1, n_missing_confounders + 1)]).astype(bool)
-        missing_confounders = np.column_stack([data[name] for name in self.missing_confounder_names])
+        missing_confounders = np.column_stack(
+            [data[name] for name in self.missing_confounder_names]
+        )
         missing_confounders_with_nan = np.where(each_confounder_observed, missing_confounders,
                                                 np.nan)
         exposure_with_nan = np.where(exposure_observed, data['A'], np.nan)
-        observed_confounders = np.column_stack([data[name] for name in self.observed_confounder_names])
+        observed_confounders = np.column_stack(
+            [data[name] for name in self.observed_confounder_names]
+        )
         full = dict(data, R_A=exposure_observed, R_L=each_confounder_observed)
         return ObservedData(outcome=data['Y'], exposure=exposure_with_nan,
                             observed_confounders=observed_confounders,

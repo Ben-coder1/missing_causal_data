@@ -53,10 +53,14 @@ def ice(data, models, target_exposure=1, rng=None):
         outcome_predictions = _initial_outcome(data, models, complete_case,
                                                each_confounder_observed,
                                                target_exposure)
-        baseline_model = fit_regression(models['backward'],
-                                        backward_design(observed_confounders[each_confounder_observed],
-                                                        missing_confounders[each_confounder_observed, :0]),
-                                        outcome_predictions[each_confounder_observed])
+        baseline_model = fit_regression(
+            models['backward'],
+            backward_design(
+                observed_confounders[each_confounder_observed],
+                missing_confounders[each_confounder_observed, :0],
+            ),
+            outcome_predictions[each_confounder_observed],
+        )
         baseline_predictions = baseline_model.predict(backward_design(observed_confounders,
                                                                       missing_confounders[:, :0]))
         return {'estimate': float(baseline_predictions.mean())}
@@ -67,7 +71,10 @@ def ice(data, models, target_exposure=1, rng=None):
                                        observed_through_stage[:, n_missing_confounders],
                                        target_exposure)
         for stage in range(n_missing_confounders, 0, -1):
-            fit_rows, predict_rows = observed_through_stage[:, stage], observed_through_stage[:, stage - 1]
+            fit_rows, predict_rows = (
+                observed_through_stage[:, stage],
+                observed_through_stage[:, stage - 1],
+            )
             backward_model = fit_regression(models['backward'],
                                             backward_design(observed_confounders[fit_rows],
                                             missing_confounders[fit_rows, :stage - 1]),

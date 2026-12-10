@@ -68,7 +68,9 @@ class FractionalClassifierRegressor(RegressorMixin, BaseEstimator):
             raise ValueError('y must be one-dimensional.')
         if not np.isfinite(y).all() or np.any((y < 0) | (y > 1)):
             raise ValueError('FractionalClassifierRegressor needs responses in [0, 1].')
-        weight = np.ones_like(y) if sample_weight is None else np.asarray(sample_weight, dtype=float)
+        weight = (
+            np.ones_like(y) if sample_weight is None else np.asarray(sample_weight, dtype=float)
+        )
         if weight.shape != y.shape or not np.isfinite(weight).all() or np.any(weight < 0):
             raise ValueError('sample_weight must be finite, nonnegative and one per row.')
 

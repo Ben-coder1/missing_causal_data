@@ -85,12 +85,25 @@ COVARIATES = _covariates('normal')
 
 def _binary_part(covariates):
     """(n,) the L_O and binary L_M terms of every shape but riskscore; c maps names to arrays."""
-    return .5 * covariates['L_O'] - .4 * covariates['L_M6'] + .4 * covariates['L_M7'] - .3 * covariates['L_M8'] + .3 * covariates['L_M9']
+    return (
+        0.5 * covariates['L_O']
+        - 0.4 * covariates['L_M6']
+        + 0.4 * covariates['L_M7']
+        - 0.3 * covariates['L_M8']
+        + 0.3 * covariates['L_M9']
+    )
 
 
 def risk_index(covariates):
     """(n,) the six-covariate score inside the riskscore shape; c maps names to arrays."""
-    return covariates['L_M1'] + covariates['L_M2'] - covariates['L_M3'] + covariates['L_M4'] - covariates['L_M5'] + covariates['L_O']
+    return (
+        covariates['L_M1']
+        + covariates['L_M2']
+        - covariates['L_M3']
+        + covariates['L_M4']
+        - covariates['L_M5']
+        + covariates['L_O']
+    )
 
 
 def covariate_linear_predictor(covariates, shape):
@@ -108,25 +121,53 @@ def covariate_linear_predictor(covariates, shape):
                 - 1. * (covariates['L_M3'] > 0) + .6 * np.minimum(np.abs(covariates['L_M4']), 2)
                 - .7 * (covariates['L_M5'] > .5) + _binary_part(covariates) - .4)
     if shape == 'riskscore':
-        return (1.5 * np.sin(.6 * risk_index(covariates)) - .4 * covariates['L_M6'] + .4 * covariates['L_M7']
-                - .3 * covariates['L_M8'] + .3 * covariates['L_M9'])
+        return (
+            1.5 * np.sin(0.6 * risk_index(covariates))
+            - 0.4 * covariates['L_M6']
+            + 0.4 * covariates['L_M7']
+            - 0.3 * covariates['L_M8']
+            + 0.3 * covariates['L_M9']
+        )
     if shape == 'smooth':
-        return (1.2 * np.sin(covariates['L_M1'] + covariates['L_M2']) + .8 * np.tanh(covariates['L_M3'] * covariates['L_M4'])
-                + .8 * np.sin(covariates['L_M1']) * np.cos(covariates['L_M5']) * (2 * covariates['L_M6'] - 1)
-                + .6 * np.cos(covariates['L_M2'] - covariates['L_M3']) * covariates['L_O'] + _binary_part(covariates) - .5)
-    linear_predictor = (.5 * covariates['L_M1'] - .5 * covariates['L_M2'] + .4 * covariates['L_M3'] - .4 * covariates['L_M4']
-                        + .3 * covariates['L_M5'] + _binary_part(covariates))
+        return (
+            1.2 * np.sin(covariates['L_M1'] + covariates['L_M2'])
+            + 0.8 * np.tanh(covariates['L_M3'] * covariates['L_M4'])
+            + 0.8
+            * np.sin(covariates['L_M1'])
+            * np.cos(covariates['L_M5'])
+            * (2 * covariates['L_M6'] - 1)
+            + 0.6 * np.cos(covariates['L_M2'] - covariates['L_M3']) * covariates['L_O']
+            + _binary_part(covariates)
+            - 0.5
+        )
+    linear_predictor = (
+        0.5 * covariates['L_M1']
+        - 0.5 * covariates['L_M2']
+        + 0.4 * covariates['L_M3']
+        - 0.4 * covariates['L_M4']
+        + 0.3 * covariates['L_M5']
+        + _binary_part(covariates)
+    )
     if shape == 'interactions':
-        linear_predictor = linear_predictor + (.6 * covariates['L_M1'] * covariates['L_M2'] - .8 * covariates['L_M3'] * covariates['L_M6']
-                                               + .8 * covariates['L_O'] * covariates['L_M7'] - .5 * covariates['L_M4'] * covariates['L_M5']
-                                               + .6 * covariates['L_M1'] * covariates['L_M4'] * covariates['L_M8'] - .3)
+        linear_predictor = linear_predictor + (
+            0.6 * covariates['L_M1'] * covariates['L_M2']
+            - 0.8 * covariates['L_M3'] * covariates['L_M6']
+            + 0.8 * covariates['L_O'] * covariates['L_M7']
+            - 0.5 * covariates['L_M4'] * covariates['L_M5']
+            + 0.6 * covariates['L_M1'] * covariates['L_M4'] * covariates['L_M8']
+            - 0.3
+        )
     return linear_predictor
 
 
 def outcome_linear_predictor(covariates, shape):
     """(n,) outcome logit: -0.5 + A + f(c) - 0.5 A L_M1; c also maps 'A'."""
-    return -.5 + covariates['A'] + covariate_linear_predictor(covariates,
-                                                              shape) - .5 * covariates['A'] * covariates['L_M1']
+    return (
+        -0.5
+        + covariates['A']
+        + covariate_linear_predictor(covariates, shape)
+        - 0.5 * covariates['A'] * covariates['L_M1']
+    )
 
 
 # Calibrated R intercepts (calibrate()): about 30% of A missing. R depends on

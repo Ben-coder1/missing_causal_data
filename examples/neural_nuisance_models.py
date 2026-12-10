@@ -31,8 +31,15 @@ def main():
     observed_confounders = rng.normal(size=(n, 2))
     missing_confounders = rng.normal(size=(n, 1))
     exposure = rng.integers(0, 3, n).astype(float)
-    outcome = rng.binomial(1,
-                           expit(-.7 + .4 * exposure + .5 * missing_confounders[:, 0] + .3 * observed_confounders[:, 0]))
+    outcome = rng.binomial(
+        1,
+        expit(
+            -0.7
+            + 0.4 * exposure
+            + 0.5 * missing_confounders[:, 0]
+            + 0.3 * observed_confounders[:, 0]
+        ),
+    )
     all_confounders_observed = rng.random(n) < expit(1.2 + .4 * observed_confounders[:, 0])
     exposure_observed = rng.random(n) < expit(1. + .2 * missing_confounders[:, 0])
     exposure[~exposure_observed] = np.nan

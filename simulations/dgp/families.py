@@ -118,9 +118,24 @@ def outcome_linear_predictor(covariates, nonlinear):
     (n,) linear predictor on the logit scale.
     """
     if nonlinear:
-        return (-1 + covariates.A - .8 * covariates.L_M1 + .6 * covariates.L_M1 ** 2 - covariates.L_M2 + covariates.L_O
-                - 1.5 * (covariates.L_M1 > 0) * covariates.L_M2 + .5 * covariates.A * covariates.L_M1)
-    return -1 + covariates.A - .8 * covariates.L_M1 - covariates.L_M2 + covariates.L_O - covariates.L_M1 * covariates.L_O
+        return (
+            -1
+            + covariates.A
+            - 0.8 * covariates.L_M1
+            + 0.6 * covariates.L_M1**2
+            - covariates.L_M2
+            + covariates.L_O
+            - 1.5 * (covariates.L_M1 > 0) * covariates.L_M2
+            + 0.5 * covariates.A * covariates.L_M1
+        )
+    return (
+        -1
+        + covariates.A
+        - 0.8 * covariates.L_M1
+        - covariates.L_M2
+        + covariates.L_O
+        - covariates.L_M1 * covariates.L_O
+    )
 
 
 def _exposure_observed_linear_predictor(covariates, nonlinear):
@@ -200,43 +215,71 @@ def make_family(family, structure, gamma=1., missing_share=.30, name=None, missi
 
     if structure == 'I':
         covariates = COVARIATES
-        exposure = Bernoulli(lambda covariates: expit(gamma * exposure_linear_predictor(covariates,
-                                                                                        nonlinear_pi)),
-                             uses=confounder_names)
+        exposure = Bernoulli(
+            lambda covariates: expit(gamma * exposure_linear_predictor(covariates, nonlinear_pi)),
+            uses=confounder_names,
+        )
         r0 = b['R'] + MISSING_SHIFT[missing_share]
         indicators = {'R': Bernoulli(lambda covariates: expit(r0 - 1.5 * covariates.L_O),
                                      uses='L_O')}
     else:
         covariates = COVARIATES + UNMEASURED
         exposure = Bernoulli(
-            lambda covariates: expit(gamma * exposure_linear_predictor(covariates,
-                                                                       nonlinear_pi) + 3 * covariates.U4 + covariates.U6),
-            uses=confounder_names + ('U4', 'U6'))
-        r_l = Bernoulli(lambda covariates: expit(b.get('R_L',
-                                                       b.get('R_L1')) + covariates.U5 - covariates.U6 + 1.5 * covariates.L_O),
-                        uses=('U5', 'U6', 'L_O'))
+            lambda covariates: expit(
+                gamma * exposure_linear_predictor(covariates, nonlinear_pi)
+                + 3 * covariates.U4
+                + covariates.U6
+            ),
+            uses=confounder_names + ('U4', 'U6'),
+        )
+        r_l = Bernoulli(
+            lambda covariates: expit(
+                b.get('R_L', b.get('R_L1')) + covariates.U5 - covariates.U6 + 1.5 * covariates.L_O
+            ),
+            uses=('U5', 'U6', 'L_O'),
+        )
         if structure == 'IA':
             indicators = {
                 'R_L': r_l,
-                'R_A': Bernoulli(lambda covariates: expit(b['R_A'] + 2 * covariates.U4 - covariates.U5 + covariates.A
-                                                          + _exposure_observed_linear_predictor(covariates,
-                                                                                                nonlinear_r) + covariates.R_L),
-                                 uses=('U4', 'U5', 'A', 'R_L') + confounder_names),
+                'R_A': Bernoulli(
+                    lambda covariates: expit(
+                        b['R_A']
+                        + 2 * covariates.U4
+                        - covariates.U5
+                        + covariates.A
+                        + _exposure_observed_linear_predictor(covariates, nonlinear_r)
+                        + covariates.R_L
+                    ),
+                    uses=('U4', 'U5', 'A', 'R_L') + confounder_names,
+                ),
             }
         else:
             def r_l2(covariates):
-                linear_predictor = b['R_L2'] + covariates.U5 - covariates.U6 + 1.5 * covariates.L_O - covariates.L_M2
+                linear_predictor = (
+                    b['R_L2']
+                    + covariates.U5
+                    - covariates.U6
+                    + 1.5 * covariates.L_O
+                    - covariates.L_M2
+                )
                 if nonlinear_r:
                     linear_predictor = linear_predictor + 1.5 * covariates.L_O * covariates.L_M2
                 return expit(linear_predictor)
             indicators = {
                 'R_L1': r_l,
                 'R_L2': Bernoulli(r_l2, uses=('U5', 'U6', 'L_O', 'L_M2')),
-                'R_A': Bernoulli(lambda covariates: expit(b['R_A'] + 2 * covariates.U4 - covariates.U5 + covariates.A
-                                                          + _exposure_observed_linear_predictor(covariates,
-                                                                                                nonlinear_r)
-                                                          + covariates.R_L1 - covariates.R_L2),
-                                 uses=('U4', 'U5', 'A', 'R_L1', 'R_L2') + confounder_names),
+                'R_A': Bernoulli(
+                    lambda covariates: expit(
+                        b['R_A']
+                        + 2 * covariates.U4
+                        - covariates.U5
+                        + covariates.A
+                        + _exposure_observed_linear_predictor(covariates, nonlinear_r)
+                        + covariates.R_L1
+                        - covariates.R_L2
+                    ),
+                    uses=('U4', 'U5', 'A', 'R_L1', 'R_L2') + confounder_names,
+                ),
             }
 
     if name is None:

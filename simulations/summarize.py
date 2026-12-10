@@ -126,14 +126,24 @@ def summarize_frame(raw, truth=None):
                 row['n_boot_ci'] = int(has_boot.sum())
                 row['boot_failed'] = int(ok['boot_failed'].fillna(0).sum())
                 row['boot_fail_pct'] = 100 * row['boot_failed'] / attempts
-            row['cp_wald'] = (100 * ((est - Z * boot_se <= truth_s) & (truth_s <= est + Z * boot_se))[has_boot].mean()
-                              if has_boot.any() else np.nan)
+            row['cp_wald'] = (
+                100
+                * ((est - Z * boot_se <= truth_s) & (truth_s <= est + Z * boot_se))[has_boot].mean()
+                if has_boot.any()
+                else np.nan
+            )
             has_pct = ok['boot_lo'].notna() & ok['boot_hi'].notna()
             row['cp_percentile'] = (100 * ((ok['boot_lo'] <= truth_s) & (truth_s <= ok['boot_hi']))[has_pct].mean()
                                     if has_pct.any() else np.nan)
             has_if = ok['if_se'].notna()
-            row['cp_eif'] = (100 * ((est - Z * ok['if_se'] <= truth_s) & (truth_s <= est + Z * ok['if_se']))[has_if].mean()
-                             if has_if.any() else np.nan)
+            row['cp_eif'] = (
+                100
+                * ((est - Z * ok['if_se'] <= truth_s) & (truth_s <= est + Z * ok['if_se']))[
+                    has_if
+                ].mean()
+                if has_if.any()
+                else np.nan
+            )
             row['n_eif_ci'] = int(has_if.sum())
             row['eif_se_x100'] = 100 * ok['if_se'].mean() if has_if.any() else np.nan
         key = (scenario, spec, label)
@@ -355,7 +365,9 @@ def make_heatmaps(summary, out_dir, title):
     sizes = sorted(summary['n'].dropna().unique()) if 'n' in summary else []
     parts = ([(f'n = {int(n):,}', summary[summary['n'] == n]) for n in sizes] if len(sizes) > 1
              else [('', summary)])
-    tables = [(name, _pivot(part, cov_column)) for name, part in parts] if cov_column in summary else []
+    tables = (
+        [(name, _pivot(part, cov_column)) for name, part in parts] if cov_column in summary else []
+    )
     if any(t.notna().any().any() for _, t in tables):
         low = min(min(np.nanmin(t.to_numpy(float)) for _, t in tables if t.notna().any().any()), 80)
         fig, axes = figure(tables[0][1], len(tables))

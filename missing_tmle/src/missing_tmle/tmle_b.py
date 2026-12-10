@@ -49,8 +49,12 @@ def fit_confounder_observed_models(observed_confounders, missing_confounders, es
         observed_confounders = observed_confounders[:, None]
     if missing_confounders.ndim == 1:
         missing_confounders = missing_confounders[:, None]
-    if (observed_confounders.ndim != 2 or missing_confounders.ndim != 2
-            or len(observed_confounders) != len(missing_confounders) or len(observed_confounders) == 0):
+    if (
+        observed_confounders.ndim != 2
+        or missing_confounders.ndim != 2
+        or len(observed_confounders) != len(missing_confounders)
+        or len(observed_confounders) == 0
+    ):
         raise ValueError('observed_confounders and missing_confounders must be nonempty tables with equal row counts.')
     if not np.isfinite(observed_confounders).all():
         raise ValueError('observed_confounders must be fully observed and finite.')
@@ -116,7 +120,7 @@ def target_outcome_predictions(outcome, exposure, confounders, observed_confound
         filled on all_confounders_observed.
     link_function_suite -- resolved link function suite; uses g, inverse_link and
         estimate_fluctuation.
-    tolerance -- absolute tolerance on each epsilon, passed to the solver;
+    tolerance -- absolute tolerance on each fluctuation, passed to the solver;
         None lets the built-in solvers use 1e-8 (default None).
     residual_tolerance -- bound on each weighted-mean equation error
         (default 1e-8).
@@ -154,7 +158,9 @@ def target_outcome_predictions(outcome, exposure, confounders, observed_confound
         if not np.isfinite(weights).all():
             raise ValueError('Targeting weights must be finite; inverse probabilities overflowed.')
 
-        all_offsets = link_function_suite['link'](initial_outcome_predictions[all_confounders_observed, target_index])
+        all_offsets = link_function_suite['link'](
+            initial_outcome_predictions[all_confounders_observed, target_index]
+        )
         if not np.isfinite(all_offsets).all():
             raise ValueError('Initial predictions must have finite link values; no clipping is applied.')
         offset = link_function_suite['link'](initial_outcome_predictions[selected, target_index])
@@ -168,10 +174,12 @@ def target_outcome_predictions(outcome, exposure, confounders, observed_confound
             link_function_suite['inverse_link'], tolerance, residual_tolerance,
         ))
 
-        targeted_outcome_predictions[all_confounders_observed, target_index] = link_function_suite['inverse_link'](
-            all_offsets + outcome_fluctuation[target_index]
-        )
-        if not np.isfinite(targeted_outcome_predictions[all_confounders_observed, target_index]).all():
+        inverse_link = link_function_suite['inverse_link']
+        targeted_outcome_predictions[all_confounders_observed, target_index] = inverse_link(
+            all_offsets + outcome_fluctuation[target_index])
+        if not np.isfinite(
+            targeted_outcome_predictions[all_confounders_observed, target_index]
+        ).all():
             raise ValueError('The inverse link overflowed or produced nonfinite T_q predictions.')
         warn_inverse_link_boundaries(
             targeted_outcome_predictions[all_confounders_observed, target_index],
@@ -255,7 +263,7 @@ def target_previous_stage(targeted_current_stage, initial_previous_stage, previo
         n_missing_confounders stage models, of which the first k are used.
     link_function_suite -- resolved link function suite; uses g, inverse_link and
         estimate_fluctuation.
-    tolerance -- absolute tolerance on each epsilon, passed to the solver;
+    tolerance -- absolute tolerance on each fluctuation, passed to the solver;
         None lets the built-in solvers use 1e-8 (default None).
     residual_tolerance -- bound on each weighted-mean equation error
         (default 1e-8).
@@ -339,7 +347,7 @@ def TMLEB(outcome, exposure, observed_confounders, missing_confounders, target_e
     Step 2 fits one outcome model on complete_case, then predicts initial_outcome_predictions for
     each target wherever observed_through_stage[:, n_missing_confounders] is True, including rows
     with missing exposure. Step
-    3 targets these predictions with one epsilon per target and weights from
+    3 targets these predictions with one fluctuation per target and weights from
     the exposure, exposure_observed and all n_missing_confounders confounder_observed models. Step 4
     is a backward loop over k = n_missing_confounders, ..., 1, alternating regression (A) and
     targeting (B); each A step uses the preceding updated predictions, and B expands predictions
@@ -371,7 +379,7 @@ def TMLEB(outcome, exposure, observed_confounders, missing_confounders, target_e
         fit, including separate fits for each target. Backward regressions must
         accept fractional pseudo-outcomes and predict means. The default
         logistic outcome estimator requires binary outcome (default None).
-    tolerance -- absolute tolerance on each epsilon, passed to the solver;
+    tolerance -- absolute tolerance on each fluctuation, passed to the solver;
         None lets the built-in solvers use 1e-8 (default None).
     return_intermediates -- return a dictionary with the fitting state as well
         as the estimates (default False).
@@ -427,14 +435,22 @@ def TMLEB(outcome, exposure, observed_confounders, missing_confounders, target_e
 
     if outcome.ndim != 1 or exposure.shape != outcome.shape or len(outcome) == 0:
         raise ValueError('outcome and exposure must be nonempty 1D arrays of equal length.')
-    if (observed_confounders.ndim != 2 or missing_confounders.ndim != 2
-            or len(observed_confounders) != len(outcome) or len(missing_confounders) != len(outcome)):
+    if (
+        observed_confounders.ndim != 2
+        or missing_confounders.ndim != 2
+        or len(observed_confounders) != len(outcome)
+        or len(missing_confounders) != len(outcome)
+    ):
         raise ValueError('observed_confounders and missing_confounders must have one row per subject.')
     if not np.isfinite(outcome).all() or not np.isfinite(observed_confounders).all():
         raise ValueError('outcome and observed_confounders must be fully observed and finite.')
     if np.isinf(exposure).any() or np.isinf(missing_confounders).any():
         raise ValueError('Use np.nan for missing values, not infinity.')
-    if target_exposures.ndim != 1 or target_exposures.size == 0 or np.unique(target_exposures).size != target_exposures.size:
+    if (
+        target_exposures.ndim != 1
+        or target_exposures.size == 0
+        or np.unique(target_exposures).size != target_exposures.size
+    ):
         raise ValueError('a must be a nonempty 1D array of distinct targets.')
 
     if link_function_suite is None:
@@ -515,12 +531,22 @@ def TMLEB(outcome, exposure, observed_confounders, missing_confounders, target_e
             stage,
             backward_regressions[stage-1],
         )
-        backward_fluctuations[stage-1], targeted_stage_predictions[stage-1], diagnostics_backward[stage-1] = target_previous_stage(
-            targeted_stage_predictions[stage], initial_stage_predictions[stage-1],
-            backward_models[stage-1],
-            observed_confounders, missing_confounders, observed_through_stage, stage, models,
+        (
+            backward_fluctuations[stage - 1],
+            targeted_stage_predictions[stage - 1],
+            diagnostics_backward[stage - 1],
+        ) = target_previous_stage(
+            targeted_stage_predictions[stage],
+            initial_stage_predictions[stage - 1],
+            backward_models[stage - 1],
+            observed_confounders,
+            missing_confounders,
+            observed_through_stage,
+            stage,
+            models,
             link_function_suite,
-            tolerance, residual_tolerance,
+            tolerance,
+            residual_tolerance,
         )
 
     # Step 5: empirical average of the final predictions over all subjects.

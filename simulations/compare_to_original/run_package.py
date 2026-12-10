@@ -59,7 +59,7 @@ def their_models(scenario, spec):
     if scenario == 'II' and spec == 'misspecified_exposure':
         exposure_observed_design = Columns([0, 2])                      # RA ~ LO+LM2
     else:
-        exposure_observed_design = Saturated()                          # RA ~ LO*LM1*LM2 (unused in I)
+        exposure_observed_design = Saturated()  # RA ~ LO*LM1*LM2 (unused in I)
     outcome = OUTCOME['misspecified' if spec == 'misspecified_outcome' else 'full']
     return {
         'exposure': DesignLogisticClassifier(exposure_design),

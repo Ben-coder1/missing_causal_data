@@ -58,8 +58,14 @@ class ManyCovariateTests(unittest.TestCase):
         lin, inter = covariate_linear_predictor(covariates,
                                                 'linear'), covariate_linear_predictor(covariates,
                                                                                       'interactions')
-        products = (.6 * covariates['L_M1'] * covariates['L_M2'] - .8 * covariates['L_M3'] * covariates['L_M6'] + .8 * covariates['L_O'] * covariates['L_M7']
-                    - .5 * covariates['L_M4'] * covariates['L_M5'] + .6 * covariates['L_M1'] * covariates['L_M4'] * covariates['L_M8'] - .3)
+        products = (
+            0.6 * covariates['L_M1'] * covariates['L_M2']
+            - 0.8 * covariates['L_M3'] * covariates['L_M6']
+            + 0.8 * covariates['L_O'] * covariates['L_M7']
+            - 0.5 * covariates['L_M4'] * covariates['L_M5']
+            + 0.6 * covariates['L_M1'] * covariates['L_M4'] * covariates['L_M8']
+            - 0.3
+        )
         np.testing.assert_allclose(inter - lin, products)
 
     def test_true_outcome_spec_recovers_the_outcome(self):

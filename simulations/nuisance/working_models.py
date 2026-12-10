@@ -208,7 +208,9 @@ def choose_models(specs_name, meta, learner='spec', method=None, learner_params=
     """
     from .learners import apply_learner, learner_name, uses_pi   # learners imports this module
     family = 'family' in meta or 'many_covariates' in meta
-    models = build_family_models(specs_name, meta) if family else build_paper_models(specs_name, meta)
+    models = (
+        build_family_models(specs_name, meta) if family else build_paper_models(specs_name, meta)
+    )
     name = learner_name(learner)
     if name == 'spec':
         return models
@@ -239,7 +241,11 @@ def build_paper_models(specs_name, meta):
     missing_confounder_1_position, missing_confounder_2_position = meta['lm1_col'], meta['lm2_col']
     # Outcome model columns: 0 intercept, 1 exposure, 2 observed_confounders,
     # 3 + j for missing_confounders column j.
-    missing_confounder_1_column, missing_confounder_2_column, observed_confounder_column = 3 + missing_confounder_1_position, 3 + missing_confounder_2_position, 2
+    missing_confounder_1_column, missing_confounder_2_column, observed_confounder_column = (
+        3 + missing_confounder_1_position,
+        3 + missing_confounder_2_position,
+        2,
+    )
     if specs_name == 'misspecified_outcome':
         outcome = Columns([0, 1, observed_confounder_column],
                           products=[(missing_confounder_1_column, missing_confounder_2_column)])
@@ -330,7 +336,14 @@ def many_covariates_outcome_terms(shape):
                      covariates['L_O'], covariates['L_M6'], covariates['L_M7'], covariates['L_M8'],
                      covariates['L_M9']]
         elif shape == 'riskscore':
-            index = (covariates['L_M1'] + covariates['L_M2'] - covariates['L_M3'] + covariates['L_M4'] - covariates['L_M5'] + covariates['L_O'])
+            index = (
+                covariates['L_M1']
+                + covariates['L_M2']
+                - covariates['L_M3']
+                + covariates['L_M4']
+                - covariates['L_M5']
+                + covariates['L_O']
+            )
             parts = [np.sin(.6 * index), covariates['L_M6'], covariates['L_M7'], covariates['L_M8'],
                      covariates['L_M9']]
         elif shape == 'smooth':

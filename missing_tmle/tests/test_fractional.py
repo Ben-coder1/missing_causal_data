@@ -32,10 +32,12 @@ def missing_data(n=800, seed=1):
     rng = np.random.default_rng(seed)
     observed_confounders = rng.normal(size=(n, 2))
     missing_confounders = rng.normal(size=(n, 2))
-    exposure = rng.binomial(1,
-                            expit(0.3 * observed_confounders[:, 0] - 0.3 * missing_confounders[:, 1])).astype(float)
-    outcome = rng.binomial(1,
-                           expit(-0.2 + 0.5 * exposure + 0.3 * missing_confounders[:, 0])).astype(float)
+    exposure = rng.binomial(
+        1, expit(0.3 * observed_confounders[:, 0] - 0.3 * missing_confounders[:, 1])
+    ).astype(float)
+    outcome = rng.binomial(
+        1, expit(-0.2 + 0.5 * exposure + 0.3 * missing_confounders[:, 0])
+    ).astype(float)
     missing_confounders[rng.random(n) < expit(-1.5 + 0.5 * observed_confounders[:, 0]), 0] = np.nan
     missing_confounders[rng.random(n) < expit(-1.5 - 0.5 * observed_confounders[:, 1]), 1] = np.nan
     exposure[rng.random(n) < 0.1] = np.nan

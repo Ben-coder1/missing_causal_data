@@ -30,13 +30,24 @@ def small_scenario(structure='joint', missingness=None, outcome=None, check=True
     if missingness is None:
         missingness = {'R': Bernoulli(lambda covariates: expit(1 - covariates.L_O), uses='L_O')}
     if outcome is None:
-        outcome = Bernoulli(lambda covariates: expit(-1 + covariates.A - .8 * covariates.L_M1 + covariates.L_O * covariates.L_M2),
-                            uses=('A',) + confounder_names)
-    return Scenario('small', covariates,
-                    exposure=Bernoulli(lambda covariates: expit(covariates.L_M1 - covariates.L_M2 + covariates.L_O),
-                                       uses=confounder_names),
-                    outcome=outcome, structure=structure, missingness=missingness,
-                    check=check)
+        outcome = Bernoulli(
+            lambda covariates: expit(
+                -1 + covariates.A - 0.8 * covariates.L_M1 + covariates.L_O * covariates.L_M2
+            ),
+            uses=('A',) + confounder_names,
+        )
+    return Scenario(
+        'small',
+        covariates,
+        exposure=Bernoulli(
+            lambda covariates: expit(covariates.L_M1 - covariates.L_M2 + covariates.L_O),
+            uses=confounder_names,
+        ),
+        outcome=outcome,
+        structure=structure,
+        missingness=missingness,
+        check=check,
+    )
 
 
 class PaperScenarioTests(unittest.TestCase):
@@ -120,8 +131,10 @@ class BuilderTests(unittest.TestCase):
             small_scenario('B', missingness={'R_L': Bernoulli(.8), 'R_A': Bernoulli(.8)})
 
     def test_outcome_dependent_missingness_draws_outcome_first(self):
-        scenario = small_scenario(missingness={'R': Bernoulli(lambda covariates: expit(1 - covariates.Y), uses='Y')},
-                                  check=False)
+        scenario = small_scenario(
+            missingness={'R': Bernoulli(lambda covariates: expit(1 - covariates.Y), uses='Y')},
+            check=False,
+        )
         self.assertTrue(scenario.y_first)
         d = scenario.simulate(np.random.default_rng(0), 50_000)
         # outcome = 1 rows are observed less often.
@@ -132,10 +145,16 @@ class BuilderTests(unittest.TestCase):
         covariates = [Var('L_O', 'L_O', Bernoulli(.5)),
                       Var('L_M1', 'L_M',
                           Custom(lambda rng, covariates: rng.exponential(size=covariates.n)))]
-        scenario = Scenario('custom', covariates, exposure=Bernoulli(.5),
-                            outcome=Bernoulli(lambda covariates: expit(covariates.A - covariates.L_M1),
-                                              uses=('A', 'L_M1')),
-                            structure='joint', missingness={'R': Bernoulli(.7)})
+        scenario = Scenario(
+            'custom',
+            covariates,
+            exposure=Bernoulli(0.5),
+            outcome=Bernoulli(
+                lambda covariates: expit(covariates.A - covariates.L_M1), uses=('A', 'L_M1')
+            ),
+            structure='joint',
+            missingness={'R': Bernoulli(0.7)},
+        )
         self.assertEqual(scenario.truth_details(1, n_mc=10_000)['method'], 'monte_carlo')
 
 
@@ -205,7 +224,9 @@ class IdentificationTests(unittest.TestCase):
         small_scenario('B', missingness=ok)
         for name, uses in (('R_L1', 'L_M1'), ('R_L2', 'L_M2'), ('R_L1', 'R_L2')):
             bad = dict(ok, **{name: Bernoulli(.8, uses=uses)})
-            with self.subTest(name=name, uses=uses), self.assertRaises((IdentificationError, ScenarioError)):
+            with self.subTest(name=name, uses=uses), self.assertRaises(
+                (IdentificationError, ScenarioError)
+            ):
                 small_scenario('B', missingness=bad)
 
     def test_probabilities_outside_0_1_raise(self):

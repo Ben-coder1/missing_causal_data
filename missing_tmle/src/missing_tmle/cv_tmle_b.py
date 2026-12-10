@@ -199,14 +199,22 @@ def CVTMLEB(outcome, exposure, observed_confounders, missing_confounders, target
 
     if outcome.ndim != 1 or exposure.shape != outcome.shape or len(outcome) == 0:
         raise ValueError('outcome and exposure must be nonempty 1D arrays of equal length.')
-    if (observed_confounders.ndim != 2 or missing_confounders.ndim != 2
-            or len(observed_confounders) != len(outcome) or len(missing_confounders) != len(outcome)):
+    if (
+        observed_confounders.ndim != 2
+        or missing_confounders.ndim != 2
+        or len(observed_confounders) != len(outcome)
+        or len(missing_confounders) != len(outcome)
+    ):
         raise ValueError('observed_confounders and missing_confounders must have one row per subject.')
     if not np.isfinite(outcome).all() or not np.isfinite(observed_confounders).all():
         raise ValueError('outcome and observed_confounders must be fully observed and finite.')
     if np.isinf(exposure).any() or np.isinf(missing_confounders).any():
         raise ValueError('Use np.nan for missing values, not infinity.')
-    if target_exposures.ndim != 1 or target_exposures.size == 0 or np.unique(target_exposures).size != target_exposures.size:
+    if (
+        target_exposures.ndim != 1
+        or target_exposures.size == 0
+        or np.unique(target_exposures).size != target_exposures.size
+    ):
         raise ValueError('a must be a nonempty 1D array of distinct targets.')
 
     if link_function_suite is None:

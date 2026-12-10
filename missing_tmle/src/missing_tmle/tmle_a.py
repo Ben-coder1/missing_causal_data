@@ -67,8 +67,9 @@ def fit_baseline_model(targeted_outcome_predictions, observed_confounders, all_c
                          observed_confounders[all_confounders_observed]))
     baseline_models = []
     for target_index, target_exposure in enumerate(target_exposures):
-        model = link_function_suite['estimate_backward_model'](X,
-                                                               targeted_outcome_predictions[all_confounders_observed, target_index])
+        model = link_function_suite['estimate_backward_model'](
+            X, targeted_outcome_predictions[all_confounders_observed, target_index]
+        )
         baseline_models.append(model)
     return baseline_models
 
@@ -124,7 +125,7 @@ def target_outcome_predictions(outcome, exposure, confounders, observed_confound
         filled on all_confounders_observed.
     link_function_suite -- resolved link function suite; uses g, inverse_link and
         estimate_fluctuation.
-    tolerance -- absolute tolerance on each epsilon, passed to the solver;
+    tolerance -- absolute tolerance on each fluctuation, passed to the solver;
         None lets the built-in solvers use 1e-8 (default None).
     residual_tolerance -- bound on each weighted-mean equation error
         (default 1e-8).
@@ -153,7 +154,9 @@ def target_outcome_predictions(outcome, exposure, confounders, observed_confound
         confounder_observed_probability = predict_class_probability(models['confounder_observed'],
                                                                     observed_confounders[selected],
                                                                     True)
-        denominator = exposure_probability * exposure_observed_probability * confounder_observed_probability
+        denominator = (
+            exposure_probability * exposure_observed_probability * confounder_observed_probability
+        )
         if np.any(denominator == 0):
             raise ValueError('Targeting probability product underflowed to zero.')
         weights = 1 / denominator
@@ -172,13 +175,17 @@ def target_outcome_predictions(outcome, exposure, confounders, observed_confound
 
         # Update everyone with observed confounders, even if exposure is missing or differs
         # from target_exposure. Missing confounder rows remain NaN.
-        all_offsets = link_function_suite['link'](initial_outcome_predictions[all_confounders_observed, target_index])
+        all_offsets = link_function_suite['link'](
+            initial_outcome_predictions[all_confounders_observed, target_index]
+        )
         if not np.isfinite(all_offsets).all():
             raise ValueError('Initial predictions must have finite link values; no clipping is applied.')
-        targeted_outcome_predictions[all_confounders_observed, target_index] = link_function_suite['inverse_link'](
-            all_offsets + outcome_fluctuation[target_index]
-        )
-        if not np.isfinite(targeted_outcome_predictions[all_confounders_observed, target_index]).all():
+        inverse_link = link_function_suite['inverse_link']
+        targeted_outcome_predictions[all_confounders_observed, target_index] = inverse_link(
+            all_offsets + outcome_fluctuation[target_index])
+        if not np.isfinite(
+            targeted_outcome_predictions[all_confounders_observed, target_index]
+        ).all():
             raise ValueError('The inverse link overflowed or produced nonfinite T_1 predictions.')
         warn_inverse_link_boundaries(
             targeted_outcome_predictions[all_confounders_observed, target_index],
@@ -216,7 +223,7 @@ def target_baseline_predictions(targeted_outcome_predictions, initial_baseline_p
     models -- fitted probability models; models['confounder_observed'] is used.
     link_function_suite -- resolved link function suite; uses g, inverse_link and
         estimate_fluctuation.
-    tolerance -- absolute tolerance on each epsilon, passed to the solver;
+    tolerance -- absolute tolerance on each fluctuation, passed to the solver;
         None lets the built-in solvers use 1e-8 (default None).
     residual_tolerance -- bound on each weighted-mean equation error
         (default 1e-8).
@@ -234,8 +241,12 @@ def target_baseline_predictions(targeted_outcome_predictions, initial_baseline_p
     diagnostics = []
 
     for target_index, model in enumerate(baseline_models):
-        offset = link_function_suite['link'](initial_baseline_predictions[all_confounders_observed, target_index])
-        weighted_outcome_sum = np.sum(weights * targeted_outcome_predictions[all_confounders_observed, target_index])
+        offset = link_function_suite['link'](
+            initial_baseline_predictions[all_confounders_observed, target_index]
+        )
+        weighted_outcome_sum = np.sum(
+            weights * targeted_outcome_predictions[all_confounders_observed, target_index]
+        )
         baseline_fluctuation[target_index] = link_function_suite['estimate_fluctuation'](
             weighted_outcome_sum, offset, weights,
             link_function_suite['inverse_link'], tolerance=tolerance,
@@ -319,14 +330,14 @@ def TMLEA(outcome, exposure, observed_confounders, missing_confounders, target_e
         estimate_outcome_model, estimate_backward_model: optional stage-specific overrides
             (names, fitting functions or models) taking precedence over
             regression;
-        estimate_fluctuation: optional solver (k, offset, weights, inverse_link,
-            tolerance=None) returning the scalar epsilon that solves
-            sum(weights * inverse_link(offset + epsilon)) = k; the targeting steps
-            build k. Defaults to Brent's method, which needs a continuous,
+        estimate_fluctuation: optional solver (weighted_outcome_sum, offset, weights,
+            inverse_link, tolerance=None) returning the scalar fluctuation that solves
+            sum(weights * inverse_link(offset + fluctuation)) = weighted_outcome_sum; the targeting
+            steps build weighted_outcome_sum. Defaults to Brent's method, which needs a continuous,
             increasing inverse link; bisection is available as
             estimate_fluctuation_bisection.
         None uses LOGISTIC_LINK_FUNCTION_SUITE (default None).
-    tolerance -- absolute tolerance on each epsilon, passed to the solver;
+    tolerance -- absolute tolerance on each fluctuation, passed to the solver;
         None lets the built-in solvers use 1e-8 (default None).
     return_intermediates -- return a dictionary with the fitting state as well
         as the estimates (default False).
@@ -406,14 +417,22 @@ def TMLEA(outcome, exposure, observed_confounders, missing_confounders, target_e
 
     if outcome.ndim != 1 or exposure.shape != outcome.shape or len(outcome) == 0:
         raise ValueError('outcome and exposure must be nonempty 1D arrays of equal length.')
-    if (observed_confounders.ndim != 2 or missing_confounders.ndim != 2
-            or len(observed_confounders) != len(outcome) or len(missing_confounders) != len(outcome)):
+    if (
+        observed_confounders.ndim != 2
+        or missing_confounders.ndim != 2
+        or len(observed_confounders) != len(outcome)
+        or len(missing_confounders) != len(outcome)
+    ):
         raise ValueError('observed_confounders and missing_confounders must have one row per subject.')
     if not np.isfinite(outcome).all() or not np.isfinite(observed_confounders).all():
         raise ValueError('outcome and observed_confounders must be fully observed and finite.')
     if np.isinf(exposure).any() or np.isinf(missing_confounders).any():
         raise ValueError('Use np.nan for missing values, not infinity.')
-    if target_exposures.ndim != 1 or target_exposures.size == 0 or np.unique(target_exposures).size != target_exposures.size:
+    if (
+        target_exposures.ndim != 1
+        or target_exposures.size == 0
+        or np.unique(target_exposures).size != target_exposures.size
+    ):
         raise ValueError('a must be a nonempty 1D array of distinct targets.')
 
     exposure_observed = ~np.isnan(exposure)
@@ -451,11 +470,18 @@ def TMLEA(outcome, exposure, observed_confounders, missing_confounders, target_e
                                          link_function_suite)
     initial_baseline_predictions = predict_initial_baseline(baseline_models, observed_confounders,
                                                             all_confounders_observed)
-    baseline_fluctuation, targeted_baseline_predictions, diagnostics_0 = target_baseline_predictions(
-        targeted_outcome_predictions, initial_baseline_predictions, baseline_models,
-        observed_confounders, all_confounders_observed,
-        models,
-        link_function_suite, tolerance, residual_tolerance,
+    baseline_fluctuation, targeted_baseline_predictions, diagnostics_0 = (
+        target_baseline_predictions(
+            targeted_outcome_predictions,
+            initial_baseline_predictions,
+            baseline_models,
+            observed_confounders,
+            all_confounders_observed,
+            models,
+            link_function_suite,
+            tolerance,
+            residual_tolerance,
+        )
     )
 
     # Step 6: empirical average of the final predictions over all subjects.

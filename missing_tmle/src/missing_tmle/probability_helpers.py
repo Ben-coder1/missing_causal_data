@@ -1,7 +1,12 @@
 """Probability-estimator construction and fits shared by TMLE-A and TMLE-B."""
 
 import numpy as np
-from .model_dictionaries import AlwaysObserved, DEFAULT_PROBABILITY_ESTIMATORS, ESTIMATORS, copy_estimator
+from .model_dictionaries import (
+    AlwaysObserved,
+    DEFAULT_PROBABILITY_ESTIMATORS,
+    ESTIMATORS,
+    copy_estimator,
+)
 
 PROBABILITY_MODEL_KEYS = ('exposure', 'exposure_observed', 'confounder_observed')
 REGRESSION_KEYS = {'outcome': 'estimate_outcome_model', 'backward': 'estimate_backward_model'}
@@ -275,14 +280,19 @@ def resolve_estimators(estimators, link_function_suite, probability_bound=None):
                                  'link_function_suite, not both.')
             link_function_suite[suite_key] = estimators[key]
     probability_choices = DEFAULT_PROBABILITY_ESTIMATORS.copy()
-    probability_choices.update({key: estimators[key] for key in PROBABILITY_MODEL_KEYS if key in estimators})
+    probability_choices.update(
+        {key: estimators[key] for key in PROBABILITY_MODEL_KEYS if key in estimators}
+    )
     if probability_bound is not None:
         if not (isinstance(probability_bound, (int, float, np.floating))
                 and 0 < probability_bound < .5):
             raise ValueError('probability_bound must be None or a number in (0, 0.5).')
         probability_choices = {
-            key: ([BoundedClassifier(c, float(probability_bound)) for c in choice]
-                  if isinstance(choice, list) else BoundedClassifier(choice, float(probability_bound)))
+            key: (
+                [BoundedClassifier(c, float(probability_bound)) for c in choice]
+                if isinstance(choice, list)
+                else BoundedClassifier(choice, float(probability_bound))
+            )
             for key, choice in probability_choices.items()
         }
     return probability_choices, link_function_suite

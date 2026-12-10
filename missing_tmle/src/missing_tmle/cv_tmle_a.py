@@ -24,7 +24,7 @@ def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target
     (the exposure_observed and confounder_observed models may be AlwaysObserved in a fold), and
     enters targeting and inference through held-out predictions. The baseline models for fold v is
     fitted to fold v's own targeted outcome predictions on its training rows. Steps 3 and 5
-    each solve one pooled epsilon per target over the eligible rows of all
+    each solve one pooled fluctuation per target over the eligible rows of all
     folds, and the estimate is the mean of the held-out T_0 predictions. The
     influence function and SE use each row's fold-specific nuisances
     (influence_functions.influence_cross_fitted).
@@ -106,14 +106,22 @@ def CVTMLEA(outcome, exposure, observed_confounders, missing_confounders, target
 
     if outcome.ndim != 1 or exposure.shape != outcome.shape or len(outcome) == 0:
         raise ValueError('outcome and exposure must be nonempty 1D arrays of equal length.')
-    if (observed_confounders.ndim != 2 or missing_confounders.ndim != 2
-            or len(observed_confounders) != len(outcome) or len(missing_confounders) != len(outcome)):
+    if (
+        observed_confounders.ndim != 2
+        or missing_confounders.ndim != 2
+        or len(observed_confounders) != len(outcome)
+        or len(missing_confounders) != len(outcome)
+    ):
         raise ValueError('observed_confounders and missing_confounders must have one row per subject.')
     if not np.isfinite(outcome).all() or not np.isfinite(observed_confounders).all():
         raise ValueError('outcome and observed_confounders must be fully observed and finite.')
     if np.isinf(exposure).any() or np.isinf(missing_confounders).any():
         raise ValueError('Use np.nan for missing values, not infinity.')
-    if target_exposures.ndim != 1 or target_exposures.size == 0 or np.unique(target_exposures).size != target_exposures.size:
+    if (
+        target_exposures.ndim != 1
+        or target_exposures.size == 0
+        or np.unique(target_exposures).size != target_exposures.size
+    ):
         raise ValueError('a must be a nonempty 1D array of distinct targets.')
 
     all_confounders_observed = ~np.isnan(missing_confounders).any(axis=1)

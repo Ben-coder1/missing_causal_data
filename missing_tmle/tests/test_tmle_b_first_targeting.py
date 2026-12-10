@@ -11,7 +11,10 @@ import statsmodels.api as sm
 
 SRC = Path(__file__).resolve().parents[1] / 'src'
 sys.path.insert(0, str(SRC))
-from missing_tmle.link_function_suites import LOGISTIC_LINK_FUNCTION_SUITE, estimate_fluctuation_brent
+from missing_tmle.link_function_suites import (
+    LOGISTIC_LINK_FUNCTION_SUITE,
+    estimate_fluctuation_brent,
+)
 
 from missing_tmle import tmle_a  # noqa: E402
 from missing_tmle import tmle_b  # noqa: E402
@@ -60,7 +63,18 @@ class FirstTargetingTests(unittest.TestCase):
 
     def test_weighted_equation_matches_offset_glm_and_updates_all_confounders_observed(self):
         args = self.make_case(4)
-        outcome, exposure, confounders, observed_confounders, missing_confounders, complete_case, all_confounders_observed, targets, models, initial = args
+        (
+            outcome,
+            exposure,
+            confounders,
+            observed_confounders,
+            missing_confounders,
+            complete_case,
+            all_confounders_observed,
+            targets,
+            models,
+            initial,
+        ) = args
         calls = []
 
         def solver(weighted_outcome_sum, offset, weights, inverse, tolerance=None):
@@ -92,17 +106,34 @@ class FirstTargetingTests(unittest.TestCase):
                 freq_weights=weights,
             ).fit()
             self.assertAlmostEqual(fluctuation[target_index], fit.params[0], places=7)
-            residual = np.sum(weights * (outcome[selected] - updated[selected, target_index])) / weights.sum()
+            residual = (
+                np.sum(weights * (outcome[selected] - updated[selected, target_index]))
+                / weights.sum()
+            )
             self.assertLess(abs(residual), 1e-9)
             np.testing.assert_allclose(
                 updated[all_confounders_observed, target_index],
-                expit(logit(initial[all_confounders_observed, target_index]) + fluctuation[target_index]),
+                expit(
+                    logit(initial[all_confounders_observed, target_index])
+                    + fluctuation[target_index]
+                ),
             )
             self.assertTrue(diagnostics[target_index]['converged'])
 
     def test_one_confounder_matches_tmle_a_first_targeting(self):
         args = self.make_case(1)
-        outcome, exposure, confounders, observed_confounders, missing_confounders, complete_case, all_confounders_observed, targets, models, initial = args
+        (
+            outcome,
+            exposure,
+            confounders,
+            observed_confounders,
+            missing_confounders,
+            complete_case,
+            all_confounders_observed,
+            targets,
+            models,
+            initial,
+        ) = args
         expected = tmle_a.target_outcome_predictions(
             outcome, exposure, confounders, observed_confounders, complete_case,
             all_confounders_observed, targets,
@@ -133,7 +164,7 @@ class FirstTargetingTests(unittest.TestCase):
                          **kw: 100.)
         with self.assertRaisesRegex(RuntimeError, 'weighted-mean error'):
             tmle_b.target_outcome_predictions(*args, bad_suite)
-        # An invalid prediction outside the epsilon fitting sample is still rejected.
+        # An invalid prediction outside the fluctuation fitting sample is still rejected.
         observed_missing_a = args[6] & np.isnan(args[1])
         args[-1][np.flatnonzero(observed_missing_a)[0], 0] = 0
         with np.errstate(divide='ignore'):
@@ -142,7 +173,18 @@ class FirstTargetingTests(unittest.TestCase):
 
     def test_main_function_runs_first_targeting(self):
         args = self.make_case(3)
-        outcome, exposure, confounders, observed_confounders, missing_confounders, complete_case, all_confounders_observed, targets, models, initial = args
+        (
+            outcome,
+            exposure,
+            confounders,
+            observed_confounders,
+            missing_confounders,
+            complete_case,
+            all_confounders_observed,
+            targets,
+            models,
+            initial,
+        ) = args
         results = []
         target = tmle_b.target_outcome_predictions
 

@@ -14,7 +14,10 @@ from sklearn.dummy import DummyRegressor
 
 SRC = Path(__file__).resolve().parents[1] / 'src'
 sys.path.insert(0, str(SRC))
-from missing_tmle.link_function_suites import estimate_fluctuation_bisection, estimate_logistic_fluctuation
+from missing_tmle.link_function_suites import (
+    estimate_fluctuation_bisection,
+    estimate_logistic_fluctuation,
+)
 from missing_tmle import link_function_suites
 
 from missing_tmle import tmle_a as tmle  # noqa: E402
@@ -67,7 +70,10 @@ class FirstTargetingTests(unittest.TestCase):
         outcome = rng.binomial(1, expit(-.5 + .2 * full_exposure))
         for missing_a, missing_l in [(False, False), (False, True), (True, False)]:
             with self.subTest(missing_a=missing_a, missing_l=missing_l):
-                exposure, missing_confounders = full_exposure.copy(), full_missing_confounders.copy()
+                exposure, missing_confounders = (
+                    full_exposure.copy(),
+                    full_missing_confounders.copy(),
+                )
                 if missing_a:
                     exposure[::5] = np.nan
                 if missing_l:
@@ -261,8 +267,11 @@ class FirstTargetingTests(unittest.TestCase):
                                 observed_confounders[all_confounders_observed], True)
         X_all = np.column_stack((np.ones(n), observed_confounders))
         for target_index in range(len(targets)):
-            residual = np.average(updated[all_confounders_observed, target_index] - updated_0[all_confounders_observed, target_index],
-                                  weights=weights_0)
+            residual = np.average(
+                updated[all_confounders_observed, target_index]
+                - updated_0[all_confounders_observed, target_index],
+                weights=weights_0,
+            )
             self.assertAlmostEqual(residual, 0, places=8)
             offset = logit(result['initial_baseline_predictions'][all_confounders_observed, target_index])
             reference = sm.GLM(updated[all_confounders_observed, target_index],
@@ -309,7 +318,9 @@ class FirstTargetingTests(unittest.TestCase):
         # exposures would give a different model.
         exposure[rng.random(n) < expit(-1.0 + 1.5 * observed_confounders[:, 0])] = np.nan
         all_confounders_observed = ~np.isnan(missing_confounders).any(axis=1)
-        only_second_missing = ~np.isnan(missing_confounders[:, 0]) & np.isnan(missing_confounders[:, 1])
+        only_second_missing = ~np.isnan(missing_confounders[:, 0]) & np.isnan(
+            missing_confounders[:, 1]
+        )
         self.assertTrue(only_second_missing.any())
         self.assertFalse(all_confounders_observed[only_second_missing].any())
 

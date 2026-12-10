@@ -83,7 +83,9 @@ class SplineLogistic(ClassifierMixin, BaseEstimator):
             for S in combinations(range(len(blocks)), d):
                 product = blocks[S[0]]
                 for j in S[1:]:
-                    product = (product[:, :, None] * blocks[j][:, None, :]).reshape(len(product), -1)
+                    product = (product[:, :, None] * blocks[j][:, None, :]).reshape(
+                        len(product), -1
+                    )
                 columns.append(product)
         return np.column_stack(columns)
 

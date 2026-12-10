@@ -65,7 +65,10 @@ def multiple_imputation(data, models, target_exposure=1, rng=None):
     missing values is not binary (e.g. a continuous missing_confounders in D1-D4).
     """
     rng = np.random.default_rng() if rng is None else rng
-    n_observed_confounders, n_missing_confounders = data.observed_confounders.shape[1], data.missing_confounders.shape[1]
+    n_observed_confounders, n_missing_confounders = (
+        data.observed_confounders.shape[1],
+        data.missing_confounders.shape[1],
+    )
     # Column order: outcome, observed_confounders..., exposure, missing_confounders...
     variables = np.column_stack((data.outcome, data.observed_confounders, data.exposure,
                                  data.missing_confounders))
@@ -78,7 +81,9 @@ def multiple_imputation(data, models, target_exposure=1, rng=None):
     for _ in range(MI_IMPUTATIONS):
         filled = impute_once(variables, missing, rng)
         exposure = filled[:, 1 + n_observed_confounders]
-        missing_confounders = filled[:, 2 + n_observed_confounders:2 + n_observed_confounders + n_missing_confounders]
+        missing_confounders = filled[
+            :, 2 + n_observed_confounders : 2 + n_observed_confounders + n_missing_confounders
+        ]
         estimates.append(complete_data_tmle(data.outcome, exposure, data.observed_confounders,
                                             missing_confounders, models, target_exposure))
     return {'estimate': float(np.mean(estimates))}

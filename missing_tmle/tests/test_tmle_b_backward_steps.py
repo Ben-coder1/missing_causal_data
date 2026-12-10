@@ -52,15 +52,24 @@ class BackwardStepTests(unittest.TestCase):
 
     def test_backward_targeting_matches_fractional_offset_glm(self):
         outcome, exposure, observed_confounders, missing_confounders = self.make_data(3)
-        observed_through_stage = np.column_stack((np.ones(len(outcome), dtype=bool),
-                                                  np.logical_and.accumulate(~np.isnan(missing_confounders), axis=1)))
-        confounder_observed_probability = tmle_b.fit_confounder_observed_models(observed_confounders,
-                                                                                missing_confounders)
+        observed_through_stage = np.column_stack(
+            (
+                np.ones(len(outcome), dtype=bool),
+                np.logical_and.accumulate(~np.isnan(missing_confounders), axis=1),
+            )
+        )
+        confounder_observed_probability = tmle_b.fit_confounder_observed_models(
+            observed_confounders, missing_confounders
+        )
         fit_regression = resolve_regression({'regression': 'logistic'}, 'estimate_backward_model')
         for stage in (2, 1):
             with self.subTest(stage=stage):
                 selected = observed_through_stage[:, stage]
-                pseudo = expit(.2 + .25 * observed_confounders[:, 0] + .3 * missing_confounders[:, stage-1])
+                pseudo = expit(
+                    0.2
+                    + 0.25 * observed_confounders[:, 0]
+                    + 0.3 * missing_confounders[:, stage - 1]
+                )
                 targeted_current_stage = np.column_stack((pseudo, .15 + .6 * pseudo))
                 targeted_current_stage[~selected] = np.nan
                 previous_stage_models, initial = tmle_b.fit_previous_stage(
@@ -69,7 +78,10 @@ class BackwardStepTests(unittest.TestCase):
                     fit_regression,
                 )
                 # Only the first k observation models should be evaluated.
-                models = {'confounder_observed': confounder_observed_probability[:stage] + [ForbiddenProbability()] * (3-stage)}
+                models = {
+                    'confounder_observed': confounder_observed_probability[:stage]
+                    + [ForbiddenProbability()] * (3 - stage)
+                }
                 previous_stage_fluctuation, updated, diagnostics = tmle_b.target_previous_stage(
                     targeted_current_stage, initial, previous_stage_models, observed_confounders,
                     missing_confounders,
@@ -80,7 +92,9 @@ class BackwardStepTests(unittest.TestCase):
                 for earlier_stage in range(stage):
                     X = np.column_stack((observed_confounders[selected],
                                          missing_confounders[selected, :earlier_stage]))
-                    denominator *= confounder_observed_probability[earlier_stage].predict_proba(X)[:, 1]
+                    denominator *= confounder_observed_probability[earlier_stage].predict_proba(X)[
+                        :, 1
+                    ]
                 weights = 1 / denominator
                 self.assertTrue(np.isnan(initial[~selected]).all())
                 self.assertTrue(np.isfinite(updated[observed_through_stage[:, stage-1]]).all())
@@ -95,7 +109,13 @@ class BackwardStepTests(unittest.TestCase):
                     ).fit()
                     self.assertAlmostEqual(previous_stage_fluctuation[target_index], fit.params[0],
                                            places=7)
-                    residual = np.sum(weights * (targeted_current_stage[selected, target_index] - updated[selected, target_index]))
+                    residual = np.sum(
+                        weights
+                        * (
+                            targeted_current_stage[selected, target_index]
+                            - updated[selected, target_index]
+                        )
+                    )
                     self.assertLess(abs(residual / weights.sum()), 1e-8)
                     self.assertTrue(diagnostics[target_index]['converged'])
 

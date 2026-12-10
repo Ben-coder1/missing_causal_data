@@ -27,8 +27,9 @@ def simulate(n=600, seed=0):
     observed_confounders = rng.normal(size=(n, 2))
     missing_confounders = rng.normal(size=(n, 2))
     exposure = rng.binomial(1, expit(0.3 * observed_confounders[:, 0])).astype(float)
-    outcome = rng.binomial(1,
-                           expit(-0.2 + 0.5 * exposure + 0.3 * missing_confounders[:, 0])).astype(float)
+    outcome = rng.binomial(
+        1, expit(-0.2 + 0.5 * exposure + 0.3 * missing_confounders[:, 0])
+    ).astype(float)
     missing_confounders[rng.random(n) < 0.2, 0] = np.nan
     missing_confounders[rng.random(n) < 0.2, 1] = np.nan
     exposure[rng.random(n) < 0.1] = np.nan

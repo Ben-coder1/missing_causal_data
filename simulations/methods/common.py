@@ -75,9 +75,14 @@ def masks(data):
     complete_case -- (n,) bool, complete cases: exposure_observed & observed_through_stage[:, -1].
     """
     exposure_observed = data.exposure_observed
-    observed_through_stage = np.column_stack((np.ones(data.n, bool),
-                                              np.logical_and.accumulate(data.each_confounder_observed, axis=1)))
-    return exposure_observed, observed_through_stage, exposure_observed & observed_through_stage[:, -1]
+    observed_through_stage = np.column_stack(
+        (np.ones(data.n, bool), np.logical_and.accumulate(data.each_confounder_observed, axis=1))
+    )
+    return (
+        exposure_observed,
+        observed_through_stage,
+        exposure_observed & observed_through_stage[:, -1],
+    )
 
 
 def outcome_design(exposure_values, observed_confounders, missing_confounders):

@@ -30,7 +30,9 @@ class InitialOutcomeTests(unittest.TestCase):
     def test_default_regression_predicts_for_missing_exposures_at_any_n_missing_confounders(self):
         for n_missing_confounders in (1, 4):
             with self.subTest(n_missing_confounders=n_missing_confounders):
-                outcome, exposure, observed_confounders, missing_confounders = self.make_data(n_missing_confounders)
+                outcome, exposure, observed_confounders, missing_confounders = self.make_data(
+                    n_missing_confounders
+                )
                 predictions = []
 
                 def capture_predictions(*args):
@@ -45,12 +47,24 @@ class InitialOutcomeTests(unittest.TestCase):
                 initial_outcome_predictions = predictions[0]
                 all_confounders_observed = ~np.isnan(missing_confounders).any(axis=1)
                 self.assertEqual(initial_outcome_predictions.shape, (len(outcome), 2))
-                self.assertTrue(np.isnan(initial_outcome_predictions[~all_confounders_observed]).all())
-                self.assertTrue(np.isfinite(initial_outcome_predictions[all_confounders_observed]).all())
-                self.assertTrue(((initial_outcome_predictions[all_confounders_observed] > 0)
-                                 & (initial_outcome_predictions[all_confounders_observed] < 1)).all())
+                self.assertTrue(
+                    np.isnan(initial_outcome_predictions[~all_confounders_observed]).all()
+                )
+                self.assertTrue(
+                    np.isfinite(initial_outcome_predictions[all_confounders_observed]).all()
+                )
+                self.assertTrue(
+                    (
+                        (initial_outcome_predictions[all_confounders_observed] > 0)
+                        & (initial_outcome_predictions[all_confounders_observed] < 1)
+                    ).all()
+                )
                 self.assertTrue((all_confounders_observed & np.isnan(exposure)).any())
-                self.assertTrue(np.isfinite(initial_outcome_predictions[all_confounders_observed & np.isnan(exposure)]).all())
+                self.assertTrue(
+                    np.isfinite(
+                        initial_outcome_predictions[all_confounders_observed & np.isnan(exposure)]
+                    ).all()
+                )
 
     def test_stage_override_fits_once_and_preserves_target_order(self):
         outcome, exposure, observed_confounders, missing_confounders = self.make_data(4)
