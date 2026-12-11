@@ -67,22 +67,16 @@ from WSL with the Bash setup above.
 
 ### Run a study
 
-- **Full Table 3 replication.** `make paper-replication-boot` runs 1,000
+- **Replicates table 3 from the paper.** `make paper-replication-boot` runs 1,000
   datasets per scenario with 1,000 bootstrap resamples per dataset. This can
   take days on a laptop, largely because of multiple imputation.
 - **Quick Table 3 replication.** `make paper-replication` skips the
-  bootstrap and uses influence-function confidence intervals for TMLE.
-  It took 22 minutes on 10 cores.
+  bootstrap. It took 22 minutes on 10 cores.
 - **All no-bootstrap studies.** `make all` runs the Table 3 replication,
-  the D1-D4 family studies, and the ten-covariate studies, then generates
-  summary tables, coverage heatmaps, and violin plots.
-- **Quick route to the ten-covariate violin plots.** Run `make many-covariates-large-n`
-  followed by `make visualize` to generate the
-  [TMLE-A](simulations/results/many_covariates/many_covariates_large_n_r250_b0/violins_by_n_main_effects_TMLE.png)
-  and [CV-TMLE-A](simulations/results/many_covariates/many_covariates_large_n_r250_b0/violins_by_n_main_effects_CVTMLE.png)
-  violin plots with a main-effects outcome model. This no-bootstrap run uses
-  250 datasets per scenario at each of n = 5,000 and 10,000. Its runtime
-  depends on the hardware and number of workers.
+  the D1-D4 family studies, and the ten-covariate studies.
+
+  
+
 
 See the [simulation README](simulations/README.md) for details on the
 data-generating processes, methods, and learners. The studies include:
