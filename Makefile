@@ -153,6 +153,9 @@ many-covariates-large-n: .many_covariates_large_n_complete
 
 # ---- tables, heatmaps and violin plots for every run folder ----
 
+RAW_RESULTS := $(shell find simulations/results -type f -name raw.csv 2>/dev/null)
+PLOT_SETTINGS := $(wildcard $(patsubst %/raw.csv,%/settings.json,$(RAW_RESULTS)))
+
 summarize: .summarize_complete
 
 .summarize_complete: $(SUMMARIZE) $(wildcard simulations/dgp/*.py)
@@ -163,7 +166,7 @@ summarize: .summarize_complete
 
 visualize: .visualize_complete
 
-.visualize_complete: simulations/visualize.py $(SUMMARIZE) $(wildcard simulations/dgp/*.py)
+.visualize_complete: simulations/visualize.py $(SUMMARIZE) $(wildcard simulations/dgp/*.py) $(RAW_RESULTS) $(PLOT_SETTINGS)
 	cd simulations && $(PY) visualize.py
 	touch .visualize_complete
 
